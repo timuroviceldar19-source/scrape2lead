@@ -336,6 +336,93 @@
   font: 400 13px var(--mono);
 }
 
+/* Строка исключения ВГО и раскрывающаяся расшифровка в сводке */
+.fr-row.fr-vgo-adj td {
+  background: #f8fafc;
+  color: var(--ink-2);
+  border-top: 1px dashed var(--rule-2);
+}
+.fr-row.fr-vgo-adj td:first-child {
+  background: #f8fafc;
+  font-weight: 500;
+}
+.fr-row.fr-vgo-adj td.fr-vgo-num {
+  color: var(--ink-2);
+}
+.fr-vgo-details {
+  margin-top: 12px;
+  background: var(--sheet);
+  border: 1px solid var(--rule-2);
+  border-radius: 10px;
+  box-shadow: var(--card-shadow);
+  overflow: hidden;
+}
+.fr-vgo-details summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+  padding: 11px 14px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  background: var(--paper);
+}
+.fr-vgo-details summary::-webkit-details-marker { display: none; }
+.fr-vgo-details summary::before {
+  content: "▸";
+  font: 500 11px/1 var(--mono);
+  color: var(--ink-3);
+}
+.fr-vgo-details[open] summary::before { content: "▾"; color: var(--ink); }
+.fr-vgo-details[open] summary { border-bottom: 1px solid var(--rule-2); }
+.fr-vgo-summary-meta {
+  margin-left: auto;
+  font: 400 12px var(--mono);
+  color: var(--ink-3);
+}
+.fr-vgo-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.fr-vgo-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 4px 14px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.fr-vgo-item:last-child { border-bottom: 0; }
+.fr-vgo-pair {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.fr-vgo-kind {
+  font: 400 12px var(--mono);
+  color: var(--ink-3);
+}
+.fr-vgo-amt {
+  text-align: right;
+  font: 500 12.5px/1.35 var(--mono);
+  color: var(--ink);
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  .fr-vgo-item {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .fr-vgo-kind {
+    grid-column: 1 / -1;
+    order: 3;
+  }
+}
+
 @media (max-width: 1000px) {
   .fr-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .fr-tile .v { font-size: 26px; }

@@ -5,6 +5,7 @@
   const P = typeof PAYLOAD !== "undefined" ? PAYLOAD : {};
   const O = P.opiu || {};
   const REPORTS = Array.isArray(O.reports) && O.reports.length ? O.reports : (O.report ? [O.report] : []);
+  const SUMMARY = O.summary || null;
   const el = document.getElementById("tab-fin-reports");
 
   const MONTHS_SHORT = ["Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"];
@@ -55,6 +56,7 @@
   let viewMode = "years"; // "years" | "YYYY" (помесячно за выбранный год)
   const yearsUnion = allYearsList();
   let summaryYear = yearsUnion.length ? yearsUnion[yearsUnion.length - 1] : "";
+  let summaryVgoMode = "raw"; // "raw" | "clean"
   const openSections = new Set(); // ключи раскрытых строк ОПиУ (например "013", "014")
   const openGroups = new Set();   // `${sectionKey}::${groupIndex}` — раскрытые жирные группы 2-го уровня
   const sectionQuery = new Map(); // поиск внутри конкретной расшифровки
@@ -92,7 +94,10 @@
     }
     if (!dateLabel || !REPORTS.length) return;
     if (selectedCompany === "__all__") {
-      dateLabel.textContent = `ОПиУ · Сводка (${REPORTS.length} комп.) · ${summaryYear}`;
+      const yrSum = SUMMARY && SUMMARY.byYear ? SUMMARY.byYear[summaryYear] : null;
+      const isClean = summaryVgoMode === "clean" && Boolean(yrSum && yrSum.eliminated);
+      const periodText = isClean ? yrSum.eliminated.periodLabel : summaryYear;
+      dateLabel.textContent = `ОПиУ · Сводка (${REPORTS.length} комп.) · ${periodText}${isClean ? " · без ВГО" : ""}`;
       return;
     }
     const entry = activeEntry();
@@ -226,39 +231,79 @@
     </section>`;
   }
 
+  function formatAdjCell(value, isTotalCol) {
+    const cls = ["num", "fr-vgo-num"];
+    if (isTotalCol) cls.push("total-col");
+    if (value == null || Math.abs(value) < 0.5) {
+      cls.push("zero");
+      return `<td class="${cls.join(" ")}">—</td>`;
+    }
+    const prefix = value > 0 ? "+" : "";
+    const display = `${prefix}${amt(value)}`;
+    const tip = `${prefix}${fullMoney(value)}`;
+    return `<td class="${cls.join(" ")}" title="${esc(tip)}">${esc(display)}</td>`;
+  }
+
   function renderOverview() {
     const yearsDesc = [...yearsUnion].reverse();
-    const rowsData = REPORTS.map((rep, idx) => {
-      const yrIdx = rep.years.findIndex((y) => y.year === summaryYear);
-      const yrObj = yrIdx >= 0 ? rep.years[yrIdx] : null;
-      const k = yrIdx >= 0 ? extractKpisForYear(rep, yrIdx) : { rev: 0, gross: 0, op: 0, net: 0, marginVal: null, rosVal: null };
-      return {
-        cid: companyId(rep, idx),
-        name: companyName(rep, idx),
-        period: yrObj ? yrObj.label : "—",
-        rev: k.rev,
-        gross: k.gross,
-        op: k.op,
-        net: k.net,
-        margin: k.marginVal,
-        ros: k.rosVal
+    const yrSum = SUMMARY && SUMMARY.byYear ? SUMMARY.byYear[summaryYear] : null;
+    const isClean = summaryVgoMode === "clean" && Boolean(yrSum && yrSum.eliminated);
+    const showPrior = Boolean(yrSum && yrSum.priorYearLabel);
+    const priorLabel = showPrior ? yrSum.priorYearLabel : "";
+
+    let rowsData;
+    let totals;
+    if (yrSum) {
+      rowsData = isClean ? yrSum.eliminated.rows : yrSum.raw.rows;
+      totals = isClean ? yrSum.eliminated.totals : yrSum.raw.totals;
+    } else {
+      rowsData = REPORTS.map((rep, idx) => {
+        const yrIdx = rep.years.findIndex((y) => y.year === summaryYear);
+        const yrObj = yrIdx >= 0 ? rep.years[yrIdx] : null;
+        const k = yrIdx >= 0 ? extractKpisForYear(rep, yrIdx) : { rev: 0, gross: 0, op: 0, net: 0, marginVal: null, rosVal: null };
+        return {
+          cid: companyId(rep, idx),
+          name: companyName(rep, idx),
+          period: yrObj ? yrObj.label : "—",
+          rev: k.rev,
+          gross: k.gross,
+          op: k.op,
+          priorYearExpenses: 0,
+          net: k.net,
+          margin: k.marginVal,
+          ros: k.rosVal
+        };
+      });
+      const sumRev = rowsData.reduce((s, x) => s + x.rev, 0);
+      const sumGross = rowsData.reduce((s, x) => s + x.gross, 0);
+      const sumOp = rowsData.reduce((s, x) => s + x.op, 0);
+      const sumNet = rowsData.reduce((s, x) => s + x.net, 0);
+      totals = {
+        rev: sumRev,
+        gross: sumGross,
+        op: sumOp,
+        priorYearExpenses: 0,
+        net: sumNet,
+        margin: sumRev ? sumGross / sumRev : null,
+        opMargin: sumRev ? sumOp / sumRev : null,
+        ros: sumRev ? sumNet / sumRev : null
       };
-    });
+    }
 
-    const sumRev = rowsData.reduce((s, x) => s + x.rev, 0);
-    const sumGross = rowsData.reduce((s, x) => s + x.gross, 0);
-    const sumOp = rowsData.reduce((s, x) => s + x.op, 0);
-    const sumNet = rowsData.reduce((s, x) => s + x.net, 0);
-    const sumMargin = sumRev ? sumGross / sumRev : null;
-    const sumOpMargin = sumRev ? sumOp / sumRev : null;
-    const sumRos = sumRev ? sumNet / sumRev : null;
-
+    const periodHeading = isClean ? yrSum.eliminated.periodLabel : summaryYear;
     const tileHtml = (label, value, sub, bad) =>
       `<div class="fr-tile${bad ? " is-bad" : ""}"><span class="label">${label}</span><div class="v">${big(value)}</div><div class="sub">${sub}</div></div>`;
 
     const yearChips = `<div class="chips" role="group" aria-label="Год сводки">
       ${yearsDesc.map((y) => `<button type="button" data-fr-summary-year="${esc(y)}" aria-pressed="${summaryYear === y ? "true" : "false"}">${esc(y)}</button>`).join("")}
     </div>`;
+
+    const vgoChips = yrSum && yrSum.eliminated
+      ? `<div class="chips fr-vgo-chips" role="group" aria-label="Внутригрупповые обороты">
+          <button type="button" data-fr-summary-vgo="raw" aria-pressed="${!isClean ? "true" : "false"}">Все обороты</button>
+          <button type="button" data-fr-summary-vgo="clean" aria-pressed="${isClean ? "true" : "false"}">Без внутригрупповых</button>
+        </div>`
+      : "";
 
     const bodyRows = rowsData.map((r) => `<tr class="fr-row is-expandable fr-ov-row" data-fr-open-company="${esc(r.cid)}">
       <td><button type="button" class="fr-toggle fr-ov-btn" data-fr-open-company="${esc(r.cid)}"><span>${esc(r.name)}</span></button></td>
@@ -267,45 +312,108 @@
       ${formatCell(r.gross, false, false)}
       ${formatCell(r.margin, true, false)}
       ${formatCell(r.op, false, false)}
+      ${showPrior ? formatCell(r.priorYearExpenses, false, false) : ""}
       ${formatCell(r.net, false, true)}
       ${formatCell(r.ros, true, false)}
     </tr>`).join("");
 
+    const elim = isClean ? yrSum.eliminated : null;
+    const elims = elim ? elim.eliminations : [];
+    const adjRow = elim && elims.length > 0
+      ? `<tr class="fr-row fr-vgo-adj">
+          <td>Исключение ВГО<span class="fr-pill">${elims.length}</span></td>
+          <td class="num zero">${esc(elim.periodLabel)}</td>
+          ${formatAdjCell(elim.adjustment.rev, false)}
+          ${formatAdjCell(elim.adjustment.gross, false)}
+          <td class="num zero">—</td>
+          ${formatAdjCell(elim.adjustment.op, false)}
+          ${showPrior ? '<td class="num zero">—</td>' : ""}
+          ${formatAdjCell(elim.adjustment.net, true)}
+          <td class="num zero">—</td>
+        </tr>`
+      : "";
+
     const totalRow = `<tr class="fr-row is-bold">
-      <td>Итого по ${REPORTS.length} компаниям</td>
-      <td class="num zero">${esc(summaryYear)}</td>
-      ${formatCell(sumRev, false, false)}
-      ${formatCell(sumGross, false, false)}
-      ${formatCell(sumMargin, true, false)}
-      ${formatCell(sumOp, false, false)}
-      ${formatCell(sumNet, false, true)}
-      ${formatCell(sumRos, true, false)}
+      <td>${isClean ? "Итого по группе (без ВГО)" : `Итого по ${REPORTS.length} компаниям`}</td>
+      <td class="num zero">${esc(periodHeading)}</td>
+      ${formatCell(totals.rev, false, false)}
+      ${formatCell(totals.gross, false, false)}
+      ${formatCell(totals.margin, true, false)}
+      ${formatCell(totals.op, false, false)}
+      ${showPrior ? formatCell(totals.priorYearExpenses, false, false) : ""}
+      ${formatCell(totals.net, false, true)}
+      ${formatCell(totals.ros, true, false)}
     </tr>`;
+
+    const vgoDetailsHtml = elim && elims.length > 0
+      ? `<details class="fr-vgo-details" id="fr-vgo-details">
+          <summary>
+            <span>Исключённые внутригрупповые обороты · ${esc(elim.periodLabel)}</span>
+            <span class="fr-vgo-summary-meta">${plural(elims.length, ["операция", "операции", "операций"])}${elim.adjustment.rev ? ` · выручка ${esc(money(elim.adjustment.rev))}` : ""}</span>
+          </summary>
+          <ul class="fr-vgo-list">
+            ${elims.map((item) => `<li class="fr-vgo-item">
+              <span class="fr-vgo-pair">${esc(item.sellerName)} → ${esc(item.buyerName)}</span>
+              <span class="fr-vgo-kind">${esc(item.detail)}</span>
+              <span class="fr-vgo-amt" title="${esc(fullMoney(item.amount))}">${esc(amt(item.amount))}</span>
+            </li>`).join("")}
+          </ul>
+        </details>`
+      : "";
+
+    const notes = [];
+    if (isClean && elim) {
+      if (elims.length === 0) {
+        notes.push(
+          elim.alignedToCommonPeriod
+            ? `Компании выровнены по общему закрытому периоду (${elim.periodLabel}); внутригрупповых оборотов в расшифровках не найдено.`
+            : `Внутригрупповых оборотов за ${elim.periodLabel} в расшифровках не найдено.`
+        );
+      } else {
+        notes.push(
+          elim.alignedToCommonPeriod
+            ? `Компании выровнены по общему закрытому периоду (${elim.periodLabel}); внутригрупповые обороты исключены автоматически по расшифровкам ОПиУ.`
+            : `Внутригрупповые обороты за ${elim.periodLabel} исключены автоматически по расшифровкам ОПиУ.`
+        );
+        if (elim.hasGoodsElimination) {
+          notes.push("Товарные перепродажи сняты с выручки и себестоимости без поправки на остатки ТМЦ.");
+        }
+      }
+    } else {
+      notes.push("Сводка суммирует показатели ОПиУ компаний без исключения внутригрупповых оборотов.");
+    }
+    if (showPrior) {
+      notes.push(
+        yrSum.priorYearSource === "explicit"
+          ? `«${priorLabel}» взяты из отдельной строки ОПиУ и уже учтены в чистой прибыли.`
+          : `«${priorLabel}» выделены из невычитаемых прочих расходов (строка 025) и уже учтены в чистой прибыли.`
+      );
+    }
 
     return `<div class="fr-company-banner" id="fr-company-banner">
       <div class="fr-company-banner-main">
         <span class="fr-company-kicker">Сводка по компаниям (ОПиУ)</span>
-        <h1 class="fr-company-title">Все компании (${REPORTS.length}) · ${esc(summaryYear)}</h1>
+        <h1 class="fr-company-title">Все компании (${REPORTS.length}) · ${esc(periodHeading)}${isClean ? " · без ВГО" : ""}</h1>
       </div>
       <div class="fr-company-banner-meta">
         <span>нажмите на компанию для её подробного ОПиУ</span>
       </div>
     </div>
     <section class="block" id="fr-summary">
-      <div class="block-head"><h2><span class="idx">01</span>Сумма показателей · ${esc(summaryYear)}</h2><span class="meta">${REPORTS.length} комп. · тенге без НДС</span></div>
+      <div class="block-head"><h2><span class="idx">01</span>${isClean ? "Консолидация без ВГО" : "Сумма показателей"} · ${esc(periodHeading)}</h2><span class="meta">${REPORTS.length} комп. · тенге без НДС</span></div>
       <div class="fr-tiles">
-        ${tileHtml("Выручка", sumRev, `${REPORTS.length} компаний`, false)}
-        ${tileHtml("Валовая прибыль", sumGross, sumMargin != null ? `маржа <b>${pct(sumMargin)}</b>` : "—", sumGross < 0)}
-        ${tileHtml("Операционная прибыль", sumOp, sumOpMargin != null ? `рентабельность <b class="${sumOpMargin < 0 ? "bad" : ""}">${pct(sumOpMargin)}</b>` : "—", sumOp < 0)}
-        ${tileHtml("Чистая прибыль", sumNet, sumRos != null ? `ROS <b class="${sumRos < 0 ? "bad" : ""}">${pct(sumRos)}</b>` : "—", sumNet < 0)}
+        ${tileHtml("Выручка", totals.rev, isClean ? `без ВГО · ${esc(periodHeading)}` : `${REPORTS.length} компаний`, false)}
+        ${tileHtml("Валовая прибыль", totals.gross, totals.margin != null ? `маржа <b>${pct(totals.margin)}</b>` : "—", totals.gross < 0)}
+        ${tileHtml("Операционная прибыль", totals.op, totals.opMargin != null ? `рентабельность <b class="${totals.opMargin < 0 ? "bad" : ""}">${pct(totals.opMargin)}</b>` : "—", totals.op < 0)}
+        ${tileHtml("Чистая прибыль", totals.net, totals.ros != null ? `ROS <b class="${totals.ros < 0 ? "bad" : ""}">${pct(totals.ros)}</b>` : "—", totals.net < 0)}
       </div>
     </section>
     <section class="block" id="fr-overview">
       <div class="block-head">
-        <h2><span class="idx">02</span>Сравнение ОПиУ по компаниям · ${esc(summaryYear)}</h2>
+        <h2><span class="idx">02</span>Сравнение ОПиУ по компаниям · ${esc(periodHeading)}</h2>
         <span class="meta">нажмите на строку компании, чтобы открыть её ОПиУ</span>
       </div>
-      <div class="fr-toolbar">${yearChips}</div>
+      <div class="fr-toolbar">${yearChips}${vgoChips}</div>
       <div class="fr-table-wrap">
         <table class="fr-table">
           <thead>
@@ -316,14 +424,16 @@
               <th>Валовая приб.</th>
               <th>Маржа</th>
               <th>Операц. приб.</th>
+              ${showPrior ? `<th>${esc(priorLabel)}</th>` : ""}
               <th class="total-col">Чистая приб.</th>
               <th>ROS</th>
             </tr>
           </thead>
-          <tbody>${bodyRows}${totalRow}</tbody>
+          <tbody>${bodyRows}${adjRow}${totalRow}</tbody>
         </table>
       </div>
-      <p class="fr-note">Сводка суммирует показатели ОПиУ компаний без исключения внутригрупповых оборотов.</p>
+      ${vgoDetailsHtml}
+      <p class="fr-note">${esc(notes.join(" "))}</p>
     </section>`;
   }
 
@@ -597,6 +707,14 @@
       setLabels();
       render();
       document.querySelector(`[data-fr-summary-year="${CSS.escape(summaryYear)}"]`)?.focus({ preventScroll: true });
+      return;
+    }
+    const sumVgoBtn = e.target.closest("[data-fr-summary-vgo]");
+    if (sumVgoBtn) {
+      summaryVgoMode = sumVgoBtn.dataset.frSummaryVgo === "clean" ? "clean" : "raw";
+      setLabels();
+      render();
+      document.querySelector(`[data-fr-summary-vgo="${CSS.escape(summaryVgoMode)}"]`)?.focus({ preventScroll: true });
       return;
     }
     const modeBtn = e.target.closest("[data-fr-mode]");

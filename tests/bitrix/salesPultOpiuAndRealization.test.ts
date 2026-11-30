@@ -6,6 +6,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { classifyFinanceWorkbook } from "../../src/bitrix/salesPult/finance/classifyWorkbook.js";
 import { loadFinanceView } from "../../src/bitrix/salesPult/finance/load.js";
 import { parseOpiuExcel, parseOpiuExcelAll } from "../../src/bitrix/salesPult/finance/parseOpiu.js";
+import { buildOpiuGroupSummary } from "../../src/bitrix/salesPult/finance/opiuSummary.js";
 import { deriveOppositeRealization, parseRealizationExcel } from "../../src/bitrix/salesPult/finance/parseRealization.js";
 import { handleGateRequest } from "../../src/bitrix/salesPult/gate/handler.js";
 import { parseGateConfig } from "../../src/bitrix/salesPult/gate/config.js";
@@ -22,6 +23,7 @@ import crypto from "node:crypto";
 let dailyBuf: Buffer;
 let opiuBuf: Buffer;
 let opiuMultiBuf: Buffer;
+let opiuIntercoBuf: Buffer;
 let opiuValuesOnlyBuf: Buffer;
 let opiuMismatchBuf: Buffer;
 let realClientTmcBuf: Buffer;
@@ -31,6 +33,7 @@ beforeAll(async () => {
   dailyBuf = await financeWorkbookBuffer();
   opiuBuf = await opiuWorkbookBuffer();
   opiuMultiBuf = await opiuWorkbookBuffer({ multiCompany: true });
+  opiuIntercoBuf = await opiuWorkbookBuffer({ intercompany: true });
   opiuValuesOnlyBuf = await opiuWorkbookBuffer({ valuesOnly: true });
   opiuMismatchBuf = await opiuWorkbookBuffer({ mismatchSelling: true });
   realClientTmcBuf = realizationWorkbookBuffer("client-tmc");
@@ -127,6 +130,67 @@ describe("разбор ОПиУ и двухуровневых расшифров
     expect(reports[1].breakdowns["010"].items.map((x) => x.label)).toEqual(["ТОО Покупатель Бета-Сервис"]);
     expect(reports[1].breakdowns["014"].hasGroups).toBe(true);
     expect(reports[1].breakdowns["014"].items[0].children?.[0].label).toBe("Облачный сервис Тест");
+  });
+
+  it("сводка по группе: выделяет «Расходы 2025 года» и исключает внутригрупповые обороты по общему закрытому периоду", async () => {
+    const reports = await parseOpiuExcelAll(opiuIntercoBuf);
+    const summary = buildOpiuGroupSummary(reports);
+    expect(summary.years).toEqual(["2025", "2026"]);
+
+    const y26 = summary.byYear["2026"];
+    expect(y26.priorYearLabel).toBe("Расходы 2025 года");
+    expect(y26.priorYearSource).toBe("025");
+    expect(y26.raw.rows.map((r) => [r.cid, r.priorYearExpenses])).toEqual([
+      ["main", 3_000_000],
+      ["beta", 2_000_000]
+    ]);
+    expect(y26.raw.totals.rev).toBe(134_000_000);
+    expect(y26.raw.totals.priorYearExpenses).toBe(5_000_000);
+    expect(y26.raw.totals.net).toBe(36_700_000);
+
+    // В режиме «Без внутригрупповых» обе компании выровнены до общего периода (2026-01..2026-02),
+    // поэтому мартовские 4 млн второй компании не создают перекоса.
+    const elim = y26.eliminated;
+    expect(elim.alignedToCommonPeriod).toBe(true);
+    expect(elim.hasGoodsElimination).toBe(true);
+    expect(elim.adjustment).toEqual({
+      rev: -70_000_000,
+      gross: -10_000_000,
+      op: 1_200_000,
+      net: 0
+    });
+    expect(elim.totals.rev).toBe(60_000_000);
+    expect(elim.totals.gross).toBe(60_000_000);
+    expect(elim.totals.op).toBe(39_200_000);
+    expect(elim.totals.priorYearExpenses).toBe(5_000_000);
+    expect(elim.totals.net).toBe(33_700_000);
+    expect(elim.eliminations.map((e) => [e.kind, e.amount])).toEqual([
+      ["goods", 60_000_000],
+      ["services", 10_000_000],
+      ["other-income", 1_200_000]
+    ]);
+
+    // В 2025 году столбика «Расходы 2025 года» нет (в 025 нет невычитаемых расходов), но ВГО работают.
+    expect(summary.byYear["2025"].priorYearLabel).toBeUndefined();
+    expect(summary.byYear["2025"].eliminated.adjustment.rev).toBe(-80_000_000);
+
+    // Если финансист добавил в ОПиУ явную строку «Расходы 2025 года», она имеет приоритет над 025.
+    const withExplicit = reports.map((rep, idx) =>
+      idx === 0
+        ? {
+            ...rep,
+            rows: [
+              ...rep.rows,
+              { code: "prior_2025", label: "Расходы 2025 года", isBold: false, isPercent: false, years: [0, 4_200_000], months: { "2026-01": 4_200_000 } }
+            ]
+          }
+        : rep
+    );
+    const explicitSummary = buildOpiuGroupSummary(withExplicit);
+    expect(explicitSummary.byYear["2026"].priorYearSource).toBe("explicit");
+    expect(explicitSummary.byYear["2026"].raw.rows[0].priorYearExpenses).toBe(4_200_000);
+    expect(explicitSummary.byYear["2026"].raw.rows[1].priorYearExpenses).toBe(0);
+    expect(explicitSummary.byYear["2026"].raw.totals.priorYearExpenses).toBe(4_200_000);
   });
 });
 
@@ -430,6 +494,65 @@ describe("браузерная проверка ОПиУ (fin-reports.html) и �
       expect(await page.locator("#fr-company-banner .fr-company-title").textContent()).toBe("ТОО «Тест-ОПиУ»");
 
       // Мобильный 375px без горизонтального переполнения страницы
+      await page.setViewportSize({ width: 375, height: 812 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      expect(errors).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  }, 30_000);
+
+  it("Сводка ОПиУ: столбик «Расходы 2025 года» в 2026 между операц. и чист. приб. и кнопка «Без внутригрупповых»", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pult-fr-vgo-browser-"));
+    const reports = await parseOpiuExcelAll(opiuIntercoBuf);
+    const html = renderFinReportsHtml({
+      asOfDate: "2026-11-30",
+      generatedAt: "2026-11-30 17:00",
+      opiu: { report: reports[0], reports, file: { id: "1", name: "ФО Группа.xlsx", uploadedAt: "2026-11-30T17:00:00+05:00" } }
+    });
+    const filePath = path.join(dir, "fin-reports-vgo.html");
+    fs.writeFileSync(filePath, html, "utf8");
+
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      await page.goto(`file://${filePath.replace(/\\/g, "/")}`);
+
+      // Открываем «Сводку по всем»
+      await page.locator('button[data-fr-company="__all__"]').click();
+
+      // В 2026 году столбик «Расходы 2025 года» стоит строго между «Операц. приб.» и «Чистая приб.»
+      const heads26 = (await page.locator("#fr-overview thead th").allTextContents()).map((s) => s.trim());
+      expect(heads26).toEqual([
+        "Компания",
+        "Период",
+        "Выручка",
+        "Валовая приб.",
+        "Маржа",
+        "Операц. приб.",
+        "Расходы 2025 года",
+        "Чистая приб.",
+        "ROS"
+      ]);
+      const rawText = (await page.locator("#fr-overview tbody").textContent())!.replace(/\s+/g, " ");
+      expect(rawText).toContain("134,0 млн");
+      expect(rawText).toContain("5,0 млн");
+
+      // Переключаемся на режим «Без внутригрупповых»
+      await page.locator('button[data-fr-summary-vgo="clean"]').click();
+      const cleanText = (await page.locator("#fr-overview tbody").textContent())!.replace(/\s+/g, " ");
+      expect(cleanText).toContain("Исключение ВГО");
+      expect(cleanText).toContain("60,0 млн");
+      expect(cleanText).toContain("39,2 млн");
+      expect(await page.locator("#fr-vgo-details").isVisible()).toBe(true);
+
+      // В 2025 году столбика «Расходы 2025 года» нет
+      await page.locator('button[data-fr-summary-year="2025"]').click();
+      const heads25 = (await page.locator("#fr-overview thead th").allTextContents()).map((s) => s.trim());
+      expect(heads25).not.toContain("Расходы 2025 года");
+
       await page.setViewportSize({ width: 375, height: 812 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       expect(errors).toEqual([]);
