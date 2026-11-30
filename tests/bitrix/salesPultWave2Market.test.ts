@@ -168,7 +168,9 @@ describe("волна 2: помесячные JSON рынка, выкладка, 
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "market-wave2-data-"));
     try {
       const units = makeSyntheticUnits();
-      const hiddenKind = (cfg.hiddenKinds && cfg.hiddenKinds[0]) || "Мультимедийные системы";
+      // Механизм hiddenKinds проверяется на тестовом конфиге: в боевом списке с 30.11.2026 пусто.
+      const hiddenKind = "Мультимедийные системы";
+      const viewCfg = { ...cfg, hiddenKinds: [hiddenKind] };
       const hiddenUnit: MarketUnit = {
         id: 80_001,
         month: "2026-10",
@@ -216,7 +218,7 @@ describe("волна 2: помесячные JSON рынка, выкладка, 
         supplierName: "Комплект На Проверке"
       };
       const verdicts: EducationVerdict[] = [
-        { id: "80002", verdict: "Да", source: "договор" },
+        { id: "80002", verdict: "Да", source: "договор", panels: 1, diagonal: 75 },
         { id: "80003", verdict: "Нет", source: "объявление" }
       ];
       const allInput = [
@@ -234,14 +236,14 @@ describe("волна 2: помесячные JSON рынка, выкладка, 
       fs.writeFileSync(unitsFilePath, JSON.stringify({ updatedAt: "2026-11-10", units: allInput }));
       fs.writeFileSync(verdictsFilePath, JSON.stringify(verdicts));
 
-      const filtered = filterMarketUnitsForView(allInput, cfg, verdicts);
-      const marketView = buildMarketView(filtered.units, "2026-11-10", cfg, undefined, "2026-11-10", filtered.educationPending);
+      const filtered = filterMarketUnitsForView(allInput, viewCfg, verdicts);
+      const marketView = buildMarketView(filtered.units, "2026-11-10", viewCfg, undefined, "2026-11-10", filtered.educationPending);
       const written = writeMarketMonthContractFiles({
         outDir,
         todayAlmaty: "2026-11-10",
         unitsFilePath,
         educationVerdictsFilePath: verdictsFilePath,
-        cfg
+        cfg: viewCfg
       });
 
       expect(written.ipMonths).toEqual(["2026-09", "2026-10", "2026-11"]);
@@ -249,7 +251,7 @@ describe("волна 2: помесячные JSON рынка, выкладка, 
       expect(written.ktMonths).toEqual(["2026-10"]);
 
       // Явный additionalMonths также создаёт пустой JSON
-      const withExtra = buildAllMarketMonthContracts(filtered.units, "2026-11-10", cfg, filtered.educationPending, ["2026-08"]);
+      const withExtra = buildAllMarketMonthContracts(filtered.units, "2026-11-10", viewCfg, filtered.educationPending, ["2026-08"]);
       expect(withExtra.kt["2026-08"]).toEqual({
         group: "КТ",
         month: "2026-08",

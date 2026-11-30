@@ -54,6 +54,7 @@ import { loadMarketView } from "../src/kz/market/load.js";
 import { buildAllMarketMonthContracts, filterMarketUnitsForView } from "../src/kz/market/aggregate.js";
 import { loadMarketConfig } from "../src/kz/market/config.js";
 import { loadEducationVerdicts } from "../src/kz/market/educationVerdicts.js";
+import { loadPanelPrices } from "../src/kz/market/panelShare.js";
 import type { MarketConfig } from "../src/kz/market/types.js";
 import type { CompetitorsView } from "../src/kz/competitors/types.js";
 import { backfillCompetitors } from "../src/kz/competitors/collector.js";
@@ -209,6 +210,7 @@ export function writeMarketMonthContractFiles(options: {
   todayAlmaty: string;
   unitsFilePath?: string;
   educationVerdictsFilePath?: string;
+  panelPricesFilePath?: string;
   cfg?: MarketConfig;
   additionalMonths?: string[];
 }): { ipMonths: string[]; ktMonths: string[] } {
@@ -221,7 +223,7 @@ export function writeMarketMonthContractFiles(options: {
   }
   const cfg = options.cfg ?? loadMarketConfig();
   const verdicts = loadEducationVerdicts(options.educationVerdictsFilePath);
-  const filtered = filterMarketUnitsForView(stored.units, cfg, verdicts);
+  const filtered = filterMarketUnitsForView(stored.units, cfg, verdicts, loadPanelPrices(options.panelPricesFilePath));
   const byGroup = buildAllMarketMonthContracts(
     filtered.units,
     options.todayAlmaty,
