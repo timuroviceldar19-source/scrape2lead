@@ -247,6 +247,49 @@ describe("финансы: разбор ежедневного отчёта", () 
     expect(r.warnings).toEqual([]);
   });
 
+  it("строка дебитора без имени (пробел в колонке контрагента) не обрывает список и сохраняет должников ниже", () => {
+    const debtors = [
+      ...DEFAULT_DEBTORS,
+      { name: " ", company: 1 as const, amount: 1_500_000, date: "2026-11-17" },
+      { name: "Учреждение После Пропуска", company: 1 as const, amount: 800_000, date: "2026-06-25" }
+    ];
+    const wb = financeWorkbook({ debtors, debtorColumns: true });
+    // В файле финансиста в соседней колонке первой компании стоял прочерк «-».
+    const ws = wb.getWorksheet("Ежед.")!;
+    ws.getCell("B36").value = "-";
+    const r = parseFinanceWorkbook(wb);
+    expect(r.warnings).toEqual([]);
+    expect(r.debtors.rows).toHaveLength(5);
+    expect(r.debtors.rows[3]).toMatchObject({ name: "Без названия", company: "Бета", amount: 1_500_000, saleDate: "2026-11-17" });
+    expect(r.debtors.rows[4]).toMatchObject({ name: "Учреждение После Пропуска", company: "Бета", amount: 800_000 });
+    expect(r.debtors.totals).toEqual([8_000_000, 4_300_000]);
+    expect(r.problemDebts?.rows).toHaveLength(2);
+  });
+
+  it("строки-расшифровки в «Прочих платежах» (родитель суммирует их формулой) не задваивают итог", () => {
+    const wb = financeWorkbook({ labeledLists: true, debtorColumns: true, paymentBreakdowns: true });
+    const r = parseFinanceWorkbook(wb);
+    expect(r.warnings).toEqual([]);
+    expect(r.payments[1]).toEqual({
+      label: "Прочие платежи",
+      items: [
+        { tag: "А1", payee: "Подрядчик Крупный", amount: 500_000 },
+        { tag: "А1", payee: "Кредит график (10-е)", amount: 200_000 },
+        { tag: "Группа", payee: "Аренда офиса (1-е)", amount: 300_000 },
+        { tag: "Группа", payee: "Зарплата (1-е число)", amount: 900_000 }
+      ],
+      total: 1_900_000
+    });
+    expect(r.payments[2].total).toBe(70_000);
+
+    // Если в «Итого» реально забыли включить самостоятельную строку — предупреждение остаётся.
+    const ws = wb.getWorksheet("Ежед.")!;
+    ws.getCell("M68").value = { formula: "M60+M63+M64", result: 1_000_000 };
+    const rBad = parseFinanceWorkbook(wb);
+    expect(rBad.warnings).toHaveLength(1);
+    expect(rBad.warnings[0].replace(/\s/g, " ")).toMatch(/^Прочие платежи: итог в файле 1 000 000 ₸, сумма строк 1 900 000 ₸$/);
+  });
+
   it("читает файл .xlsx целиком (формулы — по сохранённым значениям) и даёт запись дня", async () => {
     const r = await parseFinanceExcel(await financeWorkbookBuffer());
     expect(r.dataDate).toBe("2026-11-16");

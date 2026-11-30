@@ -53,6 +53,8 @@ export interface FinanceWorkbookOptions {
   labeledLists?: boolean;
   /** Скрытая строка «Вся сумма» над «1210» (как в файле 27.11.2026 со скрытыми мелкими должниками). */
   extraDebtorSubtotalRow?: boolean;
+  /** Детализация под строками в «Прочих платежах» (родитель = M1+M2 или SUM(M3:M4), как с 23.11.2026). */
+  paymentBreakdowns?: boolean;
 }
 
 const plusDays = (iso: string, days: number) => new Date(Date.parse(`${iso}T00:00:00.000Z`) + days * 86_400_000).toISOString().slice(0, 10);
@@ -334,21 +336,53 @@ export function financeWorkbook(options: FinanceWorkbookOptions = {}): ExcelJS.W
   // Прочие платежи и «Топ» ниже (с подписями — на колонку правее)
   const p = Math.max(r + 8, 60);
   const [tg, pe, am] = options.labeledLists ? ["G", "H", "I"] : ["F", "G", "H"];
-  if (options.labeledLists) set(`${pe}${p - 1}`, "Прочие платежи");
-  set(`${tg}${p}`, "А1");
-  set(`${pe}${p}`, "Аренда офиса (1-е)");
-  set(`${am}${p}`, 300_000);
-  set(`${tg}${p + 1}`, "А1");
-  set(`${pe}${p + 2}`, "Зарплата (1-е число)");
-  set(`${am}${p + 2}`, f(900_000));
-  set(`${pe}${p + 3}`, "Топ-3 расходов с бюджета");
-  if (options.labeledLists) set(`${am}${p + 3}`, "Ноябрь");
-  set(`${pe}${p + 4}`, "\nПодрядчик Один\nДоговор №1");
-  set(`${am}${p + 4}`, 50_000);
-  set(`${pe}${p + 5}`, "Подрядчик Два");
-  set(`${am}${p + 5}`, 20_000);
-  set(`${pe}${p + 6}`, "Итого");
-  set(`${am}${p + 6}`, f(70_000));
+  let tp = p + 3;
+  if (options.paymentBreakdowns) {
+    // addDebtorColumns вставит 4 (или 2) колонки слева от колонки суммы: в формулах сразу
+    // пишем итоговую букву колонки, как её сохраняет Excel после вставки.
+    const shift = !options.omitDebtors ? (options.debtorColumns ? 4 : options.claimColumnsOnly ? 2 : 0) : 0;
+    const fCol = String.fromCharCode(am.charCodeAt(0) + shift);
+    set(`${pe}${p - 1}`, "Прочие платежи");
+    set(`${tg}${p}`, "А1");
+    set(`${pe}${p}`, "Подрядчик Крупный");
+    set(`${am}${p}`, { formula: `${fCol}${p + 1}+${fCol}${p + 2}`, result: 500_000 });
+    set(`${pe}${p + 1}`, "Товар");
+    set(`${am}${p + 1}`, 350_000);
+    set(`${pe}${p + 2}`, "Услуги");
+    set(`${am}${p + 2}`, 150_000);
+    set(`${tg}${p + 3}`, "А1");
+    set(`${pe}${p + 3}`, "Кредит график (10-е)");
+    set(`${am}${p + 3}`, { formula: "'График'!G10", result: 200_000 });
+    set(`${tg}${p + 4}`, "Группа");
+    set(`${pe}${p + 4}`, "Аренда офиса (1-е)");
+    set(`${am}${p + 4}`, 300_000);
+    set(`${tg}${p + 5}`, "Группа");
+    set(`${pe}${p + 5}`, "Зарплата (1-е число)");
+    set(`${am}${p + 5}`, { formula: `SUM(${fCol}${p + 6}:${fCol}${p + 7})`, result: 900_000 });
+    set(`${pe}${p + 6}`, "Альфа");
+    set(`${am}${p + 6}`, 600_000);
+    set(`${pe}${p + 7}`, "Бета");
+    set(`${am}${p + 7}`, 300_000);
+    set(`${pe}${p + 8}`, "Итого");
+    set(`${am}${p + 8}`, { formula: `${fCol}${p}+${fCol}${p + 3}+${fCol}${p + 4}+${fCol}${p + 5}`, result: 1_900_000 });
+    tp = p + 10;
+  } else {
+    if (options.labeledLists) set(`${pe}${p - 1}`, "Прочие платежи");
+    set(`${tg}${p}`, "А1");
+    set(`${pe}${p}`, "Аренда офиса (1-е)");
+    set(`${am}${p}`, 300_000);
+    set(`${tg}${p + 1}`, "А1");
+    set(`${pe}${p + 2}`, "Зарплата (1-е число)");
+    set(`${am}${p + 2}`, f(900_000));
+  }
+  set(`${pe}${tp}`, "Топ-3 расходов с бюджета");
+  if (options.labeledLists || options.paymentBreakdowns) set(`${am}${tp}`, "Ноябрь");
+  set(`${pe}${tp + 1}`, "\nПодрядчик Один\nДоговор №1");
+  set(`${am}${tp + 1}`, 50_000);
+  set(`${pe}${tp + 2}`, "Подрядчик Два");
+  set(`${am}${tp + 2}`, 20_000);
+  set(`${pe}${tp + 3}`, "Итого");
+  set(`${am}${tp + 3}`, f(70_000));
   if (!options.omitDebtors && (options.debtorColumns || options.claimColumnsOnly)) addDebtorColumns(ws, options);
   if (options.stockSheets) {
     addStockSheet(wb, "beta");

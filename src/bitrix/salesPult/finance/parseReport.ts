@@ -73,11 +73,21 @@ function isoDay(d: Date): string | null {
 }
 
 class Grid {
-  constructor(private readonly cells: Cell[][], readonly maxRow: number, readonly maxCol: number) {}
+  constructor(
+    private readonly cells: Cell[][],
+    private readonly formulas: (string | null)[][],
+    readonly maxRow: number,
+    readonly maxCol: number
+  ) {}
 
   get(r: number, c: number): Cell {
     if (r < 1 || c < 1) return null;
     return this.cells[r]?.[c] ?? null;
+  }
+
+  formula(r: number, c: number): string | null {
+    if (r < 1 || c < 1) return null;
+    return this.formulas[r]?.[c] ?? null;
   }
 
   text(r: number, c: number): string | null {
@@ -111,17 +121,80 @@ class Grid {
   }
 }
 
+function extractFormula(cell: ExcelJS.Cell): string | null {
+  const v: unknown = cell.value;
+  if (v && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    if (typeof o.formula === "string" && o.formula.trim()) return o.formula.trim();
+  }
+  const f = (cell as { formula?: unknown }).formula;
+  return typeof f === "string" && f.trim() ? f.trim() : null;
+}
+
 function gridFromSheet(ws: ExcelJS.Worksheet): Grid {
   const maxRow = ws.rowCount;
   const maxCol = ws.columnCount;
   const cells: Cell[][] = [];
+  const formulas: (string | null)[][] = [];
   for (let r = 1; r <= maxRow; r++) {
     const row = ws.getRow(r);
     const out: Cell[] = [];
-    for (let c = 1; c <= maxCol; c++) out[c] = normalizeValue(row.getCell(c).value);
+    const outF: (string | null)[] = [];
+    for (let c = 1; c <= maxCol; c++) {
+      const cell = row.getCell(c);
+      out[c] = normalizeValue(cell.value);
+      outF[c] = extractFormula(cell);
+    }
     cells[r] = out;
+    formulas[r] = outF;
   }
-  return new Grid(cells, maxRow, maxCol);
+  return new Grid(cells, formulas, maxRow, maxCol);
+}
+
+function columnLetter(col: number): string {
+  let n = col;
+  let out = "";
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    out = String.fromCharCode(65 + rem) + out;
+    n = Math.floor((n - 1) / 26);
+  }
+  return out;
+}
+
+/**
+ * Если формула ячейки — чистое сложение строк той же колонки на этом же листе
+ * (`M103+M104`, `SUM(M108:M112)`, `SUBTOTAL(9,M108:M112)`), возвращает номера этих строк.
+ * Ссылки на другие листы (`'График'!G31`), одиночные ссылки (`=M102`) и неаддитивные
+ * формулы возвращают пустой список.
+ */
+function summedRowsInColumn(formula: string | null, col: number): number[] {
+  if (!formula) return [];
+  const colName = columnLetter(col);
+  const hasSumFn = /\b(?:SUM|SUBTOTAL)\s*\(/i.test(formula);
+  const cleaned = formula
+    .replace(/^=/, "")
+    .replace(/\bSUBTOTAL\s*\(\s*(?:9|109)\s*,/gi, "(")
+    .replace(/\bSUM\s*\(/gi, "(")
+    .replace(/\s+/g, "");
+  const ref = `\\$?${colName}\\$?\\d+`;
+  const token = `(?:${ref}(?::${ref})?)`;
+  const additiveRe = new RegExp(`^[+(]*${token}(?:[+,)(]+${token})*[)]*$`, "i");
+  if (!additiveRe.test(cleaned)) return [];
+
+  const rows = new Set<number>();
+  const tokenRe = new RegExp(`\\$?${colName}\\$?(\\d+)(?::\\$?${colName}\\$?(\\d+))?`, "gi");
+  let match: RegExpExecArray | null;
+  while ((match = tokenRe.exec(cleaned))) {
+    const a = Number(match[1]);
+    const b = match[2] ? Number(match[2]) : a;
+    const lo = Math.min(a, b);
+    const hi = Math.max(a, b);
+    if (hi - lo > 500) return [];
+    for (let rr = lo; rr <= hi; rr++) rows.add(rr);
+  }
+  if (rows.size < 2 && !hasSumFn) return [];
+  return [...rows];
 }
 
 const sum = (xs: number[]) => xs.reduce((s, x) => s + x, 0);
@@ -393,22 +466,29 @@ function readDebtorRows(g: Grid, layout: DebtorLayout, headerRow: number, title:
   // С 20.11.2026 дебиторы компаний разделены пустой строкой. Пустую строку перешагиваем, только
   // если за ней снова должник: есть дата реализации и сумма по компании. Так список не
   // захватывает «Кредиторы» и строки ниже (у них даты нет).
+  // Если у должника забыли заполнить имя (пусто или пробел), но есть дата реализации и сумма
+  // по компании (как в файле 30.11.2026), не обрываем список — читаем строку как «Без названия».
   const isDebtorRow = (row: number) => {
     const name = g.text(row, layout.nameCol);
-    return !!name && !labelKey(name).startsWith("кредит") && !!g.date(row, layout.dateCol) && layout.companyCols.some((col) => !!g.num(row, col));
+    if (name && labelKey(name).startsWith("кредит")) return false;
+    return !!dateLike(g, row, layout.dateCol) && layout.companyCols.some((col) => !!g.num(row, col));
   };
   const parsedRows: FinanceDebtor[] = [];
   for (; r <= g.maxRow; r++) {
     let name = g.text(r, layout.nameCol);
     if (!name) {
-      const blank = (row: number) => layout.companyCols.every((col) => g.get(row, col) === null) && g.get(row, layout.dateCol) === null;
-      let next = r;
-      while (next <= Math.min(g.maxRow, r + 1) && !g.text(next, layout.nameCol) && blank(next)) next++;
-      if (next === r || next > g.maxRow || !isDebtorRow(next)) break;
-      r = next;
-      name = g.text(r, layout.nameCol)!;
+      if (isDebtorRow(r)) {
+        name = "Без названия";
+      } else {
+        const blank = (row: number) => layout.companyCols.every((col) => g.get(row, col) === null) && g.get(row, layout.dateCol) === null;
+        let next = r;
+        while (next <= Math.min(g.maxRow, r + 1) && !g.text(next, layout.nameCol) && blank(next)) next++;
+        if (next === r || next > g.maxRow || !isDebtorRow(next)) break;
+        r = next;
+        name = g.text(r, layout.nameCol) ?? "Без названия";
+      }
     }
-    const saleDate = g.date(r, layout.dateCol) ?? undefined;
+    const saleDate = dateLike(g, r, layout.dateCol);
     const paymentDate = extra.paymentDate ? dateLike(g, r, extra.paymentDate) : undefined;
     const claimDate = extra.claimDate ? dateLike(g, r, extra.claimDate) : undefined;
     const claimNumber = extra.claimNumber ? textLike(g, r, extra.claimNumber) : undefined;
@@ -532,7 +612,31 @@ function parsePayments(g: Grid, warnings: string[]): FinancePaymentList[] {
     const basis = cols.basis ? g.text(r, cols.basis) ?? undefined : undefined;
     return { ...(tag ? { tag } : {}), payee: g.text(r, cols.payee)!, amount: g.num(r, cols.amount)!, ...(basis ? { basis } : {}) };
   };
-  const finish = (list: FinancePaymentList, fileTotal: number | null) => {
+  interface PaymentEntry {
+    row: number;
+    item: FinancePayment;
+  }
+  const finish = (
+    list: FinancePaymentList,
+    entries: PaymentEntry[],
+    amountColForList: number,
+    rangeStart: number,
+    rangeEnd: number,
+    fileTotal: number | null
+  ) => {
+    // С 23.11.2026 в «Прочих платежах» под крупными статьями идут строки-расшифровки,
+    // которые родитель суммирует формулой (`M103+M104`, `SUM(M108:M112)`). Исключаем их
+    // из плоского списка, чтобы суммы не задваивались.
+    const rowSet = new Set(entries.map((e) => e.row));
+    const childRows = new Set<number>();
+    for (const e of entries) {
+      const refs = summedRowsInColumn(g.formula(e.row, amountColForList), amountColForList);
+      if (!refs.length) continue;
+      if (refs.every((rr) => rr !== e.row && rr >= rangeStart && rr <= rangeEnd)) {
+        for (const rr of refs) if (rowSet.has(rr)) childRows.add(rr);
+      }
+    }
+    list.items = entries.filter((e) => !childRows.has(e.row)).map((e) => e.item);
     const total = sum(list.items.map((x) => x.amount));
     if (fileTotal !== null && differs(fileTotal, total)) warnings.push(`${list.label}: итог в файле ${fmt(fileTotal)}, сумма строк ${fmt(total)}`);
     list.total = total;
@@ -541,7 +645,9 @@ function parsePayments(g: Grid, warnings: string[]): FinancePaymentList[] {
 
   const lists: FinancePaymentList[] = [];
   const main: FinancePaymentList = { label: "Календарь платежей", items: [], total: 0 };
-  let r = start.r + 1;
+  const mainEntries: PaymentEntry[] = [];
+  const mainStartRow = start.r + 1;
+  let r = mainStartRow;
   let mainTotal: number | null = null;
   for (; r <= g.maxRow; r++) {
     const payee = g.text(r, payeeCol);
@@ -552,12 +658,12 @@ function parsePayments(g: Grid, warnings: string[]): FinancePaymentList[] {
       break;
     }
     if (!payee && amount === null) {
-      if (main.items.length) break;
+      if (mainEntries.length) break;
       continue;
     }
-    if (payee && amount !== null) main.items.push(item(r));
+    if (payee && amount !== null) mainEntries.push({ row: r, item: item(r) });
   }
-  lists.push(finish(main, mainTotal));
+  lists.push(finish(main, mainEntries, amountCol, mainStartRow, Math.max(mainStartRow, r - 1), mainTotal));
 
   // Ниже: блок «КПН к оплате» (его берём из блока счетов), прочие платежи и список «Топ-…
   // расходов» со своим «Итого». До 19.11.2026 они шли в колонках календаря, «Прочие платежи»
@@ -575,9 +681,13 @@ function parsePayments(g: Grid, warnings: string[]): FinancePaymentList[] {
   };
   let cols = calendarCols;
   let current: FinancePaymentList = { label: "Прочие платежи", items: [], total: 0 };
+  let currentEntries: PaymentEntry[] = [];
+  let currentStartRow = r;
   let skipping = false;
-  const flush = (fileTotal: number | null) => {
-    if (current.items.length) lists.push(finish(current, fileTotal));
+  const flush = (fileTotal: number | null, endRow: number) => {
+    if (currentEntries.length) {
+      lists.push(finish(current, currentEntries, cols.amount, currentStartRow, Math.max(currentStartRow, endRow), fileTotal));
+    }
   };
   for (; r <= g.maxRow; r++) {
     if (skipping) {
@@ -586,9 +696,11 @@ function parsePayments(g: Grid, warnings: string[]): FinancePaymentList[] {
     }
     const label = listLabelAt(r);
     if (label) {
-      flush(null);
+      flush(null, r - 1);
       cols = colsAt(label.c);
       current = { label: isOtherLabel(label.key) ? "Прочие платежи" : label.text.trim(), items: [], total: 0 };
+      currentEntries = [];
+      currentStartRow = r + 1;
       continue;
     }
     const payee = g.text(r, cols.payee);
@@ -600,13 +712,15 @@ function parsePayments(g: Grid, warnings: string[]): FinancePaymentList[] {
       continue;
     }
     if (key === "итого") {
-      flush(amount);
+      flush(amount, r - 1);
       current = { label: "Прочие платежи", items: [], total: 0 };
+      currentEntries = [];
+      currentStartRow = r + 1;
       continue;
     }
-    if (amount !== null && amount !== 0) current.items.push(item(r, cols));
+    if (amount !== null && amount !== 0) currentEntries.push({ row: r, item: item(r, cols) });
   }
-  flush(null);
+  flush(null, g.maxRow);
   return lists;
 }
 
