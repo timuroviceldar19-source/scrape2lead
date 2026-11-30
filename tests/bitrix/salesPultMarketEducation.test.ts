@@ -28,9 +28,14 @@ describe("понятные суммы рынка и учебные компле�
       await page.locator('.sections [data-t="market"]').click(); await page.locator('#productSwitch [data-product="ip"]').click();
       const text = await page.locator("#tab-ip").innerText();
       expect(text).toContain("учебного оборудования");
-      expect(text).toContain("Учебные комплекты с подтверждённой панелью, сумма комплектов целиком: 2,0 млн ₸");
+      expect(text).toContain("Отдельные панели и доски: 2,0 млн ₸");
+      expect(text).toContain("Панели внутри учебных комплектов и мультимедийных систем: 2,0 млн ₸ (только стоимость панелей, не весь договор)");
+      expect(text).toContain("Панели в учебных комплектах");
+      expect(text).not.toContain("сумма комплектов целиком");
       expect(text).toContain("На проверке: 2 договора на 1,5 млн ₸, в суммы не входят");
-      expect(text).toContain("комплекты считаются только при подтверждённой панели");
+      expect(text).toContain("считаются только стоимостью панелей внутри");
+      expect(text).toContain("медиана отдельных договоров на панели той же диагонали за то же полугодие");
+      expect(text).not.toContain("партнёрские продажи");
       const pending = page.locator('#tab-ip .education-pending');
       expect(await pending.locator('a').first().isVisible()).toBe(false);
       await pending.locator('summary').click();
@@ -49,7 +54,7 @@ describe("понятные суммы рынка и учебные компле�
       expect(await page.locator('#tab-ip .education-pending').count()).toBe(0);
       await page.locator('.sections [data-t="market"]').click(); await page.locator('#productSwitch [data-product="kt"]').click();
       expect(await page.locator('#tab-kt .education-pending').count()).toBe(0);
-      expect(await page.locator('#tab-kt').innerText()).not.toContain('подтверждённой панелью');
+      expect(await page.locator('#tab-kt').innerText()).not.toContain('стоимостью панелей');
     } finally { await page.close(); }
   }, 30000);
 });

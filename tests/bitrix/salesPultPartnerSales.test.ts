@@ -12,7 +12,7 @@ import { attachRegisterContracts } from "../../src/bitrix/salesPult/contracts.js
 import { buildPultView } from "../../src/bitrix/salesPult/view.js";
 import { renderPultHtml, renderRegisterHtml, type RegisterPagePayload } from "../../src/bitrix/salesPult/site.js";
 import { loadMarketView } from "../../src/kz/market/load.js";
-import { loadMarketConfig } from "../../src/kz/market/config.js";
+import { loadMarketConfig, marketConfigKey } from "../../src/kz/market/config.js";
 import type { MarketUnit } from "../../src/kz/market/types.js";
 import { fixture } from "../fixtures/sales-pult/contracts.js";
 
@@ -213,9 +213,10 @@ describe("партнёрские продажи: рынок", () => {
     customer: `customer-${id}`, supplierName: `Поставщик ${id}`, customerName: `Заказчик ${id}`, method: "Открытый конкурс", us: false
   });
 
-  it("скрывает мультимедийные системы из всех срезов рынка, не трогая кэш и ключ конфига", () => {
+  it("мультимедийные системы идут на рынок только стоимостью панелей; без решения — «На проверке»; кэш и ключ конфига не меняются", () => {
     const cfg = { ...loadMarketConfig(), ourBins: ["111111111111"], ourCompanyNames: { "111111111111": "Компания Альфа" } };
-    expect(cfg.hiddenKinds).toEqual(["Мультимедийные системы"]);
+    expect(cfg.hiddenKinds ?? []).toEqual([]);
+    const key = marketConfigKey(cfg);
     const units = [
       unit(1, "Интерактивные панели", "262030.100.000021", 100, "111111111111"),
       unit(2, "Мультимедийные системы", "262030.100.000011", 900, "111111111111"),
@@ -223,17 +224,18 @@ describe("партнёрские продажи: рынок", () => {
       unit(4, "Мультимедийные системы", "262030.100.000013", 700, "333333333333")
     ];
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "market-hidden-")); dirs.push(dir);
-    const unitsFilePath = path.join(dir, "units.json"), educationVerdictsFilePath = path.join(dir, "verdicts.json");
+    const unitsFilePath = path.join(dir, "units.json"), educationVerdictsFilePath = path.join(dir, "verdicts.json"), panelPricesFilePath = path.join(dir, "prices.json");
     fs.writeFileSync(unitsFilePath, JSON.stringify({ units }));
-    fs.writeFileSync(educationVerdictsFilePath, "[]");
-    const v = loadMarketView({ unitsFilePath, educationVerdictsFilePath, todayAlmaty: "2026-11-12", cfg });
+    fs.writeFileSync(educationVerdictsFilePath, JSON.stringify([{ id: "2", verdict: "Да", source: "объявление", panels: 2, diagonal: 75 }]));
+    fs.writeFileSync(panelPricesFilePath, JSON.stringify({ defaultDiagonal: 75, periods: [{ from: "2026-01", to: "2026-12", panel: { "75": 150 }, board: 50 }] }));
+    const v = loadMarketView({ unitsFilePath, educationVerdictsFilePath, panelPricesFilePath, todayAlmaty: "2026-11-12", cfg });
     const nov = v.ip!.monthViews!["2026-11"];
-    expect(nov.total).toMatchObject({ sum: 400, contracts: 2 });
-    expect(nov.us).toMatchObject({ sum: 100, share: 0.25 });
-    expect(nov.kinds.map((k) => k.kind)).toEqual(["Интерактивные панели"]);
-    expect(nov.suppliers.flatMap((s) => s.contractList!.map((c) => c.kind))).not.toContain("Мультимедийные системы");
+    expect(nov.total).toMatchObject({ sum: 700, contracts: 3 });
+    expect(nov.us).toMatchObject({ sum: 400, rank: 1 });
+    expect(nov.kinds.find((k) => k.kind === "Мультимедийные системы")).toMatchObject({ sum: 300, qty: 2 });
+    expect(v.educationPending).toEqual({ "2026-11": { contracts: 1, sum: 700, ids: [4] } });
     expect(nov.lost.map((x) => x.id)).toEqual([3]);
-    expect(v.ip!.months.map((m) => [m.m, m.sum, m.us])).toEqual([["2026-11", 400, 100]]);
     expect(JSON.parse(fs.readFileSync(unitsFilePath, "utf8")).units).toHaveLength(4);
+    expect(marketConfigKey(cfg)).toBe(key);
   });
 });

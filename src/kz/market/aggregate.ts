@@ -19,6 +19,7 @@ import type {
 } from "./types.js";
 import { loadMarketConfig } from "./config.js";
 import { applyEducationVerdicts, loadEducationVerdicts, type EducationVerdict } from "./educationVerdicts.js";
+import { loadPanelPrices, type PanelPrices } from "./panelShare.js";
 import { GZ_PORTAL_ORIGIN } from "../goszakupOrigin.js";
 
 /** A customer's or a supplier's drop-down list shows at most this many of the largest contracts. */
@@ -410,15 +411,16 @@ export function buildMarketView(
   };
 }
 
-/** Применяет те же правила фильтрации, что и `loadMarketView`: `hiddenKinds` и вердикты комплектов. */
+/** Применяет те же правила, что и `loadMarketView`: `hiddenKinds`, вердикты и стоимость панелей в комплектах и мультимедийных системах. */
 export function filterMarketUnitsForView(
   storedUnits: MarketUnit[],
   cfg: MarketConfig = loadMarketConfig(),
-  verdicts: EducationVerdict[] = loadEducationVerdicts()
+  verdicts: EducationVerdict[] = loadEducationVerdicts(),
+  prices: PanelPrices = loadPanelPrices()
 ): ReturnType<typeof applyEducationVerdicts> {
   const hiddenKinds = new Set(cfg.hiddenKinds ?? []);
   const shown = hiddenKinds.size ? storedUnits.filter((u) => !hiddenKinds.has(u.kind)) : storedUnits;
-  return applyEducationVerdicts(shown, verdicts);
+  return applyEducationVerdicts(shown, verdicts, prices);
 }
 
 /** Собирает полный список договоров одного направления и месяца с группировкой по `String(u.id)`. */

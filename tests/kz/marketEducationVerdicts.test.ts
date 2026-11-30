@@ -15,19 +15,23 @@ const unit = (id: number, sum: number, extra: Partial<MarketUnit> = {}): MarketU
   kind: "Учебные комплекты", qty: 1, price: sum, supplier: `supplier-${id}`, customer: `customer-${id}`,
   supplierName: `Поставщик ${id}`, customerName: `Заказчик ${id}`, method: `Канал ${id}`, us: false, ...extra
 });
-const verdicts = [{ id: "1", verdict: "Да", source: "договор" }, { id: "2", verdict: "Нет", source: "объявление" }, { id: "3", verdict: "Нет", source: "договор" }];
+const verdicts = [{ id: "1", verdict: "Да", source: "договор", panels: 1, diagonal: 75 }, { id: "2", verdict: "Нет", source: "объявление" }, { id: "3", verdict: "Нет", source: "договор" }];
+// Цена панели заведомо выше сумм в примерах: «Да» упирается в сумму договора, и прежние итоги не меняются.
+// Сам расчёт стоимости панелей проверяется в marketPanelShare.test.ts.
+const prices = { defaultDiagonal: 75, periods: [{ from: "2026-01", to: "2026-12", panel: { "75": 1e12 }, board: 1e12 }] };
 const dirs: string[] = [];
 function files(units: MarketUnit[], decisions: unknown = verdicts, updatedAt?: string) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "market-verdicts-")); dirs.push(dir);
-  const unitsFilePath = path.join(dir, "units.json"), educationVerdictsFilePath = path.join(dir, "verdicts.json");
+  const unitsFilePath = path.join(dir, "units.json"), educationVerdictsFilePath = path.join(dir, "verdicts.json"), panelPricesFilePath = path.join(dir, "prices.json");
   fs.writeFileSync(unitsFilePath, JSON.stringify({ units, updatedAt }));
   fs.writeFileSync(educationVerdictsFilePath, JSON.stringify(decisions));
-  return { unitsFilePath, educationVerdictsFilePath, todayAlmaty: "2026-11-06", cfg };
+  fs.writeFileSync(panelPricesFilePath, JSON.stringify(prices));
+  return { unitsFilePath, educationVerdictsFilePath, panelPricesFilePath, todayAlmaty: "2026-11-06", cfg };
 }
 afterEach(() => { vi.restoreAllMocks(); dirs.splice(0).forEach(d => fs.rmSync(d, { recursive: true, force: true })); });
 
 describe("вердикты учебных комплектов", () => {
-  it("удаляет Нет из всех срезов, доли, места и YTD, оставляя Да целиком", () => {
+  it("удаляет Нет из всех срезов, доли, места и YTD; Да остаётся (здесь стоимость панелей упирается в сумму договора)", () => {
     const yes = unit(1, 40, { supplier: "111111111111" });
     const no = unit(2, 100, { kind: "Исключаемый вид" });
     const partnerNo = unit(3, 200, { supplier: "222222222222" });
@@ -52,16 +56,17 @@ describe("вердикты учебных комплектов", () => {
     expect(fs.readFileSync(opts.unitsFilePath, "utf8")).toBe(JSON.stringify({ units: input }));
   });
 
-  it("применяет вердикт ко всем позициям кода; другие коды и вся КТ неизменны", () => {
-    const hardware = ["262030.100.000021", "262030.100.000043", "262030.100.000011", "262030.100.000013", "279020.100.000001"].map((code, i) => unit(2, 10 + i, { code, kind: `Техника ${i}` }));
+  it("применяет вердикт ко всем позициям кодов комплектов и мультимедийных систем; другие коды и вся КТ неизменны", () => {
+    const hardware = ["262030.100.000021", "262030.100.000043", "279020.100.000001"].map((code, i) => unit(2, 10 + i, { code, kind: `Техника ${i}` }));
+    const multimedia = ["262030.100.000011", "262030.100.000013"].map((code, i) => unit(2, 20 + i, { code, kind: "Мультимедийные системы", unitIndex: 5 + i }));
     const kt = unit(2, 500, { code: "262013.000.000011", group: "КТ", kind: "Компьютеры" });
     const kits = [unit(1, 20, { unitIndex: 0 }), unit(1, 30, { unitIndex: 1 }), unit(2, 70), unit(2, 80, { unitIndex: 1 })];
-    const opts = files([...kits, ...hardware, kt]);
-    const original = structuredClone([...kits, ...hardware, kt]);
-    const filtered = applyEducationVerdicts(original, loadEducationVerdicts(opts.educationVerdictsFilePath));
+    const opts = files([...kits, ...hardware, ...multimedia, kt]);
+    const original = structuredClone([...kits, ...hardware, ...multimedia, kt]);
+    const filtered = applyEducationVerdicts(original, loadEducationVerdicts(opts.educationVerdictsFilePath), prices);
     expect(filtered.units).toEqual([...kits.slice(0, 2), ...hardware, kt]);
     expect(filtered.excludedContracts).toBe(1);
-    expect(original).toEqual([...kits, ...hardware, kt]);
+    expect(original).toEqual([...kits, ...hardware, ...multimedia, kt]);
     expect(loadMarketView(opts).kt).toEqual(buildMarketView(original, opts.todayAlmaty, cfg).kt);
   });
 
@@ -89,7 +94,7 @@ describe("вердикты учебных комплектов", () => {
     const opts = files([unit(2, 7654321), unit(7, 1234567)], verdicts, "2026-11-04");
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     expect(loadMarketView(opts).updatedAt).toBe("2026-11-04");
-    expect(log.mock.calls.flat().filter(s => String(s).includes("Учебные комплекты"))).toEqual(["[Рынок] Учебные комплекты: исключено договоров: 1, на проверке: 1"]);
+    expect(log.mock.calls.flat().filter(s => String(s).includes("Комплекты и мультимедийные"))).toEqual(["[Рынок] Комплекты и мультимедийные системы: панели посчитаны в договорах: 0, без панели: 1, на проверке: 1"]);
     expect(log.mock.calls.flat().join(" ")).not.toMatch(/7654321|1234567|Поставщик|Заказчик/);
   });
 
@@ -122,15 +127,16 @@ describe("вердикты учебных комплектов", () => {
     expect(() => loadMarketView(opts)).toThrow();
   });
 
-  it("реальный файл содержит все решения, уникальные id и только три поля; ключ рынка прежний", () => {
+  it("реальный файл содержит все решения, уникальные id и только разрешённые поля; ключ рынка прежний", () => {
     const originalConfig = fs.readFileSync("config/market-monitor.json", "utf8");
     const key = marketConfigKey(loadMarketConfig());
     expect(key).toBe("8828053341ebd421");
     const rows = loadEducationVerdicts();
-    // Новые договоры дописываются по мере проверки (06.11 — 192, 12.11 — ещё 14).
-    expect(rows.length).toBeGreaterThanOrEqual(206);
+    // Новые договоры дописываются по мере проверки (06.11 — 192, 12.11 — ещё 14, 30.11 — 29 комплектов и 24 мультимедийные системы).
+    expect(rows.length).toBeGreaterThanOrEqual(259);
     expect(new Set(rows.map(r => r.id)).size).toBe(rows.length);
-    expect(rows.every(r => Object.keys(r).sort().join(",") === "id,source,verdict")).toBe(true);
+    const fields = new Set(["id", "source", "verdict", "panels", "diagonal", "boards"]);
+    expect(rows.every(r => ["id", "source", "verdict"].every(k => k in r) && Object.keys(r).every(k => fields.has(k)))).toBe(true);
     expect(rows.every(r => ["Да", "Нет"].includes(r.verdict) && ["договор", "объявление"].includes(r.source))).toBe(true);
     loadMarketView(files([unit(1, 100)]));
     expect(fs.readFileSync("config/market-monitor.json", "utf8")).toBe(originalConfig);
