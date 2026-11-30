@@ -45,6 +45,7 @@ import {
 import type { RegisterView } from "./register/types.js";
 import type { FinanceView } from "./finance/types.js";
 import type { OpiuView } from "./finance/opiuTypes.js";
+import { buildOpiuGroupSummary } from "./finance/opiuSummary.js";
 
 const pultHtml = fs.readFileSync(new URL("./page/pult.html", import.meta.url), "utf8");
 const regHtml = fs.readFileSync(new URL("./page/reg.html", import.meta.url), "utf8");
@@ -158,9 +159,17 @@ export function renderFinanceHtml(payload: FinancePagePayload): string {
 
 export function renderFinReportsHtml(payload: FinReportsPagePayload): string {
   // Не дублируем первый отчёт в JSON, если уже передан массив reports (экономия ~1 МБ в HTML).
-  const opiu = payload.opiu?.reports?.length
+  // Сводку по группе (включая «Расходы 2025 года» и режим без ВГО) предрасчитываем на сервере.
+  const reportsList = payload.opiu?.reports?.length
+    ? payload.opiu.reports
+    : (payload.opiu?.report ? [payload.opiu.report] : []);
+  const summary = reportsList.length > 1
+    ? (payload.opiu.summary ?? buildOpiuGroupSummary(reportsList))
+    : payload.opiu?.summary;
+  const baseOpiu = payload.opiu?.reports?.length
     ? (({ report: _dup, ...rest }) => rest)(payload.opiu)
     : payload.opiu;
+  const opiu = summary ? { ...baseOpiu, summary } : baseOpiu;
   const safePayload: FinReportsPagePayload = { ...payload, opiu };
   const replacements: Record<string, string> = {
     "/*__CSS__*/": `${pultCss}\n${finCss}\n${finReportsCss}`,
