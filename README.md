@@ -499,6 +499,7 @@ docs/           документация и скриншоты
 - [AI-анализ спецификаций](docs/ai-spec-analysis.md) — настройка vision-провайдеров и промптов
 - [Рантбук F3 B2B](docs/runbooks/procurement-rollout.md) — источники, гейты, включение отправки
 - [Скользящее окно F3 B2B](docs/testing/f3-b2b-rolling-window.tdd.md) — почему год плана больше не берётся из `timestamp`
+- [Планы F3 без года](docs/testing/f3-epz-plans-without-year.tdd.md) — почему сборщик отдельно забирает позиции EPZ с пустым `plan_year_id`
 
 ### Состав рынка панелей и учебного оборудования
 

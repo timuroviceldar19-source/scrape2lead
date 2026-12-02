@@ -69,6 +69,8 @@ export interface ProcurementCollectionCompleteness {
   unavailablePlanStatuses?: string[];
   yearConflicts?: number;
   monthUnknown?: number;
+  /** Строки прохода без года (`plan_year_id__isnull=true`) до фильтра, с повторами между ключевыми словами. */
+  plansWithoutYear?: number;
   detailRequested?: number;
   detailSucceeded?: number;
   detailFailed?: number;

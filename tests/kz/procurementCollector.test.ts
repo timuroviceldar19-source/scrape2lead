@@ -29,7 +29,9 @@ describe("collectExternalProcurement", () => {
     const epzUrls = urls.filter((url) => url.includes("zakup.gov.kz"));
     expect(epzUrls).not.toHaveLength(0);
     expect(epzUrls.every((url) => url.includes("system_id__in=2__3"))).toBe(true);
-    expect(epzUrls.filter((url) => url.includes("plan-items")).every((url) => url.includes("plan_year_id=12") && url.includes("status_id__in=2"))).toBe(true);
+    const planUrls = epzUrls.filter((url) => url.includes("plan-items"));
+    expect(planUrls.every((url) => url.includes("status_id__in=2"))).toBe(true);
+    expect(planUrls.every((url) => url.includes("plan_year_id=12") || url.includes("plan_year_id__isnull=true"))).toBe(true);
     expect(epzUrls.filter((url) => url.includes("/lots/")).every((url) => url.includes("status_id__in=6") && url.includes("offer_end_date__gte="))).toBe(true);
   });
 
@@ -59,7 +61,71 @@ describe("collectExternalProcurement", () => {
     expect(result.completeness.complete).toBe(false);
     expect(result.completeness.incompleteReasons).toContainEqual(expect.stringContaining("page_limit"));
   });
+
+  // С апреля 2026 EPZ отдаёт новые утверждённые позиции Samruk и MITWORK с пустым plan_year_id:
+  // запрос по году их не видит, нужен отдельный проход с plan_year_id__isnull=true.
+  it("collects approved plans that carry no plan year in a separate pass", async () => {
+    const urls: string[] = [];
+    const fetchJson = vi.fn(async (url: string) => {
+      urls.push(url);
+      if (!url.includes("zakup.gov.kz")) return { data: [], meta: { current_page: 1, last_page: 1 } };
+      if (url.includes("plan_year_id__isnull=true")) return { next: null, results: [yearlessPlan("y1"), yearlessPlan("y2")] };
+      return { next: null, results: [] };
+    });
+
+    const result = await collectExternalProcurement({
+      keywords: ["Ноутбук"], maxPages: 2, planYears: [{ year: 2026, planYearId: 12 }],
+      now: new Date("2026-12-02T00:00:00Z"), fetchJson
+    });
+
+    const yearless = urls.filter((url) => url.includes("plan_year_id__isnull=true"));
+    expect(yearless).toHaveLength(1);
+    expect(yearless[0]).toContain("/plan-items/");
+    expect(yearless[0]).toContain("status_id__in=2");
+    expect(yearless[0]).toContain("system_id__in=2__3");
+    expect(yearless[0]).not.toMatch(/plan_year_id=\d/);
+    expect(result.records.map((record) => record.externalId).sort()).toEqual(["y1", "y2"]);
+    expect(result.records[0]).toMatchObject({ planYear: null, planYearId: null, collectionPlanYear: null, collectionPlanYearId: null });
+    expect(result.completeness).toMatchObject({ complete: true, plansWithoutYear: 2 });
+  });
+
+  it("still collects plans without a year when no plan year resolves", async () => {
+    const urls: string[] = [];
+    const fetchJson = vi.fn(async (url: string) => {
+      urls.push(url);
+      if (!url.includes("zakup.gov.kz")) return { data: [], meta: { current_page: 1, last_page: 1 } };
+      if (url.includes("plan_year_id__isnull=true")) return { next: null, results: [yearlessPlan("y1")] };
+      return { next: null, results: [] };
+    });
+
+    const result = await collectExternalProcurement({ keywords: ["Ноутбук"], maxPages: 1, planYears: [], fetchJson });
+
+    expect(urls.filter((url) => url.includes("/plan-items/"))).toHaveLength(1);
+    expect(result.records.map((record) => record.externalId)).toEqual(["y1"]);
+  });
+
+  it("marks the run incomplete when the year-less listing returns a plan that has a year", async () => {
+    const fetchJson = vi.fn(async (url: string) => {
+      if (!url.includes("zakup.gov.kz")) return { data: [], meta: { current_page: 1, last_page: 1 } };
+      if (url.includes("plan_year_id__isnull=true")) {
+        return { next: null, results: [yearlessPlan("y1"), { ...yearlessPlan("dated"), plan_year_id: [12] }] };
+      }
+      return { next: null, results: [] };
+    });
+
+    const result = await collectExternalProcurement({ keywords: ["Ноутбук"], maxPages: 1, planYears: [], fetchJson });
+
+    expect(result.completeness.complete).toBe(false);
+    expect(result.completeness.incompleteReasons).toContain("plan-items:no-year:Ноутбук:row_has_plan_year");
+    expect(result.records.map((record) => record.externalId)).toEqual(["y1"]);
+  });
 });
+
+function yearlessPlan(externalId: string) {
+  return { system_id: 3, id: `id-${externalId}`, external_id: externalId,
+    plan_year_id: [], month_id: null, total_price: 5_000_000, status_name: "Утвержден",
+    organization_name: "Buyer", organization_bin: "123456789012", enstru: { name_ru: "Ноутбук", code: "262011.100.000002" } };
+}
 
 function tender(number: string, status: string, endDate: string) {
   return { number, name_ru: "Панель интерактивная", customer: { name_ru: "Buyer" }, amount: "1000000",

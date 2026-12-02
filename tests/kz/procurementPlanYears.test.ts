@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { resolveEpzPlanYearIds } from "../../src/kz/procurement/planYears.js";
+import { assessPlanYearResolution, resolveEpzPlanYearIds } from "../../src/kz/procurement/planYears.js";
 import { ProcurementHttpError } from "../../src/kz/procurement/http.js";
 
 /** Реальный срез справочника EPZ: id 11 не используется, 2027 ещё не открыт. */
@@ -74,6 +74,51 @@ describe("resolveEpzPlanYearIds", () => {
     // Подсказка проверяется первой, поэтому весь диапазон 1..32 перебирать не приходится.
     const listCalls = fetchJson.mock.calls.filter(([url]) => (url as string).includes("plan_year_id="));
     expect(listCalls).toHaveLength(1);
+  });
+
+  it("keeps every id the probe mapped to a year, wanted or not, as proof the probe works", async () => {
+    const fetchJson = dictionaryFetcher();
+    const result = await resolveEpzPlanYearIds([2027], { fetchJson, probeRange: [8, 13] });
+
+    expect(result.resolved).toEqual([]);
+    expect(result.observedYears).toEqual([
+      { year: 2026, planYearId: 12 }, { year: 2025, planYearId: 10 }, { year: 2024, planYearId: 9 }
+    ]);
+  });
+});
+
+describe("assessPlanYearResolution", () => {
+  const empty = { resolved: [], unresolvedFutureYears: [], conflicts: [], probeErrors: [], observedYears: [] };
+  const healthy = [{ year: 2026, planYearId: 12 }, { year: 2025, planYearId: 10 }];
+
+  it("warns about a future year that is not open yet", () => {
+    const verdict = assessPlanYearResolution({ ...empty, resolved: [healthy[0]], unresolvedFutureYears: [2027], observedYears: healthy },
+      [2026, 2027], 2026);
+    expect(verdict).toEqual({ incompleteReasons: [], warnings: ["plan-year:2027:not_open_yet"] });
+  });
+
+  // С января 2027 окно сбора — только 2027, а Samruk и MITWORK год больше не проставляют:
+  // исправная проба, не нашедшая год, значит «позиций с этим годом нет», их собирает проход без года.
+  it("does not block when a working probe finds no plan year for the current year", () => {
+    const verdict = assessPlanYearResolution({ ...empty, unresolvedFutureYears: [2027], observedYears: healthy }, [2027], 2027);
+    expect(verdict).toEqual({ incompleteReasons: [], warnings: ["plan-year:2027:not_in_source"] });
+  });
+
+  it("blocks when the probe recognised no year at all — the source shape may have changed", () => {
+    const verdict = assessPlanYearResolution({ ...empty, unresolvedFutureYears: [2027] }, [2027], 2027);
+    expect(verdict.incompleteReasons).toEqual(["plan-year:2027:unresolved_current_year", "plan-year:none_resolved_for:2027"]);
+  });
+
+  it("blocks on probe errors and on a contradicted override", () => {
+    const verdict = assessPlanYearResolution({ ...empty, resolved: [healthy[0]], observedYears: healthy,
+      probeErrors: ["plan-year:13:fetch failed"], conflicts: ["plan-year:2026:override_9_resolved_12"] }, [2026], 2026);
+    expect(verdict.incompleteReasons).toEqual(["plan-year:13:fetch failed", "plan-year:2026:override_9_resolved_12"]);
+  });
+
+  it("blocks when probes failed and nothing resolved", () => {
+    const verdict = assessPlanYearResolution({ ...empty, unresolvedFutureYears: [2026, 2027],
+      probeErrors: ["plan-year:12:fetch failed"] }, [2026, 2027], 2026);
+    expect(verdict.incompleteReasons).toEqual(["plan-year:12:fetch failed", "plan-year:none_resolved_for:2026,2027"]);
   });
 });
 
