@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   bidWindowComment,
   bidWindowFields,
+  isBidWindowClosed,
   isPlaceholderWindow,
   planLotDateBackfill,
   type LotDateDeal
@@ -96,5 +97,27 @@ describe("planLotDateBackfill", () => {
     const plan = planLotDateBackfill([placeholderDeal({ ORIGIN_ID: "gz-plan:555" })], new Map(), new Set());
     expect(plan.updates).toEqual([]);
     expect(plan.stats.total).toBe(0);
+  });
+});
+
+describe("isBidWindowClosed", () => {
+  // 02.12.2026 12:00 по Алматы (UTC+5).
+  const now = new Date("2026-12-02T07:00:00Z");
+
+  it("treats a window that ended before now as closed", () => {
+    // 83062300-ЗЦП1: портал держит статус «приём ценовых предложений», а приём закончился в феврале.
+    expect(isBidWindowClosed({ startDate: "2026-02-12 14:10:00", endDate: "2026-02-16 14:10:00" }, now)).toBe(true);
+    expect(isBidWindowClosed({ startDate: "2026-11-30 09:00:00", endDate: "2026-12-02 11:59:00" }, now)).toBe(true);
+  });
+
+  it("keeps a window that ends later today or in the future", () => {
+    expect(isBidWindowClosed({ startDate: "2026-11-30 18:30:00", endDate: "2026-12-02 18:30:00" }, now)).toBe(false);
+    expect(isBidWindowClosed({ startDate: "2026-12-04 21:19:00", endDate: "2026-12-11 21:19:00" }, now)).toBe(false);
+  });
+
+  it("does not guess when the end date is unknown", () => {
+    expect(isBidWindowClosed(null, now)).toBe(false);
+    expect(isBidWindowClosed({ startDate: "2026-02-12 14:10:00", endDate: null }, now)).toBe(false);
+    expect(isBidWindowClosed({ startDate: null, endDate: "не указан" }, now)).toBe(false);
   });
 });

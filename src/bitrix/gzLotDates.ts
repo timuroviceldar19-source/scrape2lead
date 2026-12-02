@@ -56,6 +56,20 @@ export function bidWindowComment(window: LotBidWindow | null): string | null {
   return `Приём заявок: ${show(begin)} — ${show(close)} (время Алматы)`;
 }
 
+const REGISTRY_DATE_TIME = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})(?::(\d{2}))?/;
+const ALMATY_OFFSET_MS = 5 * 3_600_000;
+
+/**
+ * Приём заявок уже закончился. Поиск по году находит и такие лоты: портал месяцами держит у них статус
+ * «Опубликован (приём…)». Без известной даты окончания ничего не решаем — лот заводится как раньше.
+ */
+export function isBidWindowClosed(window: LotBidWindow | null, now: Date = new Date()): boolean {
+  const end = REGISTRY_DATE_TIME.exec(window?.endDate ?? "");
+  if (!end) return false;
+  const nowAlmaty = new Date(now.getTime() + ALMATY_OFFSET_MS).toISOString().slice(0, 19).replace("T", " ");
+  return `${end[1]} ${end[2]}:${end[3] ?? "00"}` < nowAlmaty;
+}
+
 function dayOf(value: string | null | undefined): string {
   return REGISTRY_DATE.exec(String(value ?? "").trim())?.[1] ?? "";
 }

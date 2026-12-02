@@ -7,6 +7,7 @@ import {
   buildLotsNstruSearchUrl,
   filterLotRows,
   gotoLotsPageWithRetry,
+  lotSearchMonths,
   looksLikeIgnoredEnstruFilter,
   readNstruCodes,
   resolveLotStatusIds,
@@ -89,6 +90,15 @@ describe("buildLotsNstruSearchUrl", () => {
     expect(url).not.toContain("page=");
   });
 
+  it("omits filter[month] for a whole-year search", () => {
+    // filter[month] на портале — месяц плана. Повторное объявление выходит позже этого месяца,
+    // поэтому поиск по году без месяца — единственный способ его увидеть.
+    const url = buildLotsNstruSearchUrl({ nameQuery: "компьютер", year: 2026, month: null });
+
+    expect(url).toContain("filter%5Byear%5D=2026");
+    expect(url).not.toContain("filter%5Bmonth%5D");
+  });
+
   it("includes status filters when provided", () => {
     const url = buildLotsNstruSearchUrl({
       nstruCode: "262011.100.000000",
@@ -135,6 +145,16 @@ describe("buildLotsNstruSearchUrl", () => {
   });
 });
 
+describe("lotSearchMonths", () => {
+  it("searches month by month by default", () => {
+    expect(lotSearchMonths({ months: [11, 12] })).toEqual([11, 12]);
+  });
+
+  it("makes one whole-year search per query when wholeYear is set", () => {
+    expect(lotSearchMonths({ months: [12], wholeYear: true })).toEqual([null]);
+  });
+});
+
 describe("resolveLotStatusIds", () => {
   it("maps status names and numeric strings to ids", () => {
     expect(resolveLotStatusIds(["Опубликован"])).toEqual([210]);
@@ -163,6 +183,29 @@ describe("looksLikeIgnoredEnstruFilter", () => {
       { lot_name: "Квартира" },
       { lot_name: "Счетчик газовый" },
       { lot_name: "Компьютер" }
+    ];
+    expect(looksLikeIgnoredEnstruFilter(items)).toBe(true);
+  });
+
+  it("accepts a valid code whose whole-year page has a few free-text lot names", () => {
+    // 262013.000.000011 за 2026 год (02.12.2026): 44 «Компьютер» и названия, которые заказчики пишут сами.
+    const items = [
+      ...Array.from({ length: 44 }, () => ({ lot_name: "Компьютер" })),
+      { lot_name: "Согласно технической спецификации" },
+      { lot_name: "«Согласно технической спецификации»" },
+      { lot_name: "ТЕХНИКАЛЫҚ ЕРЕКШЕЛІККЕ СӘЙКЕС САТЫП АЛУ" },
+      { lot_name: "Tehnikalyq erekshelikke saikes satyp alu" },
+      { lot_name: "Государственные закупки товаров согласно технической спецификации" },
+      { lot_name: "Компьютер в комплекте" }
+    ];
+    expect(looksLikeIgnoredEnstruFilter(items)).toBe(false);
+  });
+
+  it("flags a full unfiltered page where no name dominates", () => {
+    // 262013.000.000013 за 2026 год: 43 разных названия на 50 строк, самое частое — 7 раз.
+    const items = [
+      ...Array.from({ length: 7 }, () => ({ lot_name: "Услуги по доступу к Интернету" })),
+      ...Array.from({ length: 43 }, (_, index) => ({ lot_name: `Услуга ${index}` }))
     ];
     expect(looksLikeIgnoredEnstruFilter(items)).toBe(true);
   });

@@ -55,7 +55,7 @@ export function renderRunSummary(manifest: AutomationManifest): string {
       const page = query.failedPage === null ? "—" : query.totalPages && query.totalPages > query.failedPage
         ? `${query.failedPage}–${query.totalPages}` : query.totalPages === null ? `${query.failedPage} и далее` : String(query.failedPage);
       const reason = query.reason + (query.planPointIds?.length ? `; пункты: ${query.planPointIds.join(", ")}` : "");
-      lines.push(`| ${[query.stage, query.query, `${query.year}: ${query.months.join(", ")}`, page,
+      lines.push(`| ${[query.stage, query.query, `${query.year}: ${query.months.length ? query.months.join(", ") : "весь год"}`, page,
         String(query.keptRows), String(query.attempts), reason].map(cell).join(" | ")} |`);
     }
   }

@@ -74,6 +74,12 @@ describe("renderRunSummary", () => {
     expect(text).toContain("Панель\\|доска ещё"); expect(text).toContain("Timeout\\|network retry");
     expect(text).toContain("2027: 1, 2"); expect(text).toContain("2–3");
   });
+  it("labels a skipped whole-year lots search", () => {
+    const m = manifest();
+    m.stages.exportPlans = { ...m.stages.exportPlans, skipped: [{ stage: "lots" as const, query: "компьютер", year: 2026,
+      months: [], failedPage: 1, totalPages: null, keptRows: 0, attempts: 4, reason: "fetch failed" }] };
+    expect(renderRunSummary(m)).toContain("| lots | компьютер | 2026: весь год |");
+  });
   it("labels a valid empty collection explicitly", () => {
     const m = manifest(); m.stages.exportPlans.counts = { rows: 0, successful_queries: 1, skipped_queries: 0 };
     expect(renderRunSummary(m)).toContain("Найдено 0, сбоев нет");
