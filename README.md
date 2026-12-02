@@ -500,6 +500,7 @@ docs/           документация и скриншоты
 - [Рантбук F3 B2B](docs/runbooks/procurement-rollout.md) — источники, гейты, включение отправки
 - [Скользящее окно F3 B2B](docs/testing/f3-b2b-rolling-window.tdd.md) — почему год плана больше не берётся из `timestamp`
 - [Планы F3 без года](docs/testing/f3-epz-plans-without-year.tdd.md) — почему сборщик отдельно забирает позиции EPZ с пустым `plan_year_id`
+- [Лоты GZ по году](docs/testing/gz-lots-whole-year.tdd.md) — почему automation ищет лоты без фильтра месяца плана
 
 ### Состав рынка панелей и учебного оборудования
 

@@ -117,7 +117,9 @@ async function exportLotsForPeriods(configPath: string, outputPath: string, peri
   return exportPeriods("lots", outputPath, periods, [...nstruCodes, ...config.keywords], async (period, partPath) => {
     return exportGoszakupLotsByNstru({
       inputPath: config.inputPath, nstruCodes: nstruCodes.length ? nstruCodes : undefined, keywords: config.keywords,
-      year: period.year, months: period.months, statusIds: resolveLotStatusIds(config.statuses), minAmount: config.minAmount,
+      // Лоты ищем по году целиком: месяц плана у повторного объявления обычно уже прошёл (02.12.2026).
+      year: period.year, months: period.months, wholeYear: true,
+      statusIds: resolveLotStatusIds(config.statuses), minAmount: config.minAmount,
       excludeKeywords: config.excludeKeywords, maxPages: config.maxPages, delayMs: config.delayMs, headless: config.headless, debugDir: config.debugDir,
       pageLoadTimeoutMs: config.pageLoadTimeoutMs, outPath: partPath, partialCollection: true,
       maxConsecutiveNetworkFailures: config.maxConsecutiveNetworkFailures

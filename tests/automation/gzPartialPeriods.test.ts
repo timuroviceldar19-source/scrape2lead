@@ -59,6 +59,23 @@ describe.each(["plans", "lots"] as const)("partial %s across years", source => {
   });
 });
 
+it("asks the portal for whole years of lots, once per year of the window", async () => {
+  // Окно automation задаёт только годы: месяц плана у повторного объявления обычно уже прошёл.
+  const dir = root(), config = path.join(dir, "config.json");
+  fs.writeFileSync(config, JSON.stringify({ keywords: ["компьютер"] }));
+  mocks.lots.mockImplementation(options => part(options, 1));
+  await createRealAutomationDependencies().exportLots(config, path.join(dir, "lots.xlsx"), periods);
+  expect(mocks.lots.mock.calls.map(([options]) => [options.year, options.wholeYear])).toEqual([[2026, true], [2027, true]]);
+});
+
+it("keeps month filters for plans", async () => {
+  const dir = root(), config = path.join(dir, "config.json");
+  fs.writeFileSync(config, JSON.stringify({ keywords: ["Компьютер"] }));
+  mocks.plans.mockImplementation(options => part(options, 1));
+  await createRealAutomationDependencies().exportPlans(config, path.join(dir, "plans.xlsx"), periods);
+  expect(mocks.plans.mock.calls.map(([options]) => [options.months, options.wholeYear])).toEqual([[[11, 12], undefined], [[1, 2, 3, 4], undefined]]);
+});
+
 it("reports real input codes when a lots period aborts before returning a report", async () => {
   const dir = root(), config = path.join(dir, "config.json"), inputPath = path.join(dir, "codes.txt");
   fs.writeFileSync(inputPath, "262011.100.000001\n262013.100.000002\n");

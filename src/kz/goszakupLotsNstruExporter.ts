@@ -42,6 +42,11 @@ export interface GoszakupLotsNstruOptions {
   keywords?: string[];
   year?: number;
   months?: number[];
+  /**
+   * Искать по году без filter[month]. На портале это месяц плана, а повторное объявление
+   * (ОК2, ЗЦП3, ОИ2…) выходит уже после него: поиск по месяцам такие лоты не видит. `months` тогда не используется.
+   */
+  wholeYear?: boolean;
   statusIds?: number[];
   /** Drop lots with planned amount below this value (KZT). */
   minAmount?: number;
@@ -133,12 +138,22 @@ export const GZ_LOT_STATUS_BY_NAME: Record<string, number> = {
 /**
  * Goszakup silently drops filter[enstru] when the code is missing from its
  * dictionary and returns the full unfiltered lot list. A real code maps to a
- * single dictionary item name, so mixed lot names on one page mean the filter
- * was ignored.
+ * single dictionary item name, so a page where no lot name dominates means the
+ * filter was ignored.
  */
 export function looksLikeIgnoredEnstruFilter(items: Array<{ lot_name: string | null }>): boolean {
-  const names = new Set(items.map((item) => (item.lot_name ?? "").trim().toLocaleLowerCase("ru")).filter(Boolean));
-  return names.size > 3;
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    const name = (item.lot_name ?? "").trim().toLocaleLowerCase("ru");
+    if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  if (counts.size <= 3) return false;
+  // У настоящего кода одно название преобладает, а заказчики иногда пишут своё («Согласно технической
+  // спецификации»). На странице за весь год таких строк больше, поэтому одного «больше 3 названий» мало:
+  // фильтр считаем проигнорированным, только если ни одно название не набирает половины страницы.
+  const top = Math.max(...counts.values());
+  const named = [...counts.values()].reduce((sum, count) => sum + count, 0);
+  return top * 2 < named;
 }
 
 export function resolveLotStatusIds(statuses: string[]): number[] {
@@ -193,7 +208,8 @@ export function buildLotsNstruSearchUrl(options: {
   nstruCode?: string;
   nameQuery?: string;
   year: number;
-  month: number;
+  /** null — весь год, без filter[month]. */
+  month: number | null;
   statusIds?: number[];
   pageNum?: number;
   recordsPerPage?: number;
@@ -205,7 +221,7 @@ export function buildLotsNstruSearchUrl(options: {
   if (options.nstruCode) params.set("filter[enstru]", options.nstruCode);
   if (options.nameQuery) params.set("filter[name]", options.nameQuery);
   params.set("filter[year]", String(options.year));
-  params.set("filter[month]", String(options.month));
+  if (options.month !== null) params.set("filter[month]", String(options.month));
   for (const statusId of options.statusIds ?? []) {
     params.append("filter[status][]", String(statusId));
   }
@@ -214,6 +230,12 @@ export function buildLotsNstruSearchUrl(options: {
     params.set("page", String(options.pageNum + 1));
   }
   return `${BASE_URL}/ru/search/lots?${params.toString()}`;
+}
+
+/** Какие месяцы плана запрашивать: по одному или один поиск на весь год (null). */
+export function lotSearchMonths(options: Pick<GoszakupLotsNstruOptions, "months" | "wholeYear">): Array<number | null> {
+  if (options.wholeYear) return [null];
+  return options.months?.length ? options.months : DEFAULT_MONTHS;
 }
 
 interface LotSearchQuery {
@@ -239,7 +261,7 @@ export async function exportGoszakupLotsByNstru(
     throw new Error("No search queries: provide nstruCodes, keywords or a non-empty input file");
   }
   const year = options.year ?? DEFAULT_YEAR;
-  const months = options.months?.length ? options.months : DEFAULT_MONTHS;
+  const months = lotSearchMonths(options);
   const statusIds = options.statusIds ?? [];
   const maxPages = options.maxPages ?? DEFAULT_MAX_PAGES;
   const delayMs = options.delayMs ?? DEFAULT_DELAY_MS;
@@ -263,7 +285,7 @@ export async function exportGoszakupLotsByNstru(
   try {
     for (const query of queries) {
       for (const month of months) {
-        options.onProgress?.(`search ${query.type}=${query.value} year=${year} month=${month}`);
+        options.onProgress?.(`search ${query.type}=${query.value} year=${year} month=${month ?? "all"}`);
         const items = await collectLotsPageSet(page, {
           query,
           year,
@@ -279,7 +301,7 @@ export async function exportGoszakupLotsByNstru(
         });
 
         rows.push(...items.map((item) => buildExportRow(query.value, month, item)));
-        options.onProgress?.(`found ${query.type}=${query.value} month=${month} rows=${items.length}`);
+        options.onProgress?.(`found ${query.type}=${query.value} month=${month ?? "all"} rows=${items.length}`);
         if (delayMs > 0) await sleep(delayMs);
       }
     }
@@ -301,7 +323,7 @@ export async function exportGoszakupLotsByNstru(
     xlsxPath,
     rows: dedupedRows.length,
     codes: queries.length,
-    months,
+    months: months.filter((month): month is number => month !== null),
     ...collection?.report()
   };
 }
@@ -327,7 +349,7 @@ async function collectLotsPageSet(
   options: {
     query: LotSearchQuery;
     year: number;
-    month: number;
+    month: number | null;
     statusIds: number[];
     debugDir: string;
     maxPages: number;
@@ -341,7 +363,9 @@ async function collectLotsPageSet(
   const allItems: GoszakupLotItem[] = [];
   let pageNum = 0;
   let expectedPages: number | null = null;
-  const query = { stage: "lots" as const, query: options.query.value, year: options.year, months: [options.month] };
+  // months: [] — поиск на весь год (в Summary «весь год»).
+  const query = { stage: "lots" as const, query: options.query.value, year: options.year,
+    months: options.month === null ? [] : [options.month] };
   if (options.collection?.skipIfOpen(query)) return [];
 
   while (pageNum < options.maxPages) {
@@ -370,7 +394,7 @@ async function collectLotsPageSet(
     }
     fs.mkdirSync(options.debugDir, { recursive: true });
     fs.writeFileSync(
-      path.join(options.debugDir, `goszakup-lots-nstru-${sanitizeCode(options.query.value)}-month${options.month}-page${pageNum}.html`),
+      path.join(options.debugDir, `goszakup-lots-nstru-${sanitizeCode(options.query.value)}-month${options.month ?? "all"}-page${pageNum}.html`),
       html,
       "utf8"
     );
@@ -380,7 +404,7 @@ async function collectLotsPageSet(
 
     if (pageNum === 0 && options.query.type === "enstru" && looksLikeIgnoredEnstruFilter(items)) {
       console.warn(
-        `goszakup lots: filter[enstru]=${options.query.value} ignored by site (mixed lot names, code likely missing from dictionary) — skipping month ${options.month}`
+        `goszakup lots: filter[enstru]=${options.query.value} ignored by site (mixed lot names, code likely missing from dictionary) — skipping month ${options.month ?? "all"}`
       );
       options.collection?.complete();
       return [];
@@ -435,10 +459,11 @@ export async function gotoLotsPageWithRetry(
   throw new Error("unreachable navigation retry state");
 }
 
-function buildExportRow(code: string, month: number, item: GoszakupLotItem): GoszakupLotsNstruRow {
+function buildExportRow(code: string, month: number | null, item: GoszakupLotItem): GoszakupLotsNstruRow {
   return {
     nstru_code: code,
-    month: MONTH_NAMES_RU[month] ?? String(month),
+    // Поиск по году не знает месяц плана, колонка остаётся пустой.
+    month: month === null ? "" : MONTH_NAMES_RU[month] ?? String(month),
     lot_number: item.lot_number,
     lot_name: item.lot_name ?? "",
     announce_number: item.announce_number ?? "",

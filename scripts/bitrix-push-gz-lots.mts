@@ -4,7 +4,7 @@ import { chromium, type Browser, type Page } from "playwright";
 import { gzPortalLaunchOptions } from "../src/kz/gzPortalTls.js";
 import { parseAnnounceCustomer, type AnnounceCustomer } from "../src/kz/goszakupAnnounceCustomer.js";
 import { fetchLotBidWindow, type LotBidWindow } from "../src/kz/goszakupLotWindow.js";
-import { bidWindowComment, bidWindowFields, isPlaceholderWindow } from "../src/bitrix/gzLotDates.js";
+import { bidWindowComment, bidWindowFields, isBidWindowClosed, isPlaceholderWindow } from "../src/bitrix/gzLotDates.js";
 import {
   LOT_EXISTING_DEAL_FIELDS,
   evaluateLotDealUpdate,
@@ -194,6 +194,12 @@ async function main(): Promise<void> {
         }
 
         const bidWindow = await lookupBidWindow(row.lotNumber, goszakupToken, row.announceUrl);
+        // Новую сделку по лоту с закончившимся приёмом не заводим: продавать там уже нечего.
+        if (isBidWindowClosed(bidWindow)) {
+          stats.filtered += 1;
+          console.log(`[filtered] ${dealOriginId}: приём заявок закончился (${bidWindowComment(bidWindow)}) | ${buildTitle(row)}`);
+          continue;
+        }
 
         if (!args.execute) {
           console.log(`[dry-run] create ${dealOriginId}${customer ? ` bin=${customer.bin}` : ""} | ${bidWindowComment(bidWindow) ?? "срок приёма заявок не найден"} | ${buildTitle(row)}`);
@@ -542,7 +548,7 @@ function buildComments(row: GzLotRow, bidWindow: LotBidWindow | null): string {
     `Статус: ${row.status}`,
     `Количество: ${row.quantity}`,
     `Сумма: ${row.amount} KZT`,
-    `Месяц поставки: ${row.month}`,
+    row.month ? `Месяц поставки: ${row.month}` : null,
     `Поисковый запрос: ${row.query}`,
     `Лот: ${row.lotUrl}`,
     `Объявление: ${row.announceUrl}`,
