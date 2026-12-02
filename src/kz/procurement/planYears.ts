@@ -14,6 +14,8 @@ export interface PlanYearResolution {
   conflicts: string[];
   /** Сетевые и серверные сбои проб. Блокируют сбор: «года нет» из них не следует. */
   probeErrors: string[];
+  /** Все id, которые проба сопоставила с каким-либо годом, в порядке проб: доказательство, что проба работает. */
+  observedYears: EpzPlanYear[];
 }
 
 export interface PlanYearResolverOptions {
@@ -35,7 +37,7 @@ export async function resolveEpzPlanYearIds(
   options: PlanYearResolverOptions
 ): Promise<PlanYearResolution> {
   const wanted = [...new Set(targetYears)].sort((a, b) => a - b);
-  const resolution: PlanYearResolution = { resolved: [], unresolvedFutureYears: [], conflicts: [], probeErrors: [] };
+  const resolution: PlanYearResolution = { resolved: [], unresolvedFutureYears: [], conflicts: [], probeErrors: [], observedYears: [] };
   const sampleSize = Math.max(1, options.sampleSize ?? DEFAULT_SAMPLE_SIZE);
   const [from, to] = options.probeRange ?? DEFAULT_PROBE_RANGE;
   const found = new Map<number, number>();
@@ -49,6 +51,7 @@ export async function resolveEpzPlanYearIds(
       resolution.probeErrors.push(`plan-year:${candidate}:${message(error)}`);
       continue;
     }
+    if (year !== null) resolution.observedYears.push({ year, planYearId: candidate });
     if (year !== null && wanted.includes(year) && !found.has(year)) found.set(year, candidate);
   }
 
@@ -67,6 +70,40 @@ export async function resolveEpzPlanYearIds(
     else resolution.resolved.push({ year, planYearId: id });
   }
   return resolution;
+}
+
+export interface PlanYearVerdict {
+  /** Блокируют production. */
+  incompleteReasons: string[];
+  /** Видны в отчёте, не блокируют. */
+  warnings: string[];
+}
+
+/**
+ * Решает, что из резолвинга годов блокирует сбор.
+ *
+ * Сбой пробы и опровергнутый конфигом id блокируют: из них не следует, что года нет.
+ * Будущий ненайденный год — предупреждение: в EPZ он открывается не сразу.
+ * Ненайденный текущий год при исправной пробе (она узнала хотя бы один год и не упала) — тоже предупреждение:
+ * с апреля 2026 Samruk и MITWORK год не проставляют, позиций с ним нет, а позиции без года собирает
+ * отдельный проход. Если же проба не узнала ни одного года, похоже, что сменился формат источника, — блок.
+ */
+export function assessPlanYearResolution(
+  resolution: PlanYearResolution,
+  targetYears: number[],
+  currentYear: number
+): PlanYearVerdict {
+  const verdict: PlanYearVerdict = { incompleteReasons: [...resolution.probeErrors, ...resolution.conflicts], warnings: [] };
+  const probeHealthy = !resolution.probeErrors.length && resolution.observedYears.length > 0;
+  for (const year of resolution.unresolvedFutureYears) {
+    if (year > currentYear || resolution.probeErrors.length) verdict.warnings.push(`plan-year:${year}:not_open_yet`);
+    else if (probeHealthy) verdict.warnings.push(`plan-year:${year}:not_in_source`);
+    else verdict.incompleteReasons.push(`plan-year:${year}:unresolved_current_year`);
+  }
+  if (!resolution.resolved.length && !probeHealthy) {
+    verdict.incompleteReasons.push(`plan-year:none_resolved_for:${targetYears.join(",")}`);
+  }
+  return verdict;
 }
 
 /**

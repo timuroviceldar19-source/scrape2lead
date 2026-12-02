@@ -69,6 +69,13 @@ which probes the source and treats `planYearIds` in config as a hint to validate
 A contradicted hint or a transport failure blocks the run; a future year that is not open yet
 is only a warning. Re-pin `planYearIds` when a new year opens.
 
+**Since April 2026 most new plan items carry no plan year.** Approved Samruk items and almost all
+MITWORK items come with `plan_year_id: []` and a null `year` in the card, so the collector runs a second
+`plan-items` pass per keyword with `plan_year_id__isnull=true` (counted as `collection:plans_without_year`).
+Because of that, a current year the probe cannot find is only a warning (`plan-year:<year>:not_in_source`)
+as long as the probe recognised at least one other year and did not fail; if it recognised none, the run
+blocks. See `docs/testing/f3-epz-plans-without-year.tdd.md`.
+
 **EPZ publishes no approval date.** `decree_date` is null in every sampled record, so
 `UF_CRM_PLAN_APPROVED_AT` stays empty for now. The plan year comes from `year.year` and never
 from `row.timestamp`, which is a shared batch stamp: records from different years carry the

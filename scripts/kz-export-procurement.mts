@@ -8,7 +8,7 @@ import { enrichEligibleEpzCustomers } from "../src/kz/procurement/enrichment.js"
 import { enrichEligibleEpzPlanDetails } from "../src/kz/procurement/planDetail.js";
 import { classifyProcurementRecords } from "../src/kz/procurement/filter.js";
 import { buildPlanPeriodWindow } from "../src/kz/procurement/planPeriod.js";
-import { resolveEpzPlanYearIds } from "../src/kz/procurement/planYears.js";
+import { assessPlanYearResolution, resolveEpzPlanYearIds } from "../src/kz/procurement/planYears.js";
 import { fetchProcurementJson, withRetry } from "../src/kz/procurement/http.js";
 import { applyGoszakupEnrichmentCandidates, type GoszakupEnrichmentCandidate } from "../src/kz/procurement/goszakupEnrichment.js";
 import { ProcurementStorage } from "../src/kz/procurement/storage.js";
@@ -110,39 +110,19 @@ interface ExportArgs {
   years?: number[];
 }
 
-/**
- * Переносит результат резолвинга годов в отчёт о полноте сбора.
- *
- * Сбой пробы блокирует: из него не следует, что года нет. Опровергнутый конфигом id блокирует тоже.
- * Ненайденный будущий год — предупреждение: в EPZ он открывается не сразу.
- */
+/** Переносит вердикт по годам плана (`assessPlanYearResolution`) в отчёт о полноте сбора. */
 function applyPlanYearResolution(
   completeness: Parameters<typeof markWarning>[0],
   resolution: Awaited<ReturnType<typeof resolveEpzPlanYearIds>>,
   targetYears: number[]
 ): void {
-  for (const error of resolution.probeErrors) {
+  const verdict = assessPlanYearResolution(resolution, targetYears, new Date().getFullYear());
+  for (const reason of verdict.incompleteReasons) {
     completeness.complete = false;
-    completeness.incompleteReasons.push(error);
+    completeness.incompleteReasons.push(reason);
   }
-  for (const conflict of resolution.conflicts) {
-    completeness.complete = false;
-    completeness.incompleteReasons.push(conflict);
-  }
+  for (const warning of verdict.warnings) markWarning(completeness, warning);
   completeness.unresolvedFutureYears = resolution.unresolvedFutureYears;
-  const currentYear = new Date().getFullYear();
-  for (const year of resolution.unresolvedFutureYears) {
-    if (year <= currentYear && !resolution.probeErrors.length) {
-      completeness.complete = false;
-      completeness.incompleteReasons.push(`plan-year:${year}:unresolved_current_year`);
-    } else {
-      markWarning(completeness, `plan-year:${year}:not_open_yet`);
-    }
-  }
-  if (!resolution.resolved.length) {
-    completeness.complete = false;
-    completeness.incompleteReasons.push(`plan-year:none_resolved_for:${targetYears.join(",")}`);
-  }
 }
 
 /** Статус, заявленный в конфиге, но отсутствующий в источнике: видно в каждом отчёте, но не блокирует. */

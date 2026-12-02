@@ -102,6 +102,7 @@ function completenessRows(value: ProcurementCollectionCompleteness): Array<Array
     ...value.planYears.map((planYear) => [`collection:plan_year:${planYear.year}`, planYear.planYearId]),
     ["collection:year_conflicts", value.yearConflicts ?? 0],
     ["collection:month_unknown", value.monthUnknown ?? 0],
+    ["collection:plans_without_year", value.plansWithoutYear ?? 0],
     ["collection:pages_fetched", value.pagesFetched],
     ["collection:page_limit", value.pageLimit],
     ["detail:requested", value.detailRequested ?? 0],

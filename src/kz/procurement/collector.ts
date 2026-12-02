@@ -35,7 +35,7 @@ export async function collectExternalProcurement(options: ProcurementCollectorOp
   const collectedAt = now.toISOString();
   const records = new Map<string, ProcurementRecord>();
   const completeness: ProcurementCollectionCompleteness = {
-    complete: true, planYears, pageLimit: maxPages, pagesFetched: 0, incompleteReasons: [], warnings: []
+    complete: true, planYears, pageLimit: maxPages, pagesFetched: 0, incompleteReasons: [], warnings: [], plansWithoutYear: 0
   };
 
   for (const keyword of uniqueKeywords(options.keywords)) {
@@ -48,6 +48,21 @@ export async function collectExternalProcurement(options: ProcurementCollectorOp
         }
       }));
     }
+    // С апреля 2026 новые утверждённые позиции Samruk и почти все MITWORK приходят с пустым `plan_year_id`
+    // (в карточке год тоже null): запрос по году их не видит. Год и окно для них решают карточка и фильтр.
+    await safelyCollect("plan-items:no-year", keyword, completeness, async () => collectEpzKind({
+      kind: "plan-items", keyword, pageSize, maxPages, planYear: null, planStatusIds, now, fetchJson,
+      delayMs: options.delayMs ?? 0, completeness, onRow: (raw) => {
+        const record = parseEpzPlan(raw, collectedAt, null);
+        if (!record) return;
+        if (record.planYearId !== null) {
+          markIncomplete(completeness, `plan-items:no-year:${keyword}:row_has_plan_year`);
+          return;
+        }
+        records.set(key(record), record);
+        completeness.plansWithoutYear = (completeness.plansWithoutYear ?? 0) + 1;
+      }
+    }));
     await safelyCollect("lots", keyword, completeness, async () => collectEpzKind({
       kind: "lots", keyword, pageSize, maxPages, planYear: null, planStatusIds, now, fetchJson,
       delayMs: options.delayMs ?? 0, completeness, onRow: (raw) => {
@@ -71,7 +86,10 @@ interface EpzCollectionOptions {
   keyword: string;
   pageSize: number;
   maxPages: number;
-  /** Год плана для `plan-items`; для лотов не применяется — они отбираются по дедлайну. */
+  /**
+   * Год плана для `plan-items`; null — позиции без года (`plan_year_id__isnull=true`).
+   * Для лотов не применяется — они отбираются по дедлайну.
+   */
   planYear: EpzPlanYear | null;
   planStatusIds: number[];
   now: Date;
@@ -89,6 +107,7 @@ async function collectEpzKind(options: EpzCollectionOptions): Promise<void> {
     });
     if (options.kind === "plan-items") {
       if (options.planYear) params.set("plan_year_id", String(options.planYear.planYearId));
+      else params.set("plan_year_id__isnull", "true");
       params.set("status_id__in", options.planStatusIds.join("__"));
     } else {
       params.set("status_id__in", "6");
