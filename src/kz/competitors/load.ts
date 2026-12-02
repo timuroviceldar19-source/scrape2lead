@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { buildCompetitorsView } from "./aggregate.js";
-import { collectCompetitors, type CollectCompetitorsOptions } from "./collector.js";
+import { collectCompetitors, describeErrorChain, type CollectCompetitorsOptions } from "./collector.js";
 import { loadCompetitorsConfig } from "./config.js";
 import { CompetitorsStorage, DEFAULT_COMPETITORS_DB_PATH } from "./storage.js";
 import type { CompetitorsConfig, CompetitorsView } from "./types.js";
@@ -49,7 +49,7 @@ export async function updateCompetitorsWindow(options: UpdateCompetitorsWindowOp
       maxDurationMs
     });
     if (res.incomplete) {
-      const msg = `[Конкуренты] Сбор неполный: осталось ${res.remainingMissingDetails} карточек (${res.stopReason || "лимит времени/ошибки"}), используем актуальный кэш`;
+      const msg = `[Конкуренты] Сбор неполный: осталось ${res.remainingMissingDetails} карточек (${res.stopReason || "лимит времени/ошибки"}; ошибок ${res.errors.length}), используем актуальный кэш`;
       if (options.strict) throw new Error(msg);
       console.warn(`::warning::${msg}`);
     } else {
@@ -60,7 +60,7 @@ export async function updateCompetitorsWindow(options: UpdateCompetitorsWindowOp
     return res.lotsCount;
   } catch (err) {
     if (options.strict) throw err;
-    console.warn(`::warning::[Конкуренты] Ошибка при утреннем обновлении (используем вчерашний кэш): ${err instanceof Error ? err.message : String(err)}`);
+    console.warn(`::warning::[Конкуренты] Ошибка при утреннем обновлении (используем вчерашний кэш): ${describeErrorChain(err)}`);
     return undefined;
   }
 }

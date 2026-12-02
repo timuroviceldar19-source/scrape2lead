@@ -43,6 +43,66 @@ export class CaptchaError extends Error {
   }
 }
 
+/**
+ * Сетевой сбой запроса к порталу. Node fetch бросает `TypeError: fetch failed`, а настоящая причина
+ * (UND_ERR_CONNECT_TIMEOUT, UNABLE_TO_VERIFY_LEAF_SIGNATURE, ECONNRESET...) лежит в `cause`.
+ * Здесь она выносится в сообщение вместе с хостом и путём (без query), оригинал остаётся в `cause`.
+ */
+export class FetchNetworkError extends Error {
+  readonly code: string | undefined;
+  constructor(message: string, code: string | undefined, cause: unknown) {
+    super(message, { cause });
+    this.name = "FetchNetworkError";
+    this.code = code;
+  }
+}
+
+/** Цепочка `error.cause` → «code (message) <- ...». Глубина ограничена. */
+export function describeErrorChain(err: unknown): string {
+  const parts: string[] = [];
+  let cur: unknown = err;
+  for (let i = 0; i < 5 && cur; i++) {
+    if (typeof cur !== "object") {
+      parts.push(String(cur));
+      break;
+    }
+    const e = cur as { name?: unknown; message?: unknown; code?: unknown; cause?: unknown };
+    const code = typeof e.code === "string" ? e.code : "";
+    const name = typeof e.name === "string" ? e.name : "Error";
+    const msg = typeof e.message === "string" ? e.message : "";
+    const text = code ? `${code}${msg && msg !== "fetch failed" ? ` (${msg})` : ""}` : msg || name;
+    if (!parts.includes(text)) parts.push(text);
+    cur = e.cause;
+  }
+  return parts.join(" <- ") || "unknown error";
+}
+
+function urlForLog(url: string): string {
+  try {
+    const u = new URL(url);
+    return `${u.host}${u.pathname}`;
+  } catch {
+    return url.slice(0, 120);
+  }
+}
+
+/** Оборачивает сбой самого fetch (нет HTTP-ответа) в FetchNetworkError с причиной, хостом и путём. */
+function wrapFetchError(err: unknown, url: string): unknown {
+  if (err instanceof CaptchaError || err instanceof BudgetExceededError || err instanceof FetchNetworkError) return err;
+  let code: string | undefined;
+  let cur: unknown = err;
+  for (let i = 0; i < 5 && cur && typeof cur === "object"; i++) {
+    const c = (cur as { code?: unknown }).code;
+    if (typeof c === "string") {
+      code = c;
+      break;
+    }
+    cur = (cur as { cause?: unknown }).cause;
+  }
+  if (!code && err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) code = err.name;
+  return new FetchNetworkError(`fetch failed: ${describeErrorChain(err)} [${urlForLog(url)}]`, code, err);
+}
+
 export class BudgetExceededError extends Error {
   constructor(message: string) {
     super(message);
@@ -406,15 +466,20 @@ class PoliteHttpClient {
   ): Promise<{ res: Response; buf: Buffer; captchaReason: string | null }> {
     let currentUrl = url;
     for (let hop = 0; hop < 6; hop++) {
-      const res = await this.fetchFn(currentUrl, {
-        redirect: "manual",
-        headers: {
-          "User-Agent": USER_AGENT,
-          "Accept-Language": "ru-RU,ru;q=0.9",
-          ...headers
-        },
-        signal: AbortSignal.timeout(this.timeoutMs)
-      });
+      let res: Response;
+      try {
+        res = await this.fetchFn(currentUrl, {
+          redirect: "manual",
+          headers: {
+            "User-Agent": USER_AGENT,
+            "Accept-Language": "ru-RU,ru;q=0.9",
+            ...headers
+          },
+          signal: AbortSignal.timeout(this.timeoutMs)
+        });
+      } catch (err) {
+        throw wrapFetchError(err, currentUrl);
+      }
 
       if (res.status >= 300 && res.status < 400) {
         const location = res.headers.get("location") || "";
@@ -537,6 +602,13 @@ export interface DiscoverLotsOptions extends HttpClientOptions {
   methodId?: number;
   concurrency?: number;
   client?: PoliteHttpClient;
+  /**
+   * Если передан массив, сбой поиска по одному коду не валит весь поиск: текст ошибки кладётся сюда,
+   * собранное по остальным кодам возвращается. `maxConsecutiveCodeFailures` сбоев подряд — портал лежит:
+   * без единого успешного кода бросается ошибка, иначе оставшиеся коды пропускаются.
+   */
+  discoveryErrors?: string[];
+  maxConsecutiveCodeFailures?: number;
   onProgress?: (info: { code: string; index: number; total: number; found: number }) => void;
 }
 
@@ -591,7 +663,8 @@ export async function discoverCompetitorLots(options: DiscoverLotsOptions): Prom
         }
         return parsed;
       } catch (err) {
-        if (err instanceof CaptchaError || err instanceof BudgetExceededError) {
+        // Сетевой сбой getBuffer уже повторил сам; повторять здесь ещё раз — лишние минуты таймаутов.
+        if (err instanceof CaptchaError || err instanceof BudgetExceededError || err instanceof FetchNetworkError) {
           throw err;
         }
         lastErr = err;
@@ -600,8 +673,37 @@ export async function discoverCompetitorLots(options: DiscoverLotsOptions): Prom
     throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
   };
 
+  const maxConsecutiveCodeFailures = options.maxConsecutiveCodeFailures ?? 3;
+  let consecutiveCodeFailures = 0;
+  let aborted = false;
+  let lastCodeError: unknown;
   let done = 0;
   const perCode = await mapWithConcurrency(options.enstruCodes, concurrency, async (code) => {
+    if (aborted) return [];
+    try {
+      const items = await discoverOneCode(code);
+      consecutiveCodeFailures = 0;
+      return items;
+    } catch (err) {
+      if (err instanceof CaptchaError || err instanceof BudgetExceededError || !options.discoveryErrors) throw err;
+      consecutiveCodeFailures++;
+      lastCodeError = err;
+      options.discoveryErrors.push(`discover ${code}: ${err instanceof Error ? err.message : String(err)}`);
+      if (consecutiveCodeFailures >= maxConsecutiveCodeFailures) {
+        // Портал не отвечает подряд на несколько кодов. Если ни один код ещё не прочитан — это полный
+        // сбой, пусть вызывающий увидит ошибку; иначе оставляем собранное и пропускаем остальные коды.
+        if (done === 0) throw err;
+        aborted = true;
+        options.discoveryErrors.push(`discover: прервано после ${consecutiveCodeFailures} сбоев подряд, остальные коды пропущены`);
+      }
+      return [];
+    }
+  });
+
+  // Ни один код не прочитан (портал недоступен целиком) — это ошибка, а не «неполный сбор».
+  if (options.enstruCodes.length > 0 && done === 0 && lastCodeError) throw lastCodeError;
+
+  async function discoverOneCode(code: string): Promise<DiscoveredLotRecord[]> {
     const page1 = await fetchSearchPage(buildUrl(code, 1), 0);
     const items: DiscoveredLotRecord[] = [...page1.items];
     const pages = page1.total > 0 ? Math.ceil(page1.total / RECORDS_PER_PAGE) : 1;
@@ -618,7 +720,7 @@ export async function discoverCompetitorLots(options: DiscoverLotsOptions): Prom
     done++;
     options.onProgress?.({ code, index: done, total: options.enstruCodes.length, found: items.length });
     return items;
-  });
+  }
 
   const deduped = new Map<string, DiscoveredLotRecord>();
   for (const list of perCode) {
@@ -735,6 +837,7 @@ export async function collectCompetitors(options: CollectCompetitorsOptions): Pr
           enstruCodes,
           concurrency: 1,
           client,
+          discoveryErrors: errors,
           onProgress: (info) => {
             if (info.index % 10 === 0 || info.index === info.total) {
               options.onProgress?.("discover_progress", `${info.index}/${info.total} (${info.code}: ${info.found})`);
@@ -997,7 +1100,8 @@ export async function collectCompetitors(options: CollectCompetitorsOptions): Pr
     const remainingMissingDetails = storage
       .loadAllRawLots()
       .filter((r) => !isValidLotDetail(r.lotDetail, r.lotNumber)).length;
-    const incomplete = Boolean(fatalStop) || remainingMissingDetails > 0;
+    const discoveryFailures = errors.filter((e) => e.startsWith("discover"));
+    const incomplete = Boolean(fatalStop) || remainingMissingDetails > 0 || discoveryFailures.length > 0;
 
     if (fatalStop && storage.loadLots().length > 0 && remainingMissingDetails > 0) {
       // Stopped mid-run (captcha/budget): update normalized tables ONLY when all details are loaded, or keep valid DB intact.
@@ -1035,7 +1139,7 @@ export async function collectCompetitors(options: CollectCompetitorsOptions): Pr
       refreshedAnnos,
       remainingMissingDetails,
       incomplete,
-      stopReason: fatalStop?.message,
+      stopReason: fatalStop?.message ?? (discoveryFailures.length > 0 ? `поиск лотов неполный: ${discoveryFailures[0]}` : undefined),
       errors
     };
   } finally {
