@@ -50,6 +50,9 @@ import { loadRegisterView } from "../src/bitrix/salesPult/register/load.js";
 import { loadFinanceView } from "../src/bitrix/salesPult/finance/load.js";
 import { buildStockAvailability, buildStockDemand, summarizeStagnantDemand, withStockHints } from "../src/bitrix/salesPult/stock/availability.js";
 import { updateMarketWindow } from "../src/kz/market/updateWindow.js";
+import { fetchMarketUnits } from "../src/kz/market/fetchMarket.js";
+import { CompetitorsStorage, DEFAULT_COMPETITORS_DB_PATH } from "../src/kz/competitors/storage.js";
+import { AttemptTimeoutError, RETRY_TOTAL_BUDGET_MIN, hasAbandonedWork, maybeRetryRefresh, withTimeout } from "../src/kz/staleRetry.js";
 import { loadMarketView } from "../src/kz/market/load.js";
 import { buildAllMarketMonthContracts, filterMarketUnitsForView } from "../src/kz/market/aggregate.js";
 import { loadMarketConfig } from "../src/kz/market/config.js";
@@ -377,6 +380,18 @@ export async function runSalesPult(args: string[], options?: SalesPultRunOptions
       todayAlmaty,
       strict: args.includes("--competitors-update-strict")
     });
+  }
+
+  // Утреннее обновление могло не достучаться до портала: в site-запуске повторяем, не чаще раза в час.
+  if (
+    !options?.skipUpdates &&
+    mode === "site" &&
+    !marketUpdate &&
+    !compUpdate &&
+    process.env.MARKET_RESEED !== "true" &&
+    process.env.PULT_STALE_RETRY !== "off"
+  ) {
+    await retryStaleCaches(todayAlmaty);
   }
 
   // Weekend and holiday check for scheduled reporting modes
@@ -1096,6 +1111,69 @@ export async function runSalesPult(args: string[], options?: SalesPultRunOptions
   throw new SalesPultCliError(`Unknown mode: ${mode}`);
 }
 
+const MARKET_ATTEMPT_MARK = "data/market/refresh-attempt.json";
+const COMPETITORS_ATTEMPT_MARK = "data/competitors/refresh-attempt.json";
+
+function readCompetitorsUpdatedAt(): string | undefined {
+  if (!fs.existsSync(path.resolve(DEFAULT_COMPETITORS_DB_PATH))) return undefined;
+  try {
+    const storage = new CompetitorsStorage(path.resolve(DEFAULT_COMPETITORS_DB_PATH));
+    try {
+      return storage.getMeta("updated_at") ?? undefined;
+    } finally {
+      storage.close();
+    }
+  } catch {
+    return undefined;
+  }
+}
+
+/** Повтор обновления рынка и конкурентов в site-запуске; ошибки только в лог. */
+async function retryStaleCaches(todayAlmaty: string): Promise<void> {
+  const ctx = { todayAlmaty, budget: { remainingMs: RETRY_TOTAL_BUDGET_MIN * 60_000 } };
+  await maybeRetryRefresh(
+    {
+      label: "Рынок",
+      markPath: MARKET_ATTEMPT_MARK,
+      getUpdatedAt: () => loadStoredMarketData(DEFAULT_MARKET_UNITS_PATH).updatedAt,
+      run: async (budgetMs) => {
+        let timedOut = false;
+        // После таймаута оборванная выгрузка не должна позже перезаписать кэш.
+        const guardedFetch: typeof fetchMarketUnits = async (o) => {
+          const res = await fetchMarketUnits(o);
+          if (timedOut) throw new AttemptTimeoutError("выгрузка завершилась после лимита, кэш не тронут");
+          return res;
+        };
+        try {
+          const total = await withTimeout(
+            updateMarketWindow({ todayAlmaty, token: process.env.GOSZAKUP_TOKEN?.trim() || null, fetchUnits: guardedFetch }),
+            budgetMs
+          );
+          return total !== undefined;
+        } catch (err) {
+          timedOut = true;
+          console.warn(`::warning::[Рынок] Повтор обновления: ${err instanceof Error ? err.message : String(err)}`);
+          return false;
+        }
+      }
+    },
+    ctx
+  );
+  await maybeRetryRefresh(
+    {
+      label: "Конкуренты",
+      markPath: COMPETITORS_ATTEMPT_MARK,
+      getUpdatedAt: readCompetitorsUpdatedAt,
+      run: async (budgetMs) => {
+        // Та же функция, что утром; лимит времени она принимает сама.
+        await updateCompetitorsWindow({ todayAlmaty, maxDurationMs: budgetMs });
+        return readCompetitorsUpdatedAt()?.slice(0, 10) === todayAlmaty;
+      }
+    },
+    ctx
+  );
+}
+
 export async function main(
   args: string[] = process.argv.slice(2),
   options?: SalesPultRunOptions
@@ -1110,7 +1188,10 @@ export async function main(
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  void main();
+  // Оборванная по времени выгрузка может держать процесс открытым; результат пульта уже записан.
+  void main().then(() => {
+    if (hasAbandonedWork()) process.exit(process.exitCode ?? 0);
+  });
 }
 
 export { formatAlmatyTime };
