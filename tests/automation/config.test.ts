@@ -73,6 +73,23 @@ describe("automation workflow config", () => {
     expect(lots.excludeKeywords.some((stop) => lotName.includes(stop.toLowerCase()))).toBe(false);
   });
 
+  it("searches daily lots for multimedia systems by ENS TRU code and by name", () => {
+    const lots = JSON.parse(fs.readFileSync(loadAutomationConfig("config/automation.json").lotsConfig, "utf8")) as {
+      keywords: string[];
+      nstruCodes: string[];
+      excludeKeywords: string[];
+      minAmount: number;
+    };
+    // 02–03.12.2026: 16 лотов ЗЦП «Система мультимедийная образовательная» (Туркестанская область, 219,3 млн ₸,
+    // 129 систем по 1,7 млн ₸) вышли мимо робота: ни кода 262030.100.000011/13, ни слова в настройках не было.
+    expect(lots.nstruCodes).toEqual(expect.arrayContaining(["262030.100.000011", "262030.100.000013"]));
+    expect(lots.keywords).toContain("система мультимедийная");
+    const lotName = "Система мультимедийная образовательная".toLowerCase();
+    expect(lots.keywords.some((keyword) => lotName.includes(keyword.toLowerCase()))).toBe(true);
+    expect(lots.excludeKeywords.some((stop) => lotName.includes(stop.toLowerCase()))).toBe(false);
+    expect(lots.minAmount).toBeLessThanOrEqual(1_700_000);
+  });
+
   it("does not demand the GZ collector configs for an F3 run", () => {
     const config = loadAutomationConfig("config/automation.f3.json");
     expect(config.plansConfig).toBe("config/gz-plans.json");
