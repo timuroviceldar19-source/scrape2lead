@@ -105,6 +105,25 @@ describe("shipped GZ quantity rules: classification", () => {
     expect(ruleOf("Ноутбук и МФУ")).toBe("pc");
   });
 
+  it("keeps multimedia systems in the panels group, by name or by ENS TRU code", () => {
+    // Отдел продаж ведёт «Систему мультимедийную образовательную» вместе с интерактивными панелями (группа ИП).
+    expect(ruleOf("Система мультимедийная образовательная", "262030.100.000013")).toBe("panels");
+    expect(ruleOf("Система мультимедийная образовательная")).toBe("panels");
+    expect(ruleOf("Мультимедийная система")).toBe("panels");
+    // Название лота бывает любым («Согласно технической спецификации»), тогда решает код.
+    expect(ruleOf("Согласно технической спецификации", "262030.100.000011")).toBe("panels");
+    expect(ruleOf("Согласно технической спецификации", "262030.100.000013")).toBe("panels");
+    // Слово «компьютер» в названии системы не уводит её под порог ПК.
+    expect(ruleOf("Система мультимедийная образовательная с компьютером")).toBe("panels");
+  });
+
+  it("does not let «мультимедийный» turn a laptop or a keyboard into a panel", () => {
+    expect(ruleOf("Ноутбук мультимедийный")).toBe("pc");
+    expect(ruleOf("Мультимедийная клавиатура")).toBeNull();
+    expect(ruleOf("Компьютер", "262013.000.000011")).toBe("pc");
+    expect(ruleOf("Компьютер", "262013.000.000013")).toBe("pc");
+  });
+
   it("keeps interactive panels out of every quantity rule", () => {
     expect(ruleOf("Панель интерактивная", "262030.100.000043")).toBe("panels");
     expect(ruleOf("Интерактивная панель с компьютером")).toBe("panels");
@@ -160,6 +179,18 @@ describe("shipped GZ quantity rules: decisions", () => {
     expect(check("Комплект оборудования для компьютерного класса", "1")).toMatchObject({ allowed: true, ruleName: null });
   });
 
+  it("creates deals for the Turkestan multimedia lots of 02–03.12.2026, small ones included", () => {
+    // Лоты ЗЦП «Система мультимедийная образовательная»: от 2 до 20 систем по 1,7 млн ₸, код 262030.100.000013.
+    for (const [quantity, amount] of [["20", "34 000 000.00"], ["8", "13 600 000.00"], ["3", "5 100 000.00"], ["2", "3 400 000.00"]]) {
+      expect(check("Система мультимедийная образовательная", quantity, "262030.100.000013", amount))
+        .toMatchObject({ allowed: true, ruleName: "panels", reason: null, warning: null });
+    }
+    // Одна система на 900 тыс. ₸ — тоже заводится: у панелей порога нет.
+    expect(check("Система мультимедийная образовательная", "1", "262030.100.000013")).toMatchObject({ allowed: true, ruleName: "panels" });
+    // Ноутбук «мультимедийный» по-прежнему под порогом ПК.
+    expect(check("Ноутбук мультимедийный", "1")).toMatchObject({ allowed: false, ruleName: "pc" });
+  });
+
   it("creates the deal with a warning when the quantity cannot be read", () => {
     expect(check("Компьютер", "")).toMatchObject({
       allowed: true, ruleName: "pc", reason: null,
@@ -213,6 +244,17 @@ describe("shipped collectors and quantity rules agree", () => {
     const panels = keywordsOf("config/gz-lots-computers.json").filter((keyword) => /панел|доска/i.test(keyword));
     expect(panels.length).toBeGreaterThan(0);
     for (const keyword of panels) expect(ruleOf(keyword)).toBe("panels");
+  });
+
+  it("keeps the multimedia keyword and codes of the daily lots free of any limit", () => {
+    const lots = JSON.parse(fs.readFileSync("config/gz-lots-computers.json", "utf8")) as { keywords: string[]; nstruCodes: string[] };
+    const keywords = lots.keywords.filter((keyword) => /мультимедий/i.test(keyword));
+    expect(keywords.length).toBeGreaterThan(0);
+    for (const keyword of keywords) expect(ruleOf(keyword)).toBe("panels");
+    const codes = lots.nstruCodes.filter((code) => code.startsWith("262030.100.00001"));
+    expect(codes).toEqual(["262030.100.000011", "262030.100.000013"]);
+    // Лот, найденный по коду, приходит в правила с этим кодом (`lotTruCode` берёт его из запроса), название может быть любым.
+    for (const code of codes) expect(ruleOf("Согласно технической спецификации", code)).toBe("panels");
   });
 });
 
