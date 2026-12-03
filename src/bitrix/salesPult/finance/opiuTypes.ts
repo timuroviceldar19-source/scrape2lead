@@ -61,17 +61,19 @@ export interface OpiuRow {
 }
 
 export interface OpiuReport {
-  /** Стабильный ключ компании в книге ("main" для листа «ОПиУ» или суффикс в нижнем регистре). */
+  /** Стабильный ключ компании в книге ("cons" для «ОПиУ конс.», "main" для «ОПиУ» или суффикс в нижнем регистре). */
   id?: string;
   /** Имя листа ОПиУ в книге. */
   sheetName?: string;
+  /** Признак консолидированного листа («ОПиУ конс.»). */
+  isConsolidated?: boolean;
   /** Наименование организации из шапки листа ОПиУ (если заполнено). */
   organization?: string;
   /** Единица измерения из шапки («тенге без НДС»). */
   unitLabel?: string;
   /** Примечание из нижней части листа ОПиУ (если есть). */
   note?: string;
-  /** Период последнего столбца, например «9 мес. 2026» или «2026». */
+  /** Период последнего столбца, например «9 мес. 2026» или «2026 г.». */
   periodLabel: string;
   /** Годовые столбцы по возрастанию. */
   years: OpiuYearColumn[];
@@ -85,93 +87,11 @@ export interface OpiuReport {
   warnings: string[];
 }
 
-export interface OpiuSummaryCompanyRow {
-  cid: string;
-  name: string;
-  period: string;
-  rev: number;
-  gross: number;
-  op: number;
-  /** Расходы прошлого года (в 2026 — «Расходы 2025 года» между операц. и чист. прибылью). */
-  priorYearExpenses: number;
-  net: number;
-  margin: number | null;
-  ros: number | null;
-}
-
-export interface OpiuSummaryTotals {
-  rev: number;
-  gross: number;
-  op: number;
-  priorYearExpenses: number;
-  net: number;
-  margin: number | null;
-  opMargin: number | null;
-  ros: number | null;
-}
-
-export type OpiuEliminationKind = "services" | "other-income" | "goods";
-
-export interface OpiuEliminationItem {
-  sellerId: string;
-  sellerName: string;
-  buyerId: string;
-  buyerName: string;
-  kind: OpiuEliminationKind;
-  /** Читаемое пояснение, какие строки ОПиУ затронуты («Услуги (010 ↔ 014)» и т.п.). */
-  detail: string;
-  amount: number;
-}
-
-export interface OpiuEliminatedBlock {
-  /** Общий закрытый период (например «9 мес. 2026» или «2025»). */
-  periodLabel: string;
-  /** Обрезаны ли компании с более поздними месяцами до общего периода. */
-  alignedToCommonPeriod: boolean;
-  /** Строки компаний за общий период (до вычета ВГО). */
-  rows: OpiuSummaryCompanyRow[];
-  /** Поправки ВГО (со знаком влияния на итог: выручка отрицательная, чистая прибыль 0). */
-  adjustment: {
-    rev: number;
-    gross: number;
-    op: number;
-    net: number;
-  };
-  /** Консолидированный итог группы после исключения ВГО. */
-  totals: OpiuSummaryTotals;
-  /** Полная расшифровка исключённых внутригрупповых операций. */
-  eliminations: OpiuEliminationItem[];
-  /** Есть ли товарные ВГО (вычтены из выручки и себестоимости без поправки на остатки ТМЦ). */
-  hasGoodsElimination: boolean;
-}
-
-export interface OpiuYearSummary {
-  year: string;
-  /** Подпись столбца расходов прошлого года (например «Расходы 2025 года»), если есть данные за этот год. */
-  priorYearLabel?: string;
-  /** Источник данных столбца расходов прошлого года («explicit» — отдельная строка ОПиУ, «025» — невычитаемые прочие расходы). */
-  priorYearSource?: "explicit" | "025";
-  /** Обычная сводка (сумма ОПиУ без исключения ВГО). */
-  raw: {
-    rows: OpiuSummaryCompanyRow[];
-    totals: OpiuSummaryTotals;
-  };
-  /** Сводка с исключением внутригрупповых оборотов (по общему закрытому периоду). */
-  eliminated: OpiuEliminatedBlock;
-}
-
-export interface OpiuGroupSummary {
-  years: string[];
-  byYear: Record<string, OpiuYearSummary>;
-}
-
 export interface OpiuView {
   /** Основной (первый) ОПиУ — сохранён для обратной совместимости. */
   report?: OpiuReport;
-  /** Все ОПиУ из книги (основной лист «ОПиУ» первым, далее «ОПиУ_*» в порядке книги). */
+  /** Все ОПиУ из книги («ОПиУ конс.» первым, далее «ОПиУ» / «ОПиУ_*» в порядке книги). */
   reports?: OpiuReport[];
-  /** Предрасчитанная сводка по всем компаниям (включая «Расходы 2025 года» и режим без ВГО). */
-  summary?: OpiuGroupSummary;
   file?: FinanceFileInfo;
   error?: string;
   notice?: string;

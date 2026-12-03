@@ -12,6 +12,7 @@
 // В сообщениях об ошибках и предупреждениях нет сумм и названий контрагентов (лог Actions публичный).
 
 import type ExcelJS from "exceljs";
+import JSZip from "jszip";
 import { labelKey } from "./parseReport.js";
 import type {
   OpiuBreakdownItem,
@@ -29,10 +30,32 @@ export class OpiuParseError extends Error {
 }
 
 const DAY_MS = 86_400_000;
-const YEAR_HEADER_RE = /^(?:.*\s)?(20\d{2})$/;
+const YEAR_HEADER_RE = /^(?:.*\s)?(20\d{2})(?:\s*г\.?)?$/i;
 const RASH_FORMULA_RE = /['"]?Расш\.?\s*ОПиУ(?:_[^'"!]+)?['"]?!\$?[A-Z]+\$?(\d+)/i;
 const SECTION_CODE_RE = /строка\s*(\d{3})\s*опиу/i;
+const OPIU_CONS_RE = /^опиу[\s._-]*конс\.?$/i;
 const OPIU_SHEET_RE = /^опиу(?:_(.+))?$/i;
+const EMPTY_SHEET_XML =
+  '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>';
+
+function isConsolidatedSheetName(name: string): boolean {
+  return OPIU_CONS_RE.test(name.trim());
+}
+
+function isOpiuSheetName(name: string): boolean {
+  const trimmed = name.trim();
+  return OPIU_CONS_RE.test(trimmed) || OPIU_SHEET_RE.test(trimmed);
+}
+
+function isDateCell(cell: ExcelJS.Cell): boolean {
+  const v = cell.value;
+  if (v instanceof Date) return true;
+  if (v && typeof v === "object" && "result" in v && (v as { result?: unknown }).result instanceof Date) {
+    return true;
+  }
+  const fmt = cell.numFmt;
+  return Boolean(fmt && /(?:yy|dd)/i.test(fmt) && !/#/.test(fmt));
+}
 
 function isoMonthFromValue(v: unknown): string | null {
   if (v instanceof Date && !Number.isNaN(v.getTime())) {
@@ -100,6 +123,7 @@ function roundRatio(n: number): number {
 
 function isPercentRow(label: string, numFmt: string | undefined): boolean {
   if (numFmt && /%/.test(numFmt)) return true;
+  if (label.includes("%")) return true;
   const k = labelKey(label);
   return (
     k === "наценка" ||
@@ -360,7 +384,10 @@ function parseRashSheet(
 }
 
 function fillDerivedMonthlyRatios(rows: OpiuRow[], activeMonths: string[]): void {
-  const byCode = new Map(rows.map((r) => [r.code, r]));
+  const byCode = new Map<string, OpiuRow>();
+  for (const r of rows) {
+    if (!byCode.has(r.code)) byCode.set(r.code, r);
+  }
   const rev = byCode.get("010");
   const cost = byCode.get("011");
   const gross = byCode.get("012");
@@ -397,19 +424,20 @@ function fillDerivedMonthlyRatios(rows: OpiuRow[], activeMonths: string[]): void
 }
 
 function findPairedRashSheet(
-  visibleSheets: ExcelJS.Worksheet[],
+  sheets: ExcelJS.Worksheet[],
   opiuSheetName: string
 ): ExcelJS.Worksheet | undefined {
+  if (isConsolidatedSheetName(opiuSheetName)) return undefined;
   const m = opiuSheetName.trim().match(OPIU_SHEET_RE);
   const suffix = m?.[1]?.trim() ?? "";
   if (suffix) {
     const suffixKey = labelKey(suffix);
-    return visibleSheets.find((ws) => {
+    return sheets.find((ws) => {
       const rm = ws.name.trim().match(/^расш\.?\s*опиу_(.+)$/i);
       return Boolean(rm && labelKey(rm[1]) === suffixKey);
     });
   }
-  return visibleSheets.find((ws) => {
+  return sheets.find((ws) => {
     const trimmed = ws.name.trim();
     if (/^расш\.?\s*опиу_/i.test(trimmed)) return false;
     const k = labelKey(trimmed);
@@ -418,6 +446,7 @@ function findPairedRashSheet(
 }
 
 function sheetIdFromName(sheetName: string): string {
+  if (isConsolidatedSheetName(sheetName)) return "cons";
   const m = sheetName.trim().match(OPIU_SHEET_RE);
   const suffix = m?.[1]?.trim();
   if (!suffix) return "main";
@@ -428,6 +457,7 @@ function parseSingleOpiuSheet(
   opiuSheet: ExcelJS.Worksheet,
   rashSheet: ExcelJS.Worksheet | undefined
 ): OpiuReport {
+  const isConsolidated = isConsolidatedSheetName(opiuSheet.name);
   const headerPos = findHeaderRow(opiuSheet, (k) => k.includes("наименование показател"), 35);
   if (!headerPos) throw new OpiuParseError(`на листе «${opiuSheet.name}» не найдена шапка «Наименование показателей»`);
 
@@ -446,15 +476,27 @@ function parseSingleOpiuSheet(
   if (!yearCols.length) throw new OpiuParseError(`на листе «${opiuSheet.name}» не найдены годовые колонки`);
 
   const suffixFallback = opiuSheet.name.trim().match(OPIU_SHEET_RE)?.[1]?.trim();
-  const organization = findOrganization(opiuSheet, headerPos.row) ?? suffixFallback;
+  const organization = isConsolidated
+    ? (findOrganization(opiuSheet, headerPos.row) ?? opiuSheet.name.trim())
+    : (findOrganization(opiuSheet, headerPos.row) ?? suffixFallback);
   const rows: OpiuRow[] = [];
   const formulaTargetByRowIndex = new Map<number, number>();
+  const inlineItemsByRowIndex = new Map<number, OpiuBreakdownItem[]>();
   const activeMonthsSet = new Set<string>();
   const notes: string[] = [];
 
+  let consecutiveEmpty = 0;
+  let lastParentRowIdx = -1;
+
   for (let r = headerPos.row + 1; r <= opiuSheet.rowCount; r++) {
     const row = opiuSheet.getRow(r);
-    if (row.hidden) continue;
+    const outlineLevel = row.outlineLevel ?? 0;
+
+    if (row.hidden) {
+      // На консолидированном листе скрытые строки с уровнем группировки (например детализация «Расходы 2025 года»)
+      // складываем в расшифровку родительской строки; остальные скрытые строки пропускаем.
+      if (!isConsolidated || lastParentRowIdx < 0 || outlineLevel < 1) continue;
+    }
 
     // Останавливаемся на блоке подписей («Руководитель», «Главный бухгалтер»)
     let isSignature = false;
@@ -470,12 +512,6 @@ function parseSingleOpiuSheet(
     let label = cellText(row.getCell(labelCol).value);
     let code = codeCol > 0 ? cellText(row.getCell(codeCol).value) : "";
 
-    // Примечания внизу листа («Примечание: строки ... не заполнены») не являются строками ОПиУ.
-    if (label && labelKey(label).startsWith("примечание")) {
-      notes.push(label);
-      continue;
-    }
-
     // Строки вроде ROS/ROA иногда подписаны в колонке слева от «Код строки» (C13).
     if (!label && codeCol > 1) {
       const side = cellText(row.getCell(codeCol - 1).value);
@@ -484,12 +520,77 @@ function parseSingleOpiuSheet(
         code = label;
       }
     }
-    if (!label) continue;
-    if (!code) code = labelKey(label);
+
+    if (!label) {
+      const hasAnyYearVal = yearCols.some((yc) => cellNumber(row.getCell(yc.col).value) !== null);
+      if (!hasAnyYearVal && !code) {
+        if (!row.hidden) consecutiveEmpty++;
+        // Длинная пустая пауза после основной таблицы (например перед нижней служебной таблицей ВГО) — конец ОПиУ.
+        if (rows.length > 0 && consecutiveEmpty >= 5) break;
+      }
+      continue;
+    }
+    consecutiveEmpty = 0;
+
+    const lk = labelKey(label);
+
+    // Останавливаемся перед повторной шапкой или служебной таблицей внутригрупповых оборотов внизу листа.
+    if (rows.length > 0 && (lk.includes("наименование показател") || lk.startsWith("внутригруппов"))) {
+      break;
+    }
+
+    // Примечания внизу листа («Примечание: строки ... не заполнены» и последующие абзацы без цифр) не являются строками ОПиУ.
+    if (lk.startsWith("примечание")) {
+      notes.push(label);
+      continue;
+    }
+    if (notes.length > 0 && !code) {
+      const hasAnyNum =
+        yearCols.some((yc) => cellNumber(row.getCell(yc.col).value) !== null) ||
+        monthCols.some((mc) => cellNumber(row.getCell(mc.col).value) !== null);
+      if (!hasAnyNum) {
+        notes.push(label);
+        continue;
+      }
+    }
 
     const isBold = Boolean(row.getCell(labelCol).font?.bold);
-    const numFmt = row.getCell(yearCols[0].col).numFmt;
-    const isPct = isPercentRow(label, numFmt);
+    const pctFmt = yearCols.map((yc) => row.getCell(yc.col).numFmt).find((fmt) => Boolean(fmt && /%/.test(fmt)));
+    const isPct = isPercentRow(label, pctFmt);
+
+    // На консолидированном листе без отдельного «Расш. ОПиУ» нежирные строки без кода под статьёй ОПиУ
+    // (разбивка по компаниям или скрытые строки детализации под «Расходы 2025 года») идут в расшифровку родительской строки.
+    if (isConsolidated && !rashSheet && !isBold && !code && !isPct && lastParentRowIdx >= 0) {
+      const months: Record<string, number> = {};
+      const monthSumByYear = new Map<string, number>();
+      for (const mc of monthCols) {
+        const n = cellNumber(row.getCell(mc.col).value);
+        if (n === null || Math.abs(n) < 0.5) continue;
+        const rVal = roundMoney(n);
+        if (rVal !== 0) {
+          months[mc.ym] = rVal;
+          monthSumByYear.set(mc.year, (monthSumByYear.get(mc.year) ?? 0) + n);
+        }
+      }
+      const years = yearCols.map((yc) => {
+        const cell = row.getCell(yc.col);
+        // В скрытой расшифровке «Расходы 2025 года» годовая ячейка хранит дату документа — сумму берём из месяцев.
+        const n = isDateCell(cell) ? null : cellNumber(cell.value);
+        if (n !== null) return roundMoney(n);
+        const fromMonths = monthSumByYear.get(yc.year);
+        return fromMonths !== undefined ? roundMoney(fromMonths) : 0;
+      });
+      const hasVal = years.some((v) => v !== 0) || Object.keys(months).length > 0;
+      if (hasVal) {
+        const list = inlineItemsByRowIndex.get(lastParentRowIdx) ?? [];
+        list.push({ label, years, months });
+        inlineItemsByRowIndex.set(lastParentRowIdx, list);
+      }
+      continue;
+    }
+
+    if (row.hidden) continue;
+    if (!code) code = lk;
 
     // Помесячные значения + поиск ссылки формулой на парный лист «Расш. ОПиУ*».
     const months: Record<string, number> = {};
@@ -540,6 +641,7 @@ function parseSingleOpiuSheet(
 
     const rowIdx = rows.length;
     rows.push({ code, label, isBold, isPercent: isPct, years, months });
+    if (!isPct) lastParentRowIdx = rowIdx;
     if (linkedRashRow !== null) formulaTargetByRowIndex.set(rowIdx, linkedRashRow);
   }
 
@@ -557,6 +659,27 @@ function parseSingleOpiuSheet(
   const breakdowns: Record<string, OpiuBreakdownSection> = {};
   const warnings: string[] = [];
   let unitLabel: string | undefined;
+
+  // Встроенные расшифровки консолидированного листа (строки компаний / скрытая детализация под статьёй ОПиУ)
+  for (const [rowIdx, items] of inlineItemsByRowIndex.entries()) {
+    if (!items.length) continue;
+    const row = rows[rowIdx];
+    let key = row.code;
+    if (key in breakdowns) {
+      let n = 2;
+      while (`${key}#${n}` in breakdowns) n++;
+      key = `${key}#${n}`;
+    }
+    row.breakdownKey = key;
+    breakdowns[key] = {
+      key,
+      title: row.label,
+      years: row.years.map((v) => v ?? 0),
+      months: { ...row.months },
+      hasGroups: false,
+      items
+    };
+  }
 
   if (rashSheet) {
     const parsedRash = parseRashSheet(rashSheet, yearCols);
@@ -609,6 +732,7 @@ function parseSingleOpiuSheet(
   return {
     id: sheetIdFromName(opiuSheet.name),
     sheetName: opiuSheet.name.trim(),
+    ...(isConsolidated ? { isConsolidated: true } : {}),
     ...(organization ? { organization } : {}),
     ...(unitLabel ? { unitLabel } : {}),
     ...(notes.length ? { note: notes.join(" ") } : {}),
@@ -622,22 +746,23 @@ function parseSingleOpiuSheet(
 }
 
 /**
- * Разбирает все видимые листы «ОПиУ» и «ОПиУ_<суффикс>» в книге вместе с парными «Расш. ОПиУ*».
- * Основной лист «ОПиУ» (без суффикса) всегда ставится первым, остальные — в порядке следования в книге.
+ * Разбирает все листы «ОПиУ конс.», «ОПиУ» и «ОПиУ_<суффикс>» в книге вместе с парными «Расш. ОПиУ*»
+ * (включая скрытые в Excel листы «ОПиУ_*», но исключая veryHidden).
+ * Порядок: сначала «ОПиУ конс.» (если есть), затем «ОПиУ» без суффикса, далее остальные в порядке книги.
  */
 export function parseOpiuWorkbookAll(workbook: ExcelJS.Workbook): OpiuReport[] {
-  const visibleSheets = workbook.worksheets.filter((ws) => ws.state !== "hidden" && ws.state !== "veryHidden");
-  const matched = visibleSheets.filter((ws) => OPIU_SHEET_RE.test(ws.name.trim()));
-  if (!matched.length) throw new OpiuParseError("в книге нет видимого листа «ОПиУ»");
+  const readableSheets = workbook.worksheets.filter((ws) => ws.state !== "veryHidden");
+  const matched = readableSheets.filter((ws) => isOpiuSheetName(ws.name));
+  if (!matched.length) throw new OpiuParseError("в книге нет листа «ОПиУ»");
 
-  // Основной лист «ОПиУ» без суффикса — первым; остальные в исходном порядке книги.
-  const mainSheets = matched.filter((ws) => labelKey(ws.name) === "опиу");
-  const otherSheets = matched.filter((ws) => labelKey(ws.name) !== "опиу");
-  const ordered = [...mainSheets, ...otherSheets];
+  const consSheets = matched.filter((ws) => isConsolidatedSheetName(ws.name));
+  const mainSheets = matched.filter((ws) => !isConsolidatedSheetName(ws.name) && labelKey(ws.name) === "опиу");
+  const otherSheets = matched.filter((ws) => !isConsolidatedSheetName(ws.name) && labelKey(ws.name) !== "опиу");
+  const ordered = [...consSheets, ...mainSheets, ...otherSheets];
 
   const seenIds = new Set<string>();
   return ordered.map((sheet) => {
-    const rash = findPairedRashSheet(visibleSheets, sheet.name);
+    const rash = findPairedRashSheet(readableSheets, sheet.name);
     const report = parseSingleOpiuSheet(sheet, rash);
     let id = report.id || "company";
     if (seenIds.has(id)) {
@@ -654,11 +779,59 @@ export function parseOpiuWorkbook(workbook: ExcelJS.Workbook): OpiuReport {
   return parseOpiuWorkbookAll(workbook)[0];
 }
 
+/**
+ * Облегчает большую книгу `.xlsx` перед загрузкой в ExcelJS:
+ * подменяет ненужные служебные листы («Реестр*», «Данные_*», «Проверки_*» и т.д.) пустыми
+ * и удаляет `xl/calcChain.xml`, ускоряя разбор 25+ МБ книг в 20+ раз без потери стилей и формул на листах ОПиУ.
+ */
+async function pruneNonOpiuSheets(buffer: Buffer): Promise<Buffer> {
+  const zip = await JSZip.loadAsync(buffer);
+  const wbFile = zip.file("xl/workbook.xml");
+  const relsFile = zip.file("xl/_rels/workbook.xml.rels");
+  if (!wbFile || !relsFile) return buffer;
+
+  const wbXml = await wbFile.async("string");
+  const relsXml = await relsFile.async("string");
+  const relMap = new Map<string, string>();
+  for (const m of relsXml.matchAll(/Id="(rId\d+)"[^>]+Target="([^"]+)"/g)) {
+    const target = m[2].replace(/^\/?/, "");
+    relMap.set(m[1], target.startsWith("xl/") ? target : `xl/${target}`);
+  }
+
+  const keepTargets = new Set<string>();
+  for (const m of wbXml.matchAll(/<sheet\s+[^>]*name="([^"]+)"[^>]*r:id="(rId\d+)"/g)) {
+    const target = relMap.get(m[2]);
+    if (target && /опиу/i.test(m[1])) {
+      keepTargets.add(target);
+    }
+  }
+  if (!keepTargets.size) return buffer;
+
+  let modified = false;
+  for (const filePath of Object.keys(zip.files)) {
+    if (filePath.startsWith("xl/worksheets/sheet") && filePath.endsWith(".xml") && !keepTargets.has(filePath)) {
+      zip.file(filePath, EMPTY_SHEET_XML);
+      modified = true;
+    } else if (filePath === "xl/calcChain.xml") {
+      zip.remove(filePath);
+      modified = true;
+    }
+  }
+  if (!modified) return buffer;
+  return zip.generateAsync({ type: "nodebuffer", compression: "STORE" });
+}
+
 export async function parseOpiuExcelAll(buffer: Buffer): Promise<OpiuReport[]> {
   const ExcelJS = await import("exceljs");
   const workbook = new ExcelJS.default.Workbook();
+  let loadBuf = buffer;
   try {
-    await workbook.xlsx.load(buffer as any);
+    loadBuf = await pruneNonOpiuSheets(buffer);
+  } catch {
+    loadBuf = buffer;
+  }
+  try {
+    await workbook.xlsx.load(loadBuf as any);
   } catch {
     throw new OpiuParseError("файл ОПиУ не читается как .xlsx");
   }

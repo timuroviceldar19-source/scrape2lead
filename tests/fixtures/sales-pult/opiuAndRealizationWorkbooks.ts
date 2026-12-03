@@ -14,11 +14,6 @@ export interface OpiuFixtureOptions {
   valuesOnly?: boolean;
   /** Добавить вторую компанию («ОПиУ_BETA» + «Расш. ОПиУ_BETA») в формате «Наименование организации: ... . Период: ...». */
   multiCompany?: boolean;
-  /**
-   * Добавить выдуманные внутригрупповые обороты между компаниями (товары 010→011, услуги 010↔014,
-   * аренда 024↔014, лишний месяц у второй компании) и невычитаемые прочие расходы 025 в 2026 году.
-   */
-  intercompany?: boolean;
 }
 
 /** Создаёт выдуманную книгу ОПиУ (2025 + 9 мес. 2026) с 1- и 2-уровневыми расшифровками. */
@@ -76,11 +71,7 @@ export async function opiuWorkbookBuffer(options: OpiuFixtureOptions = {}): Prom
     m26: { 1: 40_000_000, 2: 60_000_000 }
   });
   setRashRow(5, "ТОО Заказчик Альфа Договор №1", { m25: { 1: 50_000_000 }, m26: { 1: 40_000_000 } });
-  setRashRow(
-    6,
-    options.intercompany ? "ТОО Тест-Бета.kz Договор поставки товара №2" : "ТОО Заказчик Бета Договор №2",
-    { m25: { 2: 70_000_000 }, m26: { 2: 60_000_000 } }
-  );
+  setRashRow(6, "ТОО Заказчик Бета Договор №2", { m25: { 2: 70_000_000 }, m26: { 2: 60_000_000 } });
 
   // Раздел 011: Себестоимость (1-уровневый) — строка итога 9
   setRashHeader(8);
@@ -112,24 +103,7 @@ export async function opiuWorkbookBuffer(options: OpiuFixtureOptions = {}): Prom
     m26: { 1: 5_000_000, 2: 5_000_000 }
   });
   setRashRow(23, "Аренда офиса АУП", { bold: true, m25: { 1: 4_000_000, 2: 6_000_000 }, m26: { 1: 5_000_000, 2: 5_000_000 } });
-  setRashRow(
-    24,
-    options.intercompany ? "ТОО Тест-Бета.kz Договор услуг №1" : "Бизнес-центр Тест Договор аренды",
-    { m25: { 1: 4_000_000, 2: 6_000_000 }, m26: { 1: 5_000_000, 2: 5_000_000 } }
-  );
-
-  if (options.intercompany) {
-    // Раздел 024: Прочие доходы (аренда транспорта — зеркало к 014 второй компании) — строка итога 27
-    setRashHeader(26);
-    setRashRow(27, "Расшифровка Прочих доходов (строка 024 ОПиУ)", { bold: true, m25: {}, m26: { 1: 1_200_000 } });
-    setRashRow(28, "Доход от реализации (транспорт)", { m25: {}, m26: { 1: 1_200_000 } });
-
-    // Раздел 025: Прочие расходы (невычитаемые расходы 2025 года) — строка итога 31
-    setRashHeader(30);
-    setRashRow(31, "Расшифровка Прочих расходов (строка 025 ОПиУ)", { bold: true, m25: {}, m26: { 2: 3_500_000 } });
-    setRashRow(32, "Прочие расходы не относимые на вычеты АУП", { m25: {}, m26: { 2: 3_000_000 } });
-    setRashRow(33, "Расходы при обмене валюты", { m25: {}, m26: { 2: 500_000 } });
-  }
+  setRashRow(24, "Бизнес-центр Тест Договор аренды", { m25: { 1: 4_000_000, 2: 6_000_000 }, m26: { 1: 5_000_000, 2: 5_000_000 } });
 
   // ---------- лист «ОПиУ» ----------
   opiu.getCell("D2").value = "Отчет о прибылях и убытках";
@@ -200,136 +174,247 @@ export async function opiuWorkbookBuffer(options: OpiuFixtureOptions = {}): Prom
   addOpiuRow(11, "013", "Расходы по реализации", { rashRow: 13, m25: { 1: 8_000_000, 2: 12_000_000 }, m26: { 1: 6_000_000, 2: 9_000_000 } });
   addOpiuRow(12, "014", "Административные расходы", { rashRow: 22, m25: { 1: 4_000_000, 2: 6_000_000 }, m26: { 1: 5_000_000, 2: 5_000_000 } });
   addOpiuRow(13, "020", "Итого операционная прибыль (убыток)", { bold: true, m25: { 1: 8_000_000, 2: 12_000_000 }, m26: { 1: 4_000_000, 2: 11_000_000 } });
-  if (options.intercompany) {
-    addOpiuRow(14, "024", "Прочие доходы", { rashRow: 27, m25: {}, m26: { 1: 1_200_000 } });
-    addOpiuRow(15, "025", "Прочие расходы", { rashRow: 31, m25: {}, m26: { 2: 3_500_000 } });
-    addOpiuRow(16, "300", "Прибыль за год", { bold: true, m25: { 1: 6_400_000, 2: 9_600_000 }, m26: { 1: 5_200_000, 2: 7_500_000 } });
-  } else {
-    addOpiuRow(14, "300", "Прибыль за год", { bold: true, m25: { 1: 6_400_000, 2: 9_600_000 }, m26: { 1: 3_200_000, 2: 8_800_000 } });
-  }
+  addOpiuRow(14, "300", "Прибыль за год", { bold: true, m25: { 1: 6_400_000, 2: 9_600_000 }, m26: { 1: 3_200_000, 2: 8_800_000 } });
 
-  if (options.multiCompany || options.intercompany) {
+  if (options.multiCompany) {
     // Дополнительная компания в книге: идёт раньше основного листа в порядке вкладок,
     // но парсер должен ставить основной «ОПиУ» первым.
     const opiuBeta = wb.addWorksheet("ОПиУ_BETA");
     const rashBeta = wb.addWorksheet("Расш. ОПиУ_BETA");
 
-    if (options.intercompany) {
-      // У второй компании на 1 месяц больше (2026-03), чтобы проверить выравнивание по общему периоду (2026-01..2026-02).
-      rashBeta.getCell("B1").value = "тенге без НДС";
-      rashBeta.getCell(3, 2).value = "Наименование статьи";
-      rashBeta.getCell(3, 3).value = d("2025-01-01");
-      rashBeta.getCell(3, 4).value = "2025";
-      rashBeta.getCell(3, 5).value = d("2026-01-01");
-      rashBeta.getCell(3, 6).value = d("2026-02-01");
-      rashBeta.getCell(3, 7).value = d("2026-03-01");
-      rashBeta.getCell(3, 8).value = "2026";
-      const setBetaI = (r: number, label: string, v25: number, m1: number, m2: number, m3: number, bold = false) => {
-        rashBeta.getCell(r, 2).value = label;
-        if (bold) rashBeta.getCell(r, 2).font = { bold: true };
-        rashBeta.getCell(r, 3).value = v25;
-        rashBeta.getCell(r, 4).value = v25;
-        rashBeta.getCell(r, 5).value = m1;
-        rashBeta.getCell(r, 6).value = m2;
-        rashBeta.getCell(r, 7).value = m3;
-        rashBeta.getCell(r, 8).value = m1 + m2 + m3;
-      };
-      // Выручка 010: услуги для первой компании (5+5=10 млн в янв-фев, +4 млн в марте вне общего периода) + внешние 20 млн
-      setBetaI(4, "Расшифровка Доходов (строка 010 ОПиУ)", 20_000_000, 15_000_000, 15_000_000, 4_000_000, true);
-      setBetaI(5, "ТОО Тест-ОПиУ Договор услуг №1", 10_000_000, 5_000_000, 5_000_000, 4_000_000);
-      setBetaI(6, "ТОО Покупатель Бета-Сервис", 10_000_000, 10_000_000, 10_000_000, 0);
-      // Адм. расходы 014: аренда транспорта у первой компании (1.2 млн в янв) + внешнее облако (5.8 млн)
-      setBetaI(8, "Расшифровка Административных расходов (строка 014 ОПиУ)", 5_000_000, 4_200_000, 2_800_000, 1_000_000, true);
-      setBetaI(9, "Аренда транспорта АУП", 0, 1_200_000, 0, 0, true);
-      setBetaI(10, "ТОО Тест-ОПиУ Договор аренды авто", 0, 1_200_000, 0, 0);
-      setBetaI(11, "Подписки и ПО", 5_000_000, 3_000_000, 2_800_000, 1_000_000, true);
-      setBetaI(12, "Облачный сервис Тест", 5_000_000, 3_000_000, 2_800_000, 1_000_000);
-      // Прочие расходы 025: невычитаемые (расходы 2025 года)
-      setBetaI(14, "Расшифровка Прочих расходов (строка 025 ОПиУ)", 0, 2_000_000, 0, 0, true);
-      setBetaI(15, "Расходы не идущие на вычет", 0, 2_000_000, 0, 0, true);
-      setBetaI(16, "Контрагент Прошлый Договор 2025", 0, 2_000_000, 0, 0);
+    rashBeta.getCell("B1").value = "тенге без НДС";
+    rashBeta.getCell(3, 2).value = "Наименование статьи";
+    rashBeta.getCell(3, 3).value = d("2025-01-01");
+    rashBeta.getCell(3, 4).value = "2025";
+    rashBeta.getCell(3, 5).value = d("2026-01-01");
+    rashBeta.getCell(3, 6).value = "2026";
+    rashBeta.getCell(3, 7).value = "Всего";
 
-      opiuBeta.getCell("B1").value = "Отчет о прибылях и убытках";
-      opiuBeta.getCell("B2").value = "Наименование организации: ТОО Тест-Бета.kz. Период: январь 2025 – март 2026";
-      opiuBeta.getCell(6, 2).value = "Наименование показателей";
-      opiuBeta.getCell(6, 3).value = "Код строки";
-      opiuBeta.getCell(6, 4).value = d("2025-01-01");
-      opiuBeta.getCell(6, 5).value = "2025";
-      opiuBeta.getCell(6, 6).value = d("2026-01-01");
-      opiuBeta.getCell(6, 7).value = d("2026-02-01");
-      opiuBeta.getCell(6, 8).value = d("2026-03-01");
-      opiuBeta.getCell(6, 9).value = "2026";
-      const addBetaI = (r: number, code: string, label: string, v25: number, m1: number, m2: number, m3: number, opts: { bold?: boolean; rashRow?: number } = {}) => {
-        opiuBeta.getCell(r, 2).value = label;
-        if (opts.bold) opiuBeta.getCell(r, 2).font = { bold: true };
-        opiuBeta.getCell(r, 3).value = code;
-        opiuBeta.getCell(r, 4).value = opts.rashRow ? f(`'Расш. ОПиУ_BETA'!C${opts.rashRow}`, v25) : v25;
-        opiuBeta.getCell(r, 5).value = v25;
-        opiuBeta.getCell(r, 6).value = opts.rashRow ? f(`'Расш. ОПиУ_BETA'!E${opts.rashRow}`, m1) : m1;
-        opiuBeta.getCell(r, 7).value = m2;
-        opiuBeta.getCell(r, 8).value = m3;
-        opiuBeta.getCell(r, 9).value = m1 + m2 + m3;
-      };
-      addBetaI(7, "010", "Выручка", 20_000_000, 15_000_000, 15_000_000, 4_000_000, { rashRow: 4 });
-      addBetaI(8, "011", "Себестоимость реализованных товаров и услуг", 0, 0, 0, 0);
-      addBetaI(9, "012", "Валовая прибыль", 20_000_000, 15_000_000, 15_000_000, 4_000_000, { bold: true });
-      addBetaI(10, "014", "Административные расходы", 5_000_000, 4_200_000, 2_800_000, 1_000_000, { rashRow: 8 });
-      addBetaI(11, "020", "Итого операционная прибыль (убыток)", 15_000_000, 10_800_000, 12_200_000, 3_000_000, { bold: true });
-      addBetaI(12, "025", "Прочие расходы", 0, 2_000_000, 0, 0, { rashRow: 14 });
-      addBetaI(13, "200", "Прибыль (убыток) после налогообложения", 15_000_000, 8_800_000, 12_200_000, 3_000_000, { bold: true });
-    } else {
-      rashBeta.getCell("B1").value = "тенге без НДС";
-      rashBeta.getCell(3, 2).value = "Наименование статьи";
-      rashBeta.getCell(3, 3).value = d("2025-01-01");
-      rashBeta.getCell(3, 4).value = "2025";
-      rashBeta.getCell(3, 5).value = d("2026-01-01");
-      rashBeta.getCell(3, 6).value = "2026";
-      rashBeta.getCell(3, 7).value = "Всего";
+    const setBetaRash = (r: number, label: string, v25: number, v26: number, bold = false) => {
+      rashBeta.getCell(r, 2).value = label;
+      if (bold) rashBeta.getCell(r, 2).font = { bold: true };
+      rashBeta.getCell(r, 3).value = v25;
+      rashBeta.getCell(r, 4).value = v25;
+      rashBeta.getCell(r, 5).value = v26;
+      rashBeta.getCell(r, 6).value = v26;
+      rashBeta.getCell(r, 7).value = v25 + v26;
+    };
+    setBetaRash(4, "Расшифровка Доходов (строка 010 ОПиУ)", 20_000_000, 30_000_000, true);
+    setBetaRash(5, "ТОО Покупатель Бета-Сервис", 20_000_000, 30_000_000);
+    setBetaRash(7, "Расшифровка Административных расходов (строка 014 ОПиУ)", 5_000_000, 7_000_000, true);
+    setBetaRash(8, "Подписки и ПО", 5_000_000, 7_000_000, true);
+    setBetaRash(9, "Облачный сервис Тест", 5_000_000, 7_000_000);
 
-      const setBetaRash = (r: number, label: string, v25: number, v26: number, bold = false) => {
-        rashBeta.getCell(r, 2).value = label;
-        if (bold) rashBeta.getCell(r, 2).font = { bold: true };
-        rashBeta.getCell(r, 3).value = v25;
-        rashBeta.getCell(r, 4).value = v25;
-        rashBeta.getCell(r, 5).value = v26;
-        rashBeta.getCell(r, 6).value = v26;
-        rashBeta.getCell(r, 7).value = v25 + v26;
-      };
-      setBetaRash(4, "Расшифровка Доходов (строка 010 ОПиУ)", 20_000_000, 30_000_000, true);
-      setBetaRash(5, "ТОО Покупатель Бета-Сервис", 20_000_000, 30_000_000);
-      setBetaRash(7, "Расшифровка Административных расходов (строка 014 ОПиУ)", 5_000_000, 7_000_000, true);
-      setBetaRash(8, "Подписки и ПО", 5_000_000, 7_000_000, true);
-      setBetaRash(9, "Облачный сервис Тест", 5_000_000, 7_000_000);
+    opiuBeta.getCell("B1").value = "Отчет о прибылях и убытках";
+    opiuBeta.getCell("B2").value = "Наименование организации: ТОО Тест-Бета.kz. Период: январь 2025 – сентябрь 2026";
+    opiuBeta.getCell(6, 2).value = "Наименование показателей";
+    opiuBeta.getCell(6, 3).value = "Код строки";
+    opiuBeta.getCell(6, 4).value = d("2025-01-01");
+    opiuBeta.getCell(6, 5).value = "2025";
+    opiuBeta.getCell(6, 6).value = d("2026-01-01");
+    opiuBeta.getCell(6, 7).value = "2026";
+    opiuBeta.getCell(6, 8).value = "Всего";
 
-      opiuBeta.getCell("B1").value = "Отчет о прибылях и убытках";
-      opiuBeta.getCell("B2").value = "Наименование организации: ТОО Тест-Бета.kz. Период: январь 2025 – сентябрь 2026";
-      opiuBeta.getCell(6, 2).value = "Наименование показателей";
-      opiuBeta.getCell(6, 3).value = "Код строки";
-      opiuBeta.getCell(6, 4).value = d("2025-01-01");
-      opiuBeta.getCell(6, 5).value = "2025";
-      opiuBeta.getCell(6, 6).value = d("2026-01-01");
-      opiuBeta.getCell(6, 7).value = "2026";
-      opiuBeta.getCell(6, 8).value = "Всего";
-
-      const addBetaOpiu = (r: number, code: string, label: string, v25: number, v26: number, opts: { bold?: boolean; rashRow?: number } = {}) => {
-        opiuBeta.getCell(r, 2).value = label;
-        if (opts.bold) opiuBeta.getCell(r, 2).font = { bold: true };
-        opiuBeta.getCell(r, 3).value = code;
-        opiuBeta.getCell(r, 4).value = opts.rashRow ? f(`'Расш. ОПиУ_BETA'!C${opts.rashRow}`, v25) : v25;
-        opiuBeta.getCell(r, 5).value = v25;
-        opiuBeta.getCell(r, 6).value = opts.rashRow ? f(`'Расш. ОПиУ_BETA'!E${opts.rashRow}`, v26) : v26;
-        opiuBeta.getCell(r, 7).value = v26;
-        opiuBeta.getCell(r, 8).value = v25 + v26;
-      };
-      addBetaOpiu(7, "010", "Выручка", 20_000_000, 30_000_000, { rashRow: 4 });
-      addBetaOpiu(8, "011", "Себестоимость реализованных товаров и услуг", 0, 0);
-      addBetaOpiu(9, "012", "Валовая прибыль", 20_000_000, 30_000_000, { bold: true });
-      addBetaOpiu(10, "014", "Административные расходы", 5_000_000, 7_000_000, { rashRow: 7 });
-      addBetaOpiu(11, "020", "Итого операционная прибыль (убыток)", 15_000_000, 23_000_000, { bold: true });
-      addBetaOpiu(12, "200", "Прибыль (убыток) после налогообложения", 12_000_000, 18_400_000, { bold: true });
-      opiuBeta.getCell(14, 2).value = "Примечание: строка 011 не заполнена, так как компания оказывает услуги.";
-    }
+    const addBetaOpiu = (r: number, code: string, label: string, v25: number, v26: number, opts: { bold?: boolean; rashRow?: number } = {}) => {
+      opiuBeta.getCell(r, 2).value = label;
+      if (opts.bold) opiuBeta.getCell(r, 2).font = { bold: true };
+      opiuBeta.getCell(r, 3).value = code;
+      opiuBeta.getCell(r, 4).value = opts.rashRow ? f(`'Расш. ОПиУ_BETA'!C${opts.rashRow}`, v25) : v25;
+      opiuBeta.getCell(r, 5).value = v25;
+      opiuBeta.getCell(r, 6).value = opts.rashRow ? f(`'Расш. ОПиУ_BETA'!E${opts.rashRow}`, v26) : v26;
+      opiuBeta.getCell(r, 7).value = v26;
+      opiuBeta.getCell(r, 8).value = v25 + v26;
+    };
+    addBetaOpiu(7, "010", "Выручка", 20_000_000, 30_000_000, { rashRow: 4 });
+    addBetaOpiu(8, "011", "Себестоимость реализованных товаров и услуг", 0, 0);
+    addBetaOpiu(9, "012", "Валовая прибыль", 20_000_000, 30_000_000, { bold: true });
+    addBetaOpiu(10, "014", "Административные расходы", 5_000_000, 7_000_000, { rashRow: 7 });
+    addBetaOpiu(11, "020", "Итого операционная прибыль (убыток)", 15_000_000, 23_000_000, { bold: true });
+    addBetaOpiu(12, "200", "Прибыль (убыток) после налогообложения", 12_000_000, 18_400_000, { bold: true });
+    opiuBeta.getCell(14, 2).value = "Примечание: строка 011 не заполнена, так как компания оказывает услуги.";
   }
+
+  return Buffer.from(await wb.xlsx.writeBuffer());
+}
+
+/**
+ * Создаёт выдуманную книгу ФО нового формата:
+ * - видимый «ОПиУ конс.» с годовыми шапками «2025 г.» / «2026 г.», строками компаний под каждой статьёй,
+ *   строкой «Расходы 2025 года» со скрытой расшифровкой (где в годовой ячейке — дата), повторной строкой 200
+ *   и служебной таблицей внутригрупповых оборотов внизу (её парсер должен полностью отбросить);
+ * - скрытые листы «ОПиУ_ALPHA» и «ОПиУ_BETA» с видимыми «Расш. ОПиУ_*» и лишним служебным листом «Реестр ALPHA».
+ */
+export async function opiuConsolidatedWorkbookBuffer(): Promise<Buffer> {
+  const wb = new ExcelJS.Workbook();
+
+  // Служебный не-ОПиУ лист, который должен пропускаться при облегчении zip перед загрузкой.
+  const regSheet = wb.addWorksheet("Реестр ALPHA");
+  regSheet.state = "hidden";
+  regSheet.getCell("A1").value = "Служебный журнал";
+
+  // 1. Видимый «ОПиУ конс.»
+  const kons = wb.addWorksheet("ОПиУ конс.");
+  kons.getCell(4, 1).value = "Наименование показателей";
+  kons.getCell(4, 1).font = { bold: true };
+  kons.getCell(4, 2).value = "Код\nстроки";
+  kons.getCell(4, 5).value = d("2025-01-01");
+  kons.getCell(4, 6).value = d("2025-02-01");
+  kons.getCell(4, 7).value = "2025 г.";
+  kons.getCell(4, 8).value = d("2026-01-01");
+  kons.getCell(4, 9).value = d("2026-02-01");
+  kons.getCell(4, 10).value = "2026 г.";
+
+  const addKons = (
+    r: number,
+    label: string,
+    opts: {
+      code?: string;
+      bold?: boolean;
+      pct?: boolean;
+      hidden?: boolean;
+      outlineLevel?: number;
+      m25?: [number, number];
+      y25?: number | null;
+      m26?: [number, number];
+      y26?: number | Date | null;
+    } = {}
+  ) => {
+    const row = kons.getRow(r);
+    if (opts.hidden) row.hidden = true;
+    if (opts.outlineLevel) row.outlineLevel = opts.outlineLevel;
+    row.getCell(1).value = label;
+    if (opts.bold) row.getCell(1).font = { bold: true };
+    if (opts.code) row.getCell(2).value = opts.code;
+    if (opts.m25) {
+      row.getCell(5).value = opts.m25[0];
+      row.getCell(6).value = opts.m25[1];
+    }
+    if (opts.y25 !== undefined && opts.y25 !== null) {
+      row.getCell(7).value = opts.y25;
+    } else if (opts.m25) {
+      row.getCell(7).value = opts.m25[0] + opts.m25[1];
+    }
+    if (opts.m26) {
+      row.getCell(8).value = opts.m26[0];
+      row.getCell(9).value = opts.m26[1];
+    }
+    if (opts.y26 !== undefined && opts.y26 !== null) {
+      row.getCell(10).value = opts.y26;
+      if (opts.y26 instanceof Date) row.getCell(10).numFmt = "mm-dd-yy";
+    } else if (opts.m26) {
+      row.getCell(10).value = opts.m26[0] + opts.m26[1];
+    }
+    if (opts.pct) {
+      row.getCell(7).numFmt = "0%";
+      row.getCell(10).numFmt = "0%";
+    }
+  };
+
+  addKons(6, "Выручка", { code: "010", bold: true, m25: [40_000_000, 60_000_000], m26: [30_000_000, 50_000_000] });
+  addKons(7, "Альфа", { m25: [25_000_000, 35_000_000], m26: [20_000_000, 30_000_000] });
+  addKons(8, "Бета", { m25: [15_000_000, 25_000_000], m26: [10_000_000, 20_000_000] });
+
+  addKons(9, "Себестоимость реализованных товаров и услуг", { code: "011", bold: true, m25: [20_000_000, 30_000_000], m26: [15_000_000, 25_000_000] });
+  addKons(10, "Альфа", { m25: [15_000_000, 20_000_000], m26: [10_000_000, 18_000_000] });
+  addKons(11, "Бета", { m25: [5_000_000, 10_000_000], m26: [5_000_000, 7_000_000] });
+
+  addKons(12, "Валовая прибыль (строка 010 – строка 011)", { code: "012", bold: true, m25: [20_000_000, 30_000_000], m26: [15_000_000, 25_000_000] });
+  addKons(13, "Наценка", { bold: true, pct: true, y25: 1, y26: 1 });
+  addKons(14, "Маржа", { bold: true, pct: true, y25: 0.5, y26: 0.5 });
+  addKons(15, "Альфа", { m25: [10_000_000, 15_000_000], m26: [10_000_000, 12_000_000] });
+  addKons(16, "Бета", { m25: [10_000_000, 15_000_000], m26: [5_000_000, 13_000_000] });
+
+  addKons(17, "Расходы по реализации", { code: "013", bold: true, m25: [4_000_000, 6_000_000], m26: [3_000_000, 5_000_000] });
+  addKons(18, "  в т.ч. к себестоимости, % (расходы по реализации / себестоимость)", { bold: true, pct: true, y25: 0.2, y26: 0.2 });
+  addKons(19, "Альфа", { m25: [2_500_000, 3_500_000], m26: [2_000_000, 3_000_000] });
+  addKons(20, "Бета", { m25: [1_500_000, 2_500_000], m26: [1_000_000, 2_000_000] });
+
+  addKons(21, "Итого операционная прибыль (убыток) (+/- строки с 012 по 014)", { code: "020", bold: true, m25: [16_000_000, 24_000_000], m26: [12_000_000, 20_000_000] });
+  addKons(22, "Альфа", { m25: [7_500_000, 11_500_000], m26: [8_000_000, 9_000_000] });
+  addKons(23, "Бета", { m25: [8_500_000, 12_500_000], m26: [4_000_000, 11_000_000] });
+
+  addKons(24, "Прибыль (убыток) после налогообложения", { code: "200", bold: true, m25: [14_000_000, 21_000_000], m26: [10_000_000, 18_000_000] });
+  addKons(25, "Альфа", { m25: [7_000_000, 10_000_000], m26: [6_000_000, 10_000_000] });
+  addKons(26, "Бета", { m25: [7_000_000, 11_000_000], m26: [4_000_000, 8_000_000] });
+  addKons(27, "Общий совокупный доход", { code: "500", bold: true, m25: [14_000_000, 21_000_000], m26: [10_000_000, 18_000_000] });
+
+  // Строка «Расходы 2025 года» со скрытыми детализирующими строками (в годовой колонке — дата, как в реальном файле).
+  addKons(28, "Расходы 2025 года", { bold: true, m26: [3_000_000, 2_000_000], y26: 5_000_000 });
+  addKons(29, "Контрагент Прошлый Один", { hidden: true, outlineLevel: 1, m26: [3_000_000, 0], y26: d("2025-09-24") });
+  addKons(30, "Контрагент Прошлый Два", { hidden: true, outlineLevel: 1, m26: [0, 2_000_000], y26: d("2025-10-15") });
+
+  // Повторная строка 200 после вычета расходов прошлого года (только в 2026)
+  addKons(31, "Прибыль (убыток) после налогообложения", { code: "200", bold: true, m26: [7_000_000, 16_000_000], y25: 0, y26: 23_000_000 });
+  addKons(32, "Альфа", { m26: [3_000_000, 10_000_000], y25: 0, y26: 13_000_000 });
+  addKons(33, "Бета", { m26: [4_000_000, 6_000_000], y25: 0, y26: 10_000_000 });
+  addKons(34, "Общий совокупный доход", { code: "500", bold: true, m26: [7_000_000, 16_000_000], y25: 0, y26: 23_000_000 });
+  addKons(36, "ROS", { bold: true, pct: true, y25: 0.35, y26: 0.35 });
+
+  // Нижняя служебная таблица ВГО после пустого разрыва — НЕ должна попадать в ОПиУ на сайте.
+  kons.getCell(56, 1).value = "Внутригрупповые обороты за 2026 г. (январь–февраль), исключённые из строк компаний, тенге";
+  kons.getCell(58, 1).value = "Наименование показателей";
+  kons.getCell(58, 2).value = "Код\nстроки";
+  kons.getCell(59, 1).value = "1. Исключено из выручки (010) — продажи компаниям группы";
+  kons.getCell(60, 1).value = "Альфа";
+  kons.getCell(60, 10).value = 99_000_000;
+  kons.getCell(61, 1).value = "Итого исключено";
+  kons.getCell(61, 2).value = "010";
+  kons.getCell(61, 10).value = 99_000_000;
+
+  // 2. Скрытые листы компаний с видимыми «Расш. ОПиУ_*»
+  const addCompany = (suffix: string, org: string, rev25: number, rev26: number, client: string, multiLineNote: boolean) => {
+    const rash = wb.addWorksheet(`Расш. ОПиУ_${suffix}`);
+    rash.getCell("B1").value = "тенге без НДС";
+    rash.getCell(3, 2).value = "Наименование статьи";
+    rash.getCell(3, 3).value = d("2025-01-01");
+    rash.getCell(3, 4).value = "2025";
+    rash.getCell(3, 5).value = d("2026-01-01");
+    rash.getCell(3, 6).value = "2026";
+    rash.getCell(4, 2).value = "Расшифровка Доходов (строка 010 ОПиУ)";
+    rash.getCell(4, 2).font = { bold: true };
+    rash.getCell(4, 3).value = rev25;
+    rash.getCell(4, 4).value = rev25;
+    rash.getCell(4, 5).value = rev26;
+    rash.getCell(4, 6).value = rev26;
+    rash.getCell(5, 2).value = client;
+    rash.getCell(5, 3).value = rev25;
+    rash.getCell(5, 4).value = rev25;
+    rash.getCell(5, 5).value = rev26;
+    rash.getCell(5, 6).value = rev26;
+
+    const opiu = wb.addWorksheet(`ОПиУ_${suffix}`);
+    opiu.state = "hidden";
+    opiu.getCell("A1").value = "Отчет о прибылях и убытках";
+    opiu.getCell("A2").value = `Наименование организации: ${org}. Период: январь 2025 – февраль 2026. Тенге без НДС.`;
+    opiu.getCell(6, 1).value = "Наименование показателей";
+    opiu.getCell(6, 2).value = "Код строки";
+    opiu.getCell(6, 3).value = d("2025-01-01");
+    opiu.getCell(6, 4).value = "2025";
+    opiu.getCell(6, 5).value = d("2026-01-01");
+    opiu.getCell(6, 6).value = "2026";
+
+    const addRow = (r: number, code: string, label: string, v25: number, v26: number, bold = false, rashRow?: number) => {
+      opiu.getCell(r, 1).value = label;
+      if (bold) opiu.getCell(r, 1).font = { bold: true };
+      opiu.getCell(r, 2).value = code;
+      opiu.getCell(r, 3).value = rashRow ? f(`'Расш. ОПиУ_${suffix}'!C${rashRow}`, v25) : v25;
+      opiu.getCell(r, 4).value = v25;
+      opiu.getCell(r, 5).value = rashRow ? f(`'Расш. ОПиУ_${suffix}'!E${rashRow}`, v26) : v26;
+      opiu.getCell(r, 6).value = v26;
+    };
+    addRow(7, "010", "Выручка", rev25, rev26, false, 4);
+    addRow(8, "011", "Себестоимость реализованных товаров и услуг", Math.round(rev25 * 0.5), Math.round(rev26 * 0.5));
+    addRow(9, "012", "Валовая прибыль", Math.round(rev25 * 0.5), Math.round(rev26 * 0.5), true);
+    addRow(10, "020", "Итого операционная прибыль (убыток)", Math.round(rev25 * 0.3), Math.round(rev26 * 0.3), true);
+    addRow(11, "200", "Прибыль (убыток) после налогообложения", Math.round(rev25 * 0.25), Math.round(rev26 * 0.25), true);
+    if (multiLineNote) {
+      opiu.getCell(13, 1).value = "Примечание: данные взяты из реестра операций.";
+      opiu.getCell(14, 1).value = "Выручка = кредитовый оборот без возвратов открытого месяца.";
+    }
+  };
+
+  addCompany("ALPHA", "ТОО Тест-Альфа", 60_000_000, 50_000_000, "ТОО Заказчик Один", true);
+  addCompany("BETA", "ТОО Тест-Бета.kz", 40_000_000, 30_000_000, "ТОО Заказчик Два", false);
 
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
