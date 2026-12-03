@@ -7,7 +7,7 @@ import { classifyFinanceWorkbook } from "../../src/bitrix/salesPult/finance/clas
 import { loadFinanceView } from "../../src/bitrix/salesPult/finance/load.js";
 import { parseOpiuExcel, parseOpiuExcelAll } from "../../src/bitrix/salesPult/finance/parseOpiu.js";
 import { buildOpiuGroupSummary } from "../../src/bitrix/salesPult/finance/opiuSummary.js";
-import { deriveOppositeRealization, parseRealizationExcel } from "../../src/bitrix/salesPult/finance/parseRealization.js";
+import { deriveOppositeRealization, parseRealizationExcel, parseRealizationExcelAll } from "../../src/bitrix/salesPult/finance/parseRealization.js";
 import { handleGateRequest } from "../../src/bitrix/salesPult/gate/handler.js";
 import { parseGateConfig } from "../../src/bitrix/salesPult/gate/config.js";
 import { renderFinanceHtml, renderFinReportsHtml, renderPultHtml, renderRegisterHtml } from "../../src/bitrix/salesPult/site.js";
@@ -15,7 +15,7 @@ import { buildRopVariant, renderRopVariant } from "../../src/bitrix/salesPult/va
 import { buildRtoVariant, renderRtoVariant } from "../../src/bitrix/salesPult/variants/rto.js";
 import { deployPultVariants } from "../../scripts/pult-variants.mjs";
 import { financeWorkbookBuffer } from "../fixtures/sales-pult/financeWorkbook.js";
-import { opiuWorkbookBuffer, realizationWorkbookBuffer } from "../fixtures/sales-pult/opiuAndRealizationWorkbooks.js";
+import { multiCompanyRealizationWorkbookBuffer, opiuWorkbookBuffer, realizationWorkbookBuffer } from "../fixtures/sales-pult/opiuAndRealizationWorkbooks.js";
 import crypto from "node:crypto";
 
 // Все данные выдуманные (см. tests/fixtures/sales-pult/opiuAndRealizationWorkbooks.ts).
@@ -606,6 +606,71 @@ describe("браузерная проверка ОПиУ (fin-reports.html) и �
       await page.locator("#realQ").fill("Ноутбук Бета");
       const foundL2 = (await page.locator("#f-realization .fin-real-l2").allTextContents()).join(" | ");
       expect(foundL2).toContain("ТОО Покупатель Один");
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      expect(errors).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  }, 30_000);
+
+  it("Финансы: «Отчёт о реализации» с несколькими компаниями в одном файле переключает компании и игнорирует устаревший второй разрез", async () => {
+    const multiRealBuf = multiCompanyRealizationWorkbookBuffer();
+    expect(classifyFinanceWorkbook(multiRealBuf)).toBe("realization-client-tmc");
+    const reports = parseRealizationExcelAll(multiRealBuf);
+    expect(reports).toHaveLength(2);
+    expect(reports.map((r) => [r.organization, r.totals.sumNet])).toEqual([
+      ['ТОО "Альфа-Тест"', 10_000_000],
+      ["ТОО Бета-Тест", 4_000_000]
+    ]);
+    // 2-уровневый обратный разрез без пустой прослойки «Без группы»
+    const derivedBeta = deriveOppositeRealization(reports[1]);
+    expect(derivedBeta.nodes[0].name).toBe("Основная номенклатурная группа");
+    expect(derivedBeta.nodes[0].children?.map((c) => c.name)).toEqual(["ТОО Покупатель Бета-1"]);
+
+    // Имитируем чат: свежий многокомпанийный Клиент-ТМЦ (03.12) + старый ТМЦ-Клиент (26.11) — старый игнорируется
+    const listing = [
+      { ID: 1, NAME: "Ежед.xlsx", TYPE: "file", CREATE_TIME: "2026-12-03T12:13:00+05:00", UPDATE_TIME: "2026-12-03T12:13:00+05:00", DOWNLOAD_URL: "https://disk.example.test/1" },
+      { ID: 2, NAME: "ОР старый ТМЦ.xlsx", TYPE: "file", CREATE_TIME: "2026-11-26T16:00:00+05:00", UPDATE_TIME: "2026-11-26T16:00:00+05:00", DOWNLOAD_URL: "https://disk.example.test/2" },
+      { ID: 3, NAME: "ОР 2 комп.xlsx", TYPE: "file", CREATE_TIME: "2026-12-03T12:00:00+05:00", UPDATE_TIME: "2026-12-03T12:00:00+05:00", DOWNLOAD_URL: "https://disk.example.test/3" }
+    ];
+    const bodies: Record<string, Buffer> = {
+      "https://disk.example.test/1": dailyBuf,
+      "https://disk.example.test/2": realTmcClientBuf,
+      "https://disk.example.test/3": multiRealBuf
+    };
+    const reader = { listAllBatched: vi.fn(async () => listing as never[]) };
+    const fetchFn = vi.fn(async (url: string | URL | Request) => new Response(new Uint8Array(bodies[String(url)]))) as unknown as typeof fetch;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pult-fin-real-multi-"));
+    const finance = await loadFinanceView({ reader, folderId: 104393, cachePath: path.join(dir, "finance.json"), secretKey: "multi-real-key", fetchFn });
+
+    expect(finance.realization?.companies).toHaveLength(2);
+    expect(finance.realization?.companies?.[0].tmcClient?.derived).toBe(true);
+    expect(finance.realization?.companies?.[0].tmcClient?.totals.sumNet).toBe(10_000_000);
+    expect(finance.realization?.companies?.[1].tmcClient?.totals.sumNet).toBe(4_000_000);
+
+    const html = renderFinanceHtml({ asOfDate: "2026-12-03", generatedAt: "2026-12-03 13:00", finance });
+    const filePath = path.join(dir, "fin-multi-real.html");
+    fs.writeFileSync(filePath, html, "utf8");
+
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      await page.goto(`file://${filePath.replace(/\\/g, "/")}`);
+
+      expect(await page.locator("#realCompanyChips button").allTextContents()).toEqual(['ТОО "Альфа-Тест"', "ТОО Бета-Тест"]);
+      expect(await page.locator("#realMeta").textContent()).toContain('ТОО "Альфа-Тест"');
+      expect((await page.locator("#f-realization .fin-real-l0").allTextContents()).join(" | ")).toContain("ТОО Покупатель Альфа-1");
+
+      // Переключение на вторую компанию обновляет шапку, KPI и строки
+      await page.locator("#realCompanyChips button").nth(1).click();
+      expect(await page.locator("#realMeta").textContent()).toContain("ТОО Бета-Тест");
+      expect((await page.locator("#f-realization .fin-real-l0").allTextContents()).join(" | ")).toContain("ТОО Покупатель Бета-1");
+
+      // Переключение на автопостроенный разрез ТМЦ → Клиент у второй компании
+      await page.locator('button[data-real-mode="tmc-client"]').click();
+      expect((await page.locator("#f-realization .fin-real-l0").allTextContents()).join(" | ")).toContain("Основная номенклатурная группа");
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       expect(errors).toEqual([]);
     } finally {

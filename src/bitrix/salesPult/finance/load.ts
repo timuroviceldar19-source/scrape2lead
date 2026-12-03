@@ -11,10 +11,10 @@ import type { ReadOnlyBitrixClient } from "../../reporting/readOnlyClient.js";
 import { decryptPayload, encryptPayload } from "../register/crypto.js";
 import { classifyFinanceWorkbook, type FinanceWorkbookKind } from "./classifyWorkbook.js";
 import { OpiuParseError, parseOpiuExcelAll } from "./parseOpiu.js";
-import { deriveOppositeRealization, parseRealizationExcel, RealizationParseError } from "./parseRealization.js";
-import { FinanceParseError, financeSnapshot, parseFinanceExcel } from "./parseReport.js";
+import { deriveOppositeRealization, parseRealizationExcelAll, RealizationParseError } from "./parseRealization.js";
+import { FinanceParseError, financeSnapshot, labelKey, parseFinanceExcel } from "./parseReport.js";
 import type { OpiuReport, OpiuView } from "./opiuTypes.js";
-import type { RealizationKind, RealizationReport, RealizationView } from "./realizationTypes.js";
+import type { RealizationCompanyView, RealizationKind, RealizationReport, RealizationView } from "./realizationTypes.js";
 import type { FinanceFileInfo, FinanceReport, FinanceSnapshot, FinanceView } from "./types.js";
 
 export const DEFAULT_FINANCE_CACHE_PATH = "data/register/finance.json";
@@ -27,7 +27,8 @@ export const DEFAULT_FINANCE_CACHE_PATH = "data/register/finance.json";
 // 6 — две итоговые строки перед списком дебиторов («Вся сумма» + «1210», 27.11.2026).
 // 7 — несколько компаний в одной книге ОПиУ («ОПиУ» + «ОПиУ_*» с парными расшифровками, 27.11.2026).
 // 8 — строка дебитора без имени не обрывает список; расшифровки под строками в «Прочих платежах» не задваивают итог (30.11.2026).
-export const FINANCE_PARSE_VERSION = 8;
+// 9 — исключение подстрок «Прочих платежей» по формуле строки «Итого»; поддержка нескольких компаний в одном файле ОР (03.12.2026).
+export const FINANCE_PARSE_VERSION = 9;
 
 const DEFAULT_MAX_DOWNLOADS = 20;
 const MAX_SNAPSHOTS = 400;
@@ -59,8 +60,8 @@ interface FinanceCache {
   files: Record<string, CachedFile>;
   latest?: { fileId: string; report: FinanceReport };
   latestOpiu?: { fileId: string; reports: OpiuReport[] };
-  latestRealizationClientTmc?: { fileId: string; report: RealizationReport };
-  latestRealizationTmcClient?: { fileId: string; report: RealizationReport };
+  latestRealizationClientTmc?: { fileId: string; reports: RealizationReport[] };
+  latestRealizationTmcClient?: { fileId: string; reports: RealizationReport[] };
 }
 
 export interface LoadFinanceOptions {
@@ -147,20 +148,73 @@ function fileInfo(cache: FinanceCache, id: string): FinanceFileInfo | undefined 
   return file ? { id, name: file.name, uploadedAt: file.createTime } : undefined;
 }
 
+const REALIZATION_STALE_GAP_MS = 24 * 3_600_000;
+
+function realizationCompanyLabel(rep: RealizationReport, idx: number): string {
+  return rep.organization || rep.sheetName || `Компания ${idx + 1}`;
+}
+
+function realizationCompanyKey(rep: RealizationReport, idx: number): string {
+  const base = (rep.organization || rep.sheetName || `company-${idx + 1}`)
+    .replace(/["'«»]/g, "")
+    .replace(/(?:^|\s)тоо(?=\s|$)/gi, " ");
+  return labelKey(base) || `company-${idx + 1}`;
+}
+
 function buildRealizationView(
-  clientTmc: { report: RealizationReport; file?: FinanceFileInfo } | undefined,
-  tmcClient: { report: RealizationReport; file?: FinanceFileInfo } | undefined,
+  clientTmc: { reports: RealizationReport[]; file?: FinanceFileInfo } | undefined,
+  tmcClient: { reports: RealizationReport[]; file?: FinanceFileInfo } | undefined,
   notice?: string
 ): RealizationView | undefined {
-  if (!clientTmc && !tmcClient && !notice) return undefined;
+  let c2t = clientTmc?.reports.length ? clientTmc : undefined;
+  let t2c = tmcClient?.reports.length ? tmcClient : undefined;
+  if (!c2t && !t2c && !notice) return undefined;
+
+  // Если один из двух разрезов загружен больше чем на сутки позже второго (например,
+  // финансист выложил свежий «Клиент-ТМЦ» за весь месяц без второго файла), не смешиваем
+  // со старым файлом прошлой недели — строим второй разрез автоматически из свежего.
+  if (c2t?.file?.uploadedAt && t2c?.file?.uploadedAt) {
+    const t1 = timeOf(c2t.file.uploadedAt);
+    const t2 = timeOf(t2c.file.uploadedAt);
+    if (t1 > 0 && t2 > 0) {
+      if (t1 - t2 > REALIZATION_STALE_GAP_MS) t2c = undefined;
+      else if (t2 - t1 > REALIZATION_STALE_GAP_MS) c2t = undefined;
+    }
+  }
+
   const files: Partial<Record<RealizationKind, FinanceFileInfo>> = {};
-  if (clientTmc?.file) files["client-tmc"] = clientTmc.file;
-  if (tmcClient?.file) files["tmc-client"] = tmcClient.file;
-  const finalClientTmc = clientTmc?.report ?? (tmcClient ? deriveOppositeRealization(tmcClient.report) : undefined);
-  const finalTmcClient = tmcClient?.report ?? (clientTmc ? deriveOppositeRealization(clientTmc.report) : undefined);
+  if (c2t?.file) files["client-tmc"] = c2t.file;
+  if (t2c?.file) files["tmc-client"] = t2c.file;
+
+  const byKey = new Map<string, RealizationCompanyView>();
+  const ensure = (rep: RealizationReport, idx: number): RealizationCompanyView => {
+    const key = realizationCompanyKey(rep, idx);
+    let slot = byKey.get(key);
+    if (!slot) {
+      slot = { id: key, company: realizationCompanyLabel(rep, idx) };
+      byKey.set(key, slot);
+    }
+    return slot;
+  };
+
+  for (const [i, rep] of (c2t?.reports ?? []).entries()) {
+    ensure(rep, i).clientTmc = rep;
+  }
+  for (const [i, rep] of (t2c?.reports ?? []).entries()) {
+    ensure(rep, i).tmcClient = rep;
+  }
+
+  const companies: RealizationCompanyView[] = [...byKey.values()].map((c) => ({
+    ...c,
+    clientTmc: c.clientTmc ?? (c.tmcClient ? deriveOppositeRealization(c.tmcClient) : undefined),
+    tmcClient: c.tmcClient ?? (c.clientTmc ? deriveOppositeRealization(c.clientTmc) : undefined)
+  }));
+
+  const primary = companies[0];
   return {
-    ...(finalClientTmc ? { clientTmc: finalClientTmc } : {}),
-    ...(finalTmcClient ? { tmcClient: finalTmcClient } : {}),
+    ...(primary?.clientTmc ? { clientTmc: primary.clientTmc } : {}),
+    ...(primary?.tmcClient ? { tmcClient: primary.tmcClient } : {}),
+    ...(companies.length > 1 ? { companies } : {}),
     files,
     ...(notice ? { notice } : {})
   };
@@ -169,10 +223,10 @@ function buildRealizationView(
 function viewFromCache(cache: FinanceCache): FinanceView {
   const realization = buildRealizationView(
     cache.latestRealizationClientTmc
-      ? { report: cache.latestRealizationClientTmc.report, file: fileInfo(cache, cache.latestRealizationClientTmc.fileId) }
+      ? { reports: cache.latestRealizationClientTmc.reports, file: fileInfo(cache, cache.latestRealizationClientTmc.fileId) }
       : undefined,
     cache.latestRealizationTmcClient
-      ? { report: cache.latestRealizationTmcClient.report, file: fileInfo(cache, cache.latestRealizationTmcClient.fileId) }
+      ? { reports: cache.latestRealizationTmcClient.reports, file: fileInfo(cache, cache.latestRealizationTmcClient.fileId) }
       : undefined
   );
   const opiuReportsList = cache.latestOpiu?.reports ?? [];
@@ -204,19 +258,22 @@ async function loadLocalOpiu(filePath: string): Promise<OpiuView> {
 
 function loadLocalRealizations(filePaths: string[]): RealizationView | undefined {
   if (!filePaths.length) return undefined;
-  let clientTmc: { report: RealizationReport; file: FinanceFileInfo } | undefined;
-  let tmcClient: { report: RealizationReport; file: FinanceFileInfo } | undefined;
+  let clientTmc: { reports: RealizationReport[]; file: FinanceFileInfo } | undefined;
+  let tmcClient: { reports: RealizationReport[]; file: FinanceFileInfo } | undefined;
   const notices: string[] = [];
 
   for (const [idx, fp] of filePaths.entries()) {
     const name = path.basename(fp);
     try {
-      const report = parseRealizationExcel(fs.readFileSync(fp));
+      const reports = parseRealizationExcelAll(fs.readFileSync(fp));
       const uploadedAt = fs.statSync(fp).mtime.toISOString();
       const info: FinanceFileInfo = { id: `local-real-${idx + 1}`, name, uploadedAt };
-      if (report.kind === "client-tmc") clientTmc = { report, file: info };
-      else tmcClient = { report, file: info };
-      console.log(`[Финансы] Локальный отчёт о реализации (${report.kind}): позиций верхнего уровня ${report.nodes.length}, предупреждений ${report.warnings.length}`);
+      const kind = reports[0].kind;
+      if (kind === "client-tmc") clientTmc = { reports, file: info };
+      else tmcClient = { reports, file: info };
+      const totalNodes = reports.reduce((s, r) => s + r.nodes.length, 0);
+      const totalWarnings = reports.reduce((s, r) => s + r.warnings.length, 0);
+      console.log(`[Финансы] Локальный отчёт о реализации (${kind}): компаний ${reports.length}, позиций верхнего уровня ${totalNodes}, предупреждений ${totalWarnings}`);
     } catch (err) {
       notices.push(`Файл «${name}» не разобран: ${reasonOf(err)}`);
     }
@@ -316,8 +373,8 @@ export async function loadFinanceView(options: LoadFinanceOptions): Promise<Fina
   const budget = key ? options.maxDownloads ?? DEFAULT_MAX_DOWNLOADS : 3;
   const dailyReports = new Map<string, FinanceReport>();
   const opiuReports = new Map<string, OpiuReport[]>();
-  const realClientTmcReports = new Map<string, RealizationReport>();
-  const realTmcClientReports = new Map<string, RealizationReport>();
+  const realClientTmcReports = new Map<string, RealizationReport[]>();
+  const realTmcClientReports = new Map<string, RealizationReport[]>();
   let downloads = 0;
   let failed = 0;
 
@@ -341,13 +398,13 @@ export async function loadFinanceView(options: LoadFinanceOptions): Promise<Fina
         entry.ok = true;
         opiuReports.set(id, reports);
       } else if (kind === "realization-client-tmc") {
-        const report = parseRealizationExcel(buffer);
+        const reports = parseRealizationExcelAll(buffer);
         entry.ok = true;
-        realClientTmcReports.set(id, report);
+        realClientTmcReports.set(id, reports);
       } else if (kind === "realization-tmc-client") {
-        const report = parseRealizationExcel(buffer);
+        const reports = parseRealizationExcelAll(buffer);
         entry.ok = true;
-        realTmcClientReports.set(id, report);
+        realTmcClientReports.set(id, reports);
       } else {
         const report = await parseFinanceExcel(buffer);
         entry.kind = "daily";
@@ -414,7 +471,7 @@ export async function loadFinanceView(options: LoadFinanceOptions): Promise<Fina
   // 3. Самые свежие отчёты о реализации (оба разреза)
   const syncRealization = async (
     targetKind: "realization-client-tmc" | "realization-tmc-client",
-    map: Map<string, RealizationReport>,
+    map: Map<string, RealizationReport[]>,
     slot: "latestRealizationClientTmc" | "latestRealizationTmcClient"
   ) => {
     const found = files.find((f) => {
@@ -428,10 +485,10 @@ export async function loadFinanceView(options: LoadFinanceOptions): Promise<Fina
     const id = String(found.ID);
     if (cache[slot]?.fileId !== id) {
       if (!map.has(id)) await parseFile(found);
-      const report = map.get(id);
-      if (report) cache[slot] = { fileId: id, report };
+      const reports = map.get(id);
+      if (reports?.length) cache[slot] = { fileId: id, reports };
     } else if (map.has(id)) {
-      cache[slot] = { fileId: id, report: map.get(id)! };
+      cache[slot] = { fileId: id, reports: map.get(id)! };
     }
   };
   await syncRealization("realization-client-tmc", realClientTmcReports, "latestRealizationClientTmc");
@@ -489,7 +546,9 @@ export async function loadFinanceView(options: LoadFinanceOptions): Promise<Fina
         : view.opiu?.report
           ? `, ОПиУ: ${view.opiu.report.periodLabel}`
           : "") +
-      (view.realization ? `, ОР: ${[view.realization.clientTmc && !view.realization.clientTmc.derived ? "Клиент-ТМЦ" : null, view.realization.tmcClient && !view.realization.tmcClient.derived ? "ТМЦ-Клиент" : null].filter(Boolean).join("+") || "авто"}` : "") +
+      (view.realization
+        ? `, ОР: ${[view.realization.clientTmc && !view.realization.clientTmc.derived ? "Клиент-ТМЦ" : null, view.realization.tmcClient && !view.realization.tmcClient.derived ? "ТМЦ-Клиент" : null].filter(Boolean).join("+") || "авто"}${view.realization.companies && view.realization.companies.length > 1 ? ` (${view.realization.companies.length} комп.)` : ""}`
+        : "") +
       `, дней в истории: ${view.snapshots.length}` +
       (key ? "" : " (без ключа кэша истории нет)")
   );

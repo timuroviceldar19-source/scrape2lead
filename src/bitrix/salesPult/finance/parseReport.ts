@@ -622,7 +622,8 @@ function parsePayments(g: Grid, warnings: string[]): FinancePaymentList[] {
     amountColForList: number,
     rangeStart: number,
     rangeEnd: number,
-    fileTotal: number | null
+    fileTotal: number | null,
+    totalRow: number | null = null
   ) => {
     // С 23.11.2026 в «Прочих платежах» под крупными статьями идут строки-расшифровки,
     // которые родитель суммирует формулой (`M103+M104`, `SUM(M108:M112)`). Исключаем их
@@ -634,6 +635,33 @@ function parsePayments(g: Grid, warnings: string[]): FinancePaymentList[] {
       if (!refs.length) continue;
       if (refs.every((rr) => rr !== e.row && rr >= rangeStart && rr <= rangeEnd)) {
         for (const rr of refs) if (rowSet.has(rr)) childRows.add(rr);
+      }
+    }
+    // С 03.12.2026 родительская строка может тянуть сумму с другого листа (`SUMIFS(...)`),
+    // а формула строки «Итого» явно перечисляет только верхние строки (`M98+M101+…`).
+    // Исключаем идущую сразу под верхней строкой группу не вошедших в «Итого» подстрок
+    // без пометки компании, только если их сумма совпадает с суммой родительской строки
+    // (чтобы по-прежнему ловить реально забытую в «Итого» верхнюю строку).
+    if (totalRow !== null) {
+      const totalRefs = summedRowsInColumn(g.formula(totalRow, amountColForList), amountColForList);
+      if (totalRefs.length && totalRefs.every((rr) => rr >= rangeStart && rr <= rangeEnd)) {
+        const included = new Set(totalRefs);
+        const remaining = entries.filter((e) => !childRows.has(e.row));
+        for (let i = 0; i < remaining.length; i++) {
+          const parent = remaining[i];
+          if (!included.has(parent.row)) continue;
+          const run: PaymentEntry[] = [];
+          for (let j = i + 1; j < remaining.length && !included.has(remaining[j].row); j++) {
+            if (remaining[j].item.tag) {
+              run.length = 0;
+              break;
+            }
+            run.push(remaining[j]);
+          }
+          if (run.length && !differs(sum(run.map((x) => x.item.amount)), parent.item.amount)) {
+            for (const sub of run) childRows.add(sub.row);
+          }
+        }
       }
     }
     list.items = entries.filter((e) => !childRows.has(e.row)).map((e) => e.item);
@@ -649,11 +677,13 @@ function parsePayments(g: Grid, warnings: string[]): FinancePaymentList[] {
   const mainStartRow = start.r + 1;
   let r = mainStartRow;
   let mainTotal: number | null = null;
+  let mainTotalRow: number | null = null;
   for (; r <= g.maxRow; r++) {
     const payee = g.text(r, payeeCol);
     const amount = g.num(r, amountCol);
     if (!payee && amount !== null) {
       mainTotal = amount;
+      mainTotalRow = r;
       r++;
       break;
     }
@@ -663,7 +693,7 @@ function parsePayments(g: Grid, warnings: string[]): FinancePaymentList[] {
     }
     if (payee && amount !== null) mainEntries.push({ row: r, item: item(r) });
   }
-  lists.push(finish(main, mainEntries, amountCol, mainStartRow, Math.max(mainStartRow, r - 1), mainTotal));
+  lists.push(finish(main, mainEntries, amountCol, mainStartRow, Math.max(mainStartRow, r - 1), mainTotal, mainTotalRow));
 
   // Ниже: блок «КПН к оплате» (его берём из блока счетов), прочие платежи и список «Топ-…
   // расходов» со своим «Итого». До 19.11.2026 они шли в колонках календаря, «Прочие платежи»
@@ -684,9 +714,9 @@ function parsePayments(g: Grid, warnings: string[]): FinancePaymentList[] {
   let currentEntries: PaymentEntry[] = [];
   let currentStartRow = r;
   let skipping = false;
-  const flush = (fileTotal: number | null, endRow: number) => {
+  const flush = (fileTotal: number | null, endRow: number, totalRow: number | null = null) => {
     if (currentEntries.length) {
-      lists.push(finish(current, currentEntries, cols.amount, currentStartRow, Math.max(currentStartRow, endRow), fileTotal));
+      lists.push(finish(current, currentEntries, cols.amount, currentStartRow, Math.max(currentStartRow, endRow), fileTotal, totalRow));
     }
   };
   for (; r <= g.maxRow; r++) {
@@ -712,7 +742,7 @@ function parsePayments(g: Grid, warnings: string[]): FinancePaymentList[] {
       continue;
     }
     if (key === "итого") {
-      flush(amount, r - 1);
+      flush(amount, r - 1, r);
       current = { label: "Прочие платежи", items: [], total: 0 };
       currentEntries = [];
       currentStartRow = r + 1;
