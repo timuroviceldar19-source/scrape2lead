@@ -680,8 +680,18 @@
     return s + `</section>`;
   }
 
-  /* ---------- отчёт о реализации (Клиент-ТМЦ и ТМЦ-Клиент) ---------- */
+  /* ---------- отчёт о реализации (Клиент-ТМЦ и ТМЦ-Клиент, с поддержкой нескольких компаний) ---------- */
   const REAL = F.realization || null;
+  const realCompanies = () => {
+    if (!REAL) return [];
+    if (Array.isArray(REAL.companies) && REAL.companies.length) return REAL.companies;
+    if (REAL.clientTmc || REAL.tmcClient) {
+      const first = REAL.clientTmc || REAL.tmcClient;
+      return [{ id: "main", company: first.organization || first.sheetName || "Компания", clientTmc: REAL.clientTmc, tmcClient: REAL.tmcClient }];
+    }
+    return [];
+  };
+  let realCompanyId = realCompanies()[0]?.id || "";
   let realMode = REAL && REAL.clientTmc ? "client-tmc" : "tmc-client";
   let realQuery = "";
   let realSort = { key: "sumNet", dir: -1 };
@@ -709,9 +719,15 @@
     if (va !== vb) return realSort.dir * (va - vb);
     return b.metrics.sumNet - a.metrics.sumNet;
   }
+  function activeRealCompany() {
+    const list = realCompanies();
+    if (!list.length) return null;
+    return list.find((c) => c.id === realCompanyId) || list[0];
+  }
   function activeRealReport() {
-    if (!REAL) return null;
-    return realMode === "tmc-client" ? (REAL.tmcClient || REAL.clientTmc) : (REAL.clientTmc || REAL.tmcClient);
+    const co = activeRealCompany();
+    if (!co) return null;
+    return realMode === "tmc-client" ? (co.tmcClient || co.clientTmc) : (co.clientTmc || co.tmcClient);
   }
   function filterRealTree(nodes, words) {
     if (!words.length) return nodes.map((n, i) => ({ node: n, id: String(i), autoOpen: false, children: n.children?.map((c1, j) => ({ node: c1, id: `${i}:${j}`, autoOpen: false, children: c1.children?.map((c2, k) => ({ node: c2, id: `${i}:${j}:${k}` })) })) }));
@@ -812,9 +828,14 @@
         ? `Файл: «${fileInfo.name}»${fileInfo.uploadedAt ? ` · загружен ${almaty(fileInfo.uploadedAt)}` : ""}.`
         : "";
 
+    const hasL2 = rep.nodes.some((n0) => n0.children && n0.children.some((n1) => n1.children && n1.children.length));
+    const levelTitle = hasL2
+      ? `${esc(rep.levels[0])} → ${esc(rep.levels[1])} → ${esc(rep.levels[2])}`
+      : (rep.kind === "tmc-client" ? `${esc(rep.levels[0])} → ${esc(rep.levels[2])}` : `${esc(rep.levels[0])} → ${esc(rep.levels[1])}`);
+
     return `<div class="fin-scroll"><table class="fin-real-table">
       <thead><tr>
-        ${sortHead("name", `${esc(rep.levels[0])} → ${esc(rep.levels[1])} → ${esc(rep.levels[2])}`, false)}
+        ${sortHead("name", levelTitle, false)}
         ${sortHead("qtyNet", "Кол-во")}
         ${sortHead("sumNet", "Сумма с НДС")}
         ${sortHead("sumNoTax", "Без НДС")}
@@ -825,23 +846,35 @@
     ${hiddenCount > 0 ? `<button type="button" class="btn fin-showall" id="realShowAll">Показать все ${tree.length} (ещё ${hiddenCount})</button>` : (realShowAll && tree.length > REAL_LIMIT + 10 ? `<button type="button" class="btn fin-showall" id="realShowAll">Свернуть до топ-${REAL_LIMIT}</button>` : "")}
     ${sourceHint ? `<p class="fin-note">${esc(sourceHint)}</p>` : ""}`;
   }
-  function realizationBlock() {
-    if (!REAL || (!REAL.clientTmc && !REAL.tmcClient)) return "";
+  function realInnerHtml() {
+    const co = activeRealCompany();
     const rep = activeRealReport();
-    if (!rep) return "";
+    if (!co || !rep) return "";
+    const list = realCompanies();
     const t = rep.totals;
     const mg = realMargin(t);
-    const meta = [rep.periodLabel, rep.organization].filter(Boolean).join(" · ") || "выгрузка 1С";
     const retNote = Math.abs(t.sumReturn) >= 0.5 ? `возвраты ${money(t.sumReturn)}` : `кол-во ${nf0.format(Math.round(t.qtyNet))} шт`;
     const bigNum = (n) => {
       const f = amt(n);
       const u = (f.match(/(млн|млрд|тыс)$/) || [""])[0];
       return `${u ? f.slice(0, -u.length - 1) : f}<small> ${u}${NB}₸</small>`;
     };
+    const companySummary = list.length > 1
+      ? `<p class="lead">Реализация (с НДС) по ${list.length} компаниям: ${list.map((c) => {
+          const r = c.clientTmc || c.tmcClient;
+          return `${esc(c.company)} <b>${money(r ? r.totals.sumNet : 0)}</b>`;
+        }).join(" · ")}.</p>`
+      : "";
+    const companyChips = list.length > 1
+      ? `<div class="chips" id="realCompanyChips" role="group" aria-label="Компания отчёта о реализации">${list.map((c) =>
+          `<button type="button" data-real-company="${esc(c.id)}" aria-pressed="${c.id === co.id ? "true" : "false"}">${esc(c.company)}</button>`
+        ).join("")}</div>`
+      : "";
 
-    return `<section class="block" id="f-realization">${head("Отчёт о реализации", esc(meta))}
+    return `${companySummary}
       ${REAL.notice ? `<div class="note-warn">${esc(REAL.notice)}</div>` : ""}
       ${rep.warnings && rep.warnings.length ? `<div class="note-warn">Сверка отчёта о реализации: ${rep.warnings.map(esc).join("; ")}.</div>` : ""}
+      ${companyChips}
       <div class="fin-real-kpis${rep.hasProfit ? "" : " no-profit"}">
         <div class="fin-tile"><span class="label">Реализация (с НДС)</span><div class="v">${bigNum(t.sumNet)}</div><div class="sub">${retNote}</div></div>
         <div class="fin-tile"><span class="label">Выручка без НДС</span><div class="v">${bigNum(t.sumNoTax)}</div><div class="sub">НДС ${money(t.vat)} · ${nf0.format(Math.round(t.qtyNet))} шт</div></div>
@@ -852,26 +885,40 @@
       </div>
       <div class="fin-real-bar">
         <div class="chips" id="realModeChips" role="group" aria-label="Разрез отчёта о реализации">
-          ${REAL.clientTmc ? `<button type="button" data-real-mode="client-tmc" aria-pressed="${realMode === "client-tmc" ? "true" : "false"}">Клиент → ТМЦ</button>` : ""}
-          ${REAL.tmcClient ? `<button type="button" data-real-mode="tmc-client" aria-pressed="${realMode === "tmc-client" ? "true" : "false"}">ТМЦ → Клиент</button>` : ""}
+          ${co.clientTmc ? `<button type="button" data-real-mode="client-tmc" aria-pressed="${realMode === "client-tmc" ? "true" : "false"}">Клиент → ТМЦ</button>` : ""}
+          ${co.tmcClient ? `<button type="button" data-real-mode="tmc-client" aria-pressed="${realMode === "tmc-client" ? "true" : "false"}">ТМЦ → Клиент</button>` : ""}
         </div>
         <div class="fin-real-controls">
           <input type="search" id="realQ" class="fin-real-search" value="${esc(realQuery)}" placeholder="Поиск по клиенту, группе или товару…" aria-label="Поиск по отчёту о реализации">
           <button type="button" class="btn" id="realToggleAll">${realOpen.size ? "Свернуть всё" : "Раскрыть уровни"}</button>
         </div>
       </div>
-      <div id="realBody">${realBodyHtml()}</div>
-    </section>`;
+      <div id="realBody">${realBodyHtml()}</div>`;
   }
-  function rerenderRealization() {
-    const sec = document.getElementById("f-realization");
+  function realizationBlock() {
+    const co = activeRealCompany();
+    const rep = activeRealReport();
+    if (!REAL || !co || !rep) return "";
+    const meta = [rep.periodLabel, co.company].filter(Boolean).join(" · ") || "выгрузка 1С";
+    return `<section class="block" id="f-realization">${head("Отчёт о реализации", `<span id="realMeta">${esc(meta)}</span>`)}<div id="realContent">${realInnerHtml()}</div></section>`;
+  }
+  function rerenderRealization(full = false) {
+    if (full) {
+      const content = document.getElementById("realContent");
+      const metaEl = document.getElementById("realMeta");
+      const co = activeRealCompany();
+      const rep = activeRealReport();
+      if (metaEl && co && rep) metaEl.textContent = [rep.periodLabel, co.company].filter(Boolean).join(" · ") || "выгрузка 1С";
+      if (content) {
+        content.innerHTML = realInnerHtml();
+        return;
+      }
+    }
     const body = document.getElementById("realBody");
     if (body) {
       body.innerHTML = realBodyHtml();
       const btn = document.getElementById("realToggleAll");
       if (btn) btn.textContent = realOpen.size ? "Свернуть всё" : "Раскрыть уровни";
-    } else if (sec) {
-      sec.outerHTML = realizationBlock();
     }
   }
 
@@ -1059,6 +1106,18 @@
       debtAge = age;
       rerenderDebtors();
       document.querySelector(`#debtAgeChips button[data-age="${age}"]`)?.focus();
+      return;
+    }
+    const realCompBtn = e.target.closest("#realCompanyChips button");
+    if (realCompBtn) {
+      const cid = realCompBtn.dataset.realCompany || "";
+      if (cid && cid !== realCompanyId) {
+        realCompanyId = cid;
+        realOpen.clear();
+        realShowAll = false;
+        rerenderRealization(true);
+        document.querySelector(`#realCompanyChips button[data-real-company="${CSS.escape(cid)}"]`)?.focus({ preventScroll: true });
+      }
       return;
     }
     const realModeBtn = e.target.closest("#realModeChips button");

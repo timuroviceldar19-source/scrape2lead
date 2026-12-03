@@ -80,6 +80,28 @@ describe("shipped PK plans routing", () => {
   });
 });
 
+describe("shipped multimedia systems routing", () => {
+  const routing = loadGzRoutingConfig("config/bitrix-gz-routing.json");
+  const DEFAULT_ROUTE = { categoryId: 29, stageId: "C29:NEW", ruleName: "default" };
+
+  it("keeps plans of multimedia systems in the default pipeline, whichever keyword found them", () => {
+    // Два пункта Алакольского района (01.12.2026) уже лежат в C29 как раз по такому маршруту: код 262030.100.000013,
+    // слово поиска «Панель интерактивная». Маршрут не менялся: у кодов …011/…013 нет своей воронки.
+    for (const truCode of ["262030.100.000011", "262030.100.000013"]) {
+      for (const keyword of ["Система мультимедийная", "Панель интерактивная"]) {
+        expect(resolveGzRoute({ truCode, keyword, itemName: "Система мультимедийная образовательная" }, routing)).toEqual(DEFAULT_ROUTE);
+      }
+    }
+  });
+
+  it("does not route by the 11/13 suffix: PC codes 262013.000.000011/13 end the same way", () => {
+    // Правило «суффиксы 11 и 13 → воронка ИП» забрало бы и компьютеры, поэтому его нет.
+    expect(routing.rules.flatMap((rule) => rule.enstruSuffixes ?? [])).not.toContain(11);
+    expect(routing.rules.flatMap((rule) => rule.enstruSuffixes ?? [])).not.toContain(13);
+    expect(resolveGzRoute({ truCode: "262013.000.000011", itemName: "Устройство компьютерное", keyword: "Компьютер" }, routing).categoryId).toBe(9);
+  });
+});
+
 describe("gzRoutingConfigSchema", () => {
   it("rejects rules without any matcher", () => {
     expect(() => gzRoutingConfigSchema.parse({

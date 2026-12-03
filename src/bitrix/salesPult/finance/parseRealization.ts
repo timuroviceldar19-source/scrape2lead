@@ -161,23 +161,7 @@ function hasAnyValue(m: RealizationMetrics): boolean {
   );
 }
 
-/** Разбирает Excel-файл «Отчет о реализации товаров (услуг)» из 1С. */
-export function parseRealizationExcel(buffer: Buffer | Uint8Array): RealizationReport {
-  let wb: XLSX.WorkBook;
-  try {
-    // cellStyles: true нужен, чтобы @e965/xlsx заполнил ws["!rows"][i].level (уровни группировки 1С).
-    wb = XLSX.read(buffer, { type: "buffer", cellStyles: true, cellFormula: false });
-  } catch {
-    throw new RealizationParseError("не удалось открыть книгу отчёта о реализации");
-  }
-
-  const sheetName = wb.SheetNames.find((_, idx) => {
-    const h = wb.Workbook?.Sheets?.[idx]?.Hidden;
-    return h !== 1 && h !== 2;
-  });
-  if (!sheetName) throw new RealizationParseError("в книге нет видимого листа");
-
-  const ws = wb.Sheets[sheetName];
+function parseRealizationSheet(ws: XLSX.WorkSheet, sheetName: string): RealizationReport {
   const rows = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, raw: true, defval: "" });
   const rowMeta = ws["!rows"] ?? [];
 
@@ -198,7 +182,7 @@ export function parseRealizationExcel(buffer: Buffer | Uint8Array): RealizationR
       }
       continue;
     }
-    if (k === "контрагент") {
+    if (k === "контрагент" || k.startsWith("контрагент ")) {
       headerRowIdx = i;
       kind = "client-tmc";
       break;
@@ -308,6 +292,7 @@ export function parseRealizationExcel(buffer: Buffer | Uint8Array): RealizationR
 
   return {
     kind,
+    sheetName: sheetName.trim(),
     ...(organization ? { organization } : {}),
     ...(periodLabel ? { periodLabel } : {}),
     hasProfit,
@@ -316,6 +301,45 @@ export function parseRealizationExcel(buffer: Buffer | Uint8Array): RealizationR
     totals: fileTotals ?? computedTotals,
     warnings
   };
+}
+
+/** Разбирает все видимые листы «Отчета о реализации» в книге 1С (поддерживает несколько компаний в одном файле). */
+export function parseRealizationExcelAll(buffer: Buffer | Uint8Array): RealizationReport[] {
+  let wb: XLSX.WorkBook;
+  try {
+    // cellStyles: true нужен, чтобы @e965/xlsx заполнил ws["!rows"][i].level (уровни группировки 1С).
+    wb = XLSX.read(buffer, { type: "buffer", cellStyles: true, cellFormula: false });
+  } catch {
+    throw new RealizationParseError("не удалось открыть книгу отчёта о реализации");
+  }
+
+  const visibleSheets = wb.SheetNames.filter((_, idx) => {
+    const h = wb.Workbook?.Sheets?.[idx]?.Hidden;
+    return h !== 1 && h !== 2;
+  });
+  if (!visibleSheets.length) throw new RealizationParseError("в книге нет видимого листа");
+
+  const reports: RealizationReport[] = [];
+  let firstError: unknown;
+  for (const name of visibleSheets) {
+    const ws = wb.Sheets[name];
+    if (!ws) continue;
+    try {
+      reports.push(parseRealizationSheet(ws, name));
+    } catch (err) {
+      if (!firstError) firstError = err;
+    }
+  }
+  if (!reports.length) {
+    if (firstError instanceof RealizationParseError) throw firstError;
+    throw new RealizationParseError("не найдена шапка отчёта о реализации (Контрагент / Номенклатурная группа)");
+  }
+  return reports;
+}
+
+/** Разбирает Excel-файл «Отчет о реализации товаров (услуг)» из 1С (первый подходящий лист). */
+export function parseRealizationExcel(buffer: Buffer | Uint8Array): RealizationReport {
+  return parseRealizationExcelAll(buffer)[0];
 }
 
 interface LeafTuple {
@@ -364,46 +388,74 @@ function collectLeaves(report: RealizationReport): LeafTuple[] {
 export function deriveOppositeRealization(source: RealizationReport): RealizationReport {
   const targetKind: RealizationKind = source.kind === "client-tmc" ? "tmc-client" : "client-tmc";
   const leaves = collectLeaves(source);
+  // Если в исходной выгрузке только 2 уровня (без детализации до конкретной номенклатуры),
+  // строим 2-уровневый обратный разрез (Группа ТМЦ -> Клиент), без пустой прослойки «Без группы».
+  const hasThirdLevel = source.nodes.some((n0) => n0.children?.some((n1) => Boolean(n1.children?.length)));
 
-  const l0Map = new Map<string, Map<string, Map<string, RealizationMetrics>>>();
-  for (const leaf of leaves) {
-    const [k0, k1, k2] = targetKind === "client-tmc"
-      ? [leaf.client, leaf.group, leaf.item]
-      : [leaf.group, leaf.item, leaf.client];
-
-    let l1Map = l0Map.get(k0);
-    if (!l1Map) {
-      l1Map = new Map();
-      l0Map.set(k0, l1Map);
-    }
-    let l2Map = l1Map.get(k1);
-    if (!l2Map) {
-      l2Map = new Map();
-      l1Map.set(k1, l2Map);
-    }
-    const prev = l2Map.get(k2);
-    l2Map.set(k2, prev ? addMetrics(prev, leaf.metrics) : leaf.metrics);
-  }
-
-  const nodes: RealizationNode[] = [];
-  for (const [k0, l1Map] of l0Map.entries()) {
-    const l1Nodes: RealizationNode[] = [];
-    let l0Metrics = emptyMetrics(source.hasProfit);
-    for (const [k1, l2Map] of l1Map.entries()) {
-      const l2Nodes: RealizationNode[] = [];
-      let l1Metrics = emptyMetrics(source.hasProfit);
-      for (const [k2, m] of l2Map.entries()) {
-        l2Nodes.push({ name: k2, metrics: m });
-        l1Metrics = addMetrics(l1Metrics, m);
+  let nodes: RealizationNode[];
+  if (!hasThirdLevel && source.kind === "client-tmc") {
+    const l0Map = new Map<string, Map<string, RealizationMetrics>>();
+    for (const leaf of leaves) {
+      let l1Map = l0Map.get(leaf.group);
+      if (!l1Map) {
+        l1Map = new Map();
+        l0Map.set(leaf.group, l1Map);
       }
-      l1Nodes.push({ name: k1, metrics: l1Metrics, children: l2Nodes });
-      l0Metrics = addMetrics(l0Metrics, l1Metrics);
+      const prev = l1Map.get(leaf.client);
+      l1Map.set(leaf.client, prev ? addMetrics(prev, leaf.metrics) : leaf.metrics);
     }
-    nodes.push({ name: k0, metrics: l0Metrics, children: l1Nodes });
+    nodes = [];
+    for (const [k0, l1Map] of l0Map.entries()) {
+      const l1Nodes: RealizationNode[] = [];
+      let l0Metrics = emptyMetrics(source.hasProfit);
+      for (const [k1, m] of l1Map.entries()) {
+        l1Nodes.push({ name: k1, metrics: m });
+        l0Metrics = addMetrics(l0Metrics, m);
+      }
+      nodes.push({ name: k0, metrics: l0Metrics, children: l1Nodes });
+    }
+  } else {
+    const l0Map = new Map<string, Map<string, Map<string, RealizationMetrics>>>();
+    for (const leaf of leaves) {
+      const [k0, k1, k2] = targetKind === "client-tmc"
+        ? [leaf.client, leaf.group, leaf.item]
+        : [leaf.group, leaf.item, leaf.client];
+
+      let l1Map = l0Map.get(k0);
+      if (!l1Map) {
+        l1Map = new Map();
+        l0Map.set(k0, l1Map);
+      }
+      let l2Map = l1Map.get(k1);
+      if (!l2Map) {
+        l2Map = new Map();
+        l1Map.set(k1, l2Map);
+      }
+      const prev = l2Map.get(k2);
+      l2Map.set(k2, prev ? addMetrics(prev, leaf.metrics) : leaf.metrics);
+    }
+
+    nodes = [];
+    for (const [k0, l1Map] of l0Map.entries()) {
+      const l1Nodes: RealizationNode[] = [];
+      let l0Metrics = emptyMetrics(source.hasProfit);
+      for (const [k1, l2Map] of l1Map.entries()) {
+        const l2Nodes: RealizationNode[] = [];
+        let l1Metrics = emptyMetrics(source.hasProfit);
+        for (const [k2, m] of l2Map.entries()) {
+          l2Nodes.push({ name: k2, metrics: m });
+          l1Metrics = addMetrics(l1Metrics, m);
+        }
+        l1Nodes.push({ name: k1, metrics: l1Metrics, children: l2Nodes });
+        l0Metrics = addMetrics(l0Metrics, l1Metrics);
+      }
+      nodes.push({ name: k0, metrics: l0Metrics, children: l1Nodes });
+    }
   }
 
   return {
     kind: targetKind,
+    ...(source.sheetName ? { sheetName: source.sheetName } : {}),
     ...(source.organization ? { organization: source.organization } : {}),
     ...(source.periodLabel ? { periodLabel: source.periodLabel } : {}),
     hasProfit: source.hasProfit,
