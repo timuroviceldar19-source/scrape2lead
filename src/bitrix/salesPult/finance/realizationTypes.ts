@@ -39,6 +39,8 @@ export interface RealizationNode {
 
 export interface RealizationReport {
   kind: RealizationKind;
+  /** Имя листа в книге (если в одном файле несколько компаний). */
+  sheetName?: string;
   organization?: string;
   /** Подпись периода из шапки («за Ноябрь 2026 г.» -> «Ноябрь 2026»). */
   periodLabel?: string;
@@ -55,9 +57,21 @@ export interface RealizationReport {
   warnings: string[];
 }
 
-export interface RealizationView {
+export interface RealizationCompanyView {
+  /** Стабильный ключ компании в списке. */
+  id: string;
+  /** Название компании для подписи и переключателя. */
+  company: string;
   clientTmc?: RealizationReport;
   tmcClient?: RealizationReport;
+}
+
+export interface RealizationView {
+  /** Основная (первая) компания — сохранено для обратной совместимости. */
+  clientTmc?: RealizationReport;
+  tmcClient?: RealizationReport;
+  /** Все компании из книги (заполняется, когда в отчёте о реализации больше одной компании). */
+  companies?: RealizationCompanyView[];
   files: Partial<Record<RealizationKind, FinanceFileInfo>>;
   notice?: string;
 }

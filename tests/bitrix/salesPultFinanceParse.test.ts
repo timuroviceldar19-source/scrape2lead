@@ -290,6 +290,28 @@ describe("финансы: разбор ежедневного отчёта", () 
     expect(rBad.warnings[0].replace(/\s/g, " ")).toMatch(/^Прочие платежи: итог в файле 1 000 000 ₸, сумма строк 1 900 000 ₸$/);
   });
 
+  it("строки-расшифровки под родительской строкой с SUMIFS (другой лист, формат 03.12) исключаются по формуле «Итого»", () => {
+    const wb = financeWorkbook({ labeledLists: true, debtorColumns: true, paymentBreakdowns: true });
+    const ws = wb.getWorksheet("Ежед.")!;
+    // Родительская строка тянет сумму с другого листа (не M61+M62), под ней две расшифровки без тега компании.
+    ws.getCell("M60").value = { formula: "SUMIFS('Календарь платежей'!B:B,'Календарь платежей'!A:A,\"Подрядчик Крупный\")", result: 500_000 };
+    const r = parseFinanceWorkbook(wb);
+    expect(r.warnings).toEqual([]);
+    expect(r.payments[1].items.map((x) => [x.payee, x.amount])).toEqual([
+      ["Подрядчик Крупный", 500_000],
+      ["Кредит график (10-е)", 200_000],
+      ["Аренда офиса (1-е)", 300_000],
+      ["Зарплата (1-е число)", 900_000]
+    ]);
+    expect(r.payments[1].total).toBe(1_900_000);
+
+    // Если подстроки не сходятся с родительской строкой, они не отбрасываются молча — сверка сигналит.
+    ws.getCell("M61").value = 400_000;
+    const rMismatch = parseFinanceWorkbook(wb);
+    expect(rMismatch.warnings).toHaveLength(1);
+    expect(rMismatch.warnings[0]).toMatch(/Прочие платежи/);
+  });
+
   it("читает файл .xlsx целиком (формулы — по сохранённым значениям) и даёт запись дня", async () => {
     const r = await parseFinanceExcel(await financeWorkbookBuffer());
     expect(r.dataDate).toBe("2026-11-16");

@@ -73,7 +73,7 @@ export function classifyFinanceWorkbook(buffer: Buffer | Uint8Array): FinanceWor
     if (!hasTitle) continue;
     for (const r of rows) {
       const first = r[0] ?? "";
-      if (first === "контрагент") return "realization-client-tmc";
+      if (first === "контрагент" || first.startsWith("контрагент ")) return "realization-client-tmc";
       if (first.includes("номенклатурн") && first.includes("групп")) return "realization-tmc-client";
     }
     // Если шапка «Отчет о реализации» есть, но заголовок первого столбца нестандартный — смотрим строки ниже
