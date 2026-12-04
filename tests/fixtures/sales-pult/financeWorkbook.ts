@@ -33,6 +33,12 @@ export interface FinanceWorkbookOptions {
   omitCash?: boolean;
   /** Остаток «сегодня» в блоке движения денег (по умолчанию равен деньгам на счетах). */
   cashFlowToday?: number;
+  /** Даты [вчера, сегодня] в блоке движения денег (по умолчанию 16.11 и 17.11). */
+  cashFlowDates?: [string, string];
+  /** Убрать блок движения денег («Без поступлении» / «Потрачено»). */
+  omitCashFlow?: boolean;
+  /** Дата в ячейке прямо над «Дебиторы» (как A30 в ежедневных отчётах). */
+  debtorsDate?: string;
   /** Между банками две пустые колонки (финансист скрывает ненужные банки). */
   cashGap?: boolean;
   /** Добавить листы материальных ведомостей: «Альфа» с приходом/расходом и «Итого», «Бета» без них. */
@@ -232,16 +238,19 @@ export function financeWorkbook(options: FinanceWorkbookOptions = {}): ExcelJS.W
   set("E24", f(850_000));
 
   // Движение денег за день (под шапкой «Вал.При»)
-  header(32, "Вал.При");
-  set("J33", d("1899-12-30"));
-  set("J36", d("2026-11-16"));
-  set("K36", 2_000_000);
-  set("J37", d("2026-11-17"));
-  set("K37", f(options.cashFlowToday ?? 1_550_000.27));
-  set("J38", "Без поступлении");
-  set("K38", f(700_000.27));
-  set("J39", "Потрачено");
-  set("K39", f(1_299_999.73));
+  if (!options.omitCashFlow) {
+    const [cfPrev, cfToday] = options.cashFlowDates ?? ["2026-11-16", "2026-11-17"];
+    header(32, "Вал.При");
+    set("J33", d("1899-12-30"));
+    set("J36", d(cfPrev));
+    set("K36", 2_000_000);
+    set("J37", d(cfToday));
+    set("K37", f(options.cashFlowToday ?? 1_550_000.27));
+    set("J38", "Без поступлении");
+    set("K38", f(700_000.27));
+    set("J39", "Потрачено");
+    set("K39", f(1_299_999.73));
+  }
 
   // КПН
   header(42, d("2026-11-11"));
@@ -274,6 +283,7 @@ export function financeWorkbook(options: FinanceWorkbookOptions = {}): ExcelJS.W
   // Дебиторы и проблемные долги
   let r = 31;
   if (!options.omitDebtors) {
+    if (options.debtorsDate) set("A30", d(options.debtorsDate));
     set("A31", "Дебиторы");
     set("B31", "Альфа");
     set("C31", "Бета");

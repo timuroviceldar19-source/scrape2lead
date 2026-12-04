@@ -669,7 +669,8 @@
   function balanceBlock() {
     const lines = R.balances.filter((x) => x.total);
     if (!lines.length && !R.rates.length) return "";
-    let s = `<section class="block" id="f-balance">${head("Счета на конец дня", `данные на ${ddmm(R.dataDate)}`)}`;
+    const balDate = (R.pnl && R.pnl.current && R.pnl.current.date) || R.dataDate;
+    let s = `<section class="block" id="f-balance">${head("Счета на конец дня", `данные на ${ddmm(balDate)}`)}`;
     if (lines.length) {
       s += `<div class="rows fin-bal"><div class="r head"><span class="label">Счёт</span><span class="label">По компаниям</span><span class="label n">Всего</span></div>
         ${lines.map((x) => `<div class="r body"><span class="nm">${esc(x.label)} <span class="dim">${esc(x.code)}</span></span><span class="dim">${R.companies.map((c, i) => (x.values[i] ? `${esc(c)} ${esc(amt(x.values[i]))}` : "")).filter(Boolean).join(" · ")}</span><span class="num">${esc(amt(x.total))}</span></div>`).join("")}</div>`;

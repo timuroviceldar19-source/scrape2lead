@@ -343,6 +343,20 @@ describe("страница «Финансы»", () => {
     } finally { await page.close(); }
   });
 
+  it("на стыке месяцев свежий файл не помечается старым, а в «Счетах на конец дня» указана дата блока счетов", async () => {
+    const v = view({ cashFlowDates: ["2026-12-03", "2026-12-04"] });
+    const p: FinancePagePayload = { asOfDate: "2026-12-04", generatedAt: "2026-12-04 12:15 (UTC+5)", finance: v };
+    const { page, errors } = await open(renderFinanceHtml(p), 1440);
+    try {
+      expect(await page.locator("#tab-fin > .note-warn").count()).toBe(0);
+      expect(await text(page, "#dateLabel")).toMatch(/Данные на 03\.12 · период 01\.11\. - 16\.11\.2026/i);
+      expect(await text(page, "#f-overview .block-head .meta")).toBe("на 3 декабря");
+      expect(await text(page, "#f-pnl .block-head h2")).toMatch(/Прибыль: 1–16 ноября/);
+      expect(await text(page, "#f-balance .block-head .meta")).toBe("данные на 16.11");
+      expect(errors).toEqual([]);
+    } finally { await page.close(); }
+  });
+
   it("старый отчёт помечается, текст из файла экранируется", async () => {
     const v = view({ debtors: [{ name: '<img src=x onerror="window.hacked=1">', company: 0, amount: 1, date: "2026-11-01" }] });
     v.report!.dataDate = "2026-11-10";

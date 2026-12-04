@@ -342,6 +342,18 @@ function parseCash(g: Grid, warnings: string[]): FinanceCash {
 
 /* ---------- движение денег за день ---------- */
 
+/**
+ * Дата «вчера» (закрытого рабочего дня) над строкой «Без поступлении».
+ * Читается отдельно от `parseCashFlow`, чтобы сохраниться даже при расхождении остатка.
+ */
+function cashFlowPrevDate(accountRows: AccountRow[], g: Grid, h: CompanyHeader): string | null {
+  const noIncoming = accountRows.find((x) => x.label && labelKey(x.label).startsWith("без поступлен"));
+  if (!noIncoming) return null;
+  const prev = g.date(noIncoming.row - 2, h.keyCol);
+  const today = g.date(noIncoming.row - 1, h.keyCol);
+  return prev && today && prev <= today ? prev : null;
+}
+
 function parseCashFlow(accountRows: AccountRow[], g: Grid, h: CompanyHeader, cash: FinanceCash, warnings: string[]): FinanceCashFlow | undefined {
   const noIncoming = accountRows.find((x) => x.label && labelKey(x.label).startsWith("без поступлен"));
   if (!noIncoming) return undefined;
@@ -527,10 +539,11 @@ function readDebtorRows(g: Grid, layout: DebtorLayout, headerRow: number, title:
   return { list: { companies: layout.companies, rows: parsedRows, totals, total: sum(totals) }, endRow: r };
 }
 
-function parseDebtors(g: Grid, warnings: string[]): { debtors: FinanceDebtors; problem?: FinanceDebtors; layout: DebtorLayout } {
+function parseDebtors(g: Grid, warnings: string[]): { debtors: FinanceDebtors; problem?: FinanceDebtors; layout: DebtorLayout; headerDate?: string } {
   const start = g.find((k) => k === "дебиторы");
   if (!start) throw new FinanceParseError("не найден блок «Дебиторы»");
   const { r, c } = start;
+  const headerDate = dateLike(g, r - 1, c);
   const companyCols: number[] = [];
   let k = c + 1;
   for (; k <= g.maxCol && g.text(r, k) && !g.key(r, k).startsWith("дата"); k++) companyCols.push(k);
@@ -566,7 +579,7 @@ function parseDebtors(g: Grid, warnings: string[]): { debtors: FinanceDebtors; p
       break;
     }
   }
-  return { debtors: main.list, problem, layout };
+  return { debtors: main.list, problem, layout, ...(headerDate ? { headerDate } : {}) };
 }
 
 function parseLiabilities(g: Grid, layout: DebtorLayout): FinanceLiability[] {
@@ -965,31 +978,39 @@ export function parseFinanceWorkbook(workbook: ExcelJS.Workbook): FinanceReport 
   const size = header.names.length;
   const pnlDates = [...new Set(accountRows.filter((x) => x.date && x.code && x.code.startsWith("6")).map((x) => x.date!))].sort();
   if (!pnlDates.length) throw new FinanceParseError("в блоках счетов нет выручки (счета 6xxx) с датой");
-  const dataDate = pnlDates[pnlDates.length - 1];
-  const monthStart = `${dataDate.slice(0, 7)}-01`;
+  const pnlDate = pnlDates[pnlDates.length - 1];
+  const monthStart = `${pnlDate.slice(0, 7)}-01`;
   const previousDate = pnlDates.filter((d) => d < monthStart).pop();
   const pnl: FinanceReport["pnl"] = {
-    current: pnlFor(accountRows, dataDate, size),
+    current: pnlFor(accountRows, pnlDate, size),
     ...(previousDate ? { previous: pnlFor(accountRows, previousDate, size) } : {})
   };
 
   const balances: FinanceBalanceLine[] = accountRows
-    .filter((x) => x.date === dataDate && x.code && Number(x.code) < 6000)
+    .filter((x) => x.date === pnlDate && x.code && Number(x.code) < 6000)
     .map((x) => ({ code: x.code!, label: BALANCE_LABELS[x.code!] ?? `Счёт ${x.code}`, values: x.values, total: x.total }));
 
   const taxRow = [...accountRows].reverse().find((x) => x.label && labelKey(x.label) === "кпн");
   const tax: FinanceTax | undefined = taxRow
-    ? { date: taxRow.date ?? dataDate, label: taxRow.label!, values: taxRow.values, total: taxRow.total }
+    ? { date: taxRow.date ?? pnlDate, label: taxRow.label!, values: taxRow.values, total: taxRow.total }
     : undefined;
 
   const cash = parseCash(g, warnings);
   const cashFlow = parseCashFlow(accountRows, g, header, cash, warnings);
   const incoming = parseIncoming(g, warnings);
-  const { debtors, problem, layout } = parseDebtors(g, warnings);
+  const { debtors, problem, layout, headerDate: debtorsDate } = parseDebtors(g, warnings);
   const liabilities = parseLiabilities(g, layout);
   const payments = parsePayments(g, warnings);
   checkSummary(g, header, pnl, warnings);
   const stock = parseStockSheets(workbook, mainSheet, warnings);
+
+  // На стыке месяцев блоки счетов 6xxx/7xxx/1210/3310 могут оставаться на конце прошлого месяца,
+  // пока движение ДС и дебиторы уже обновляются за новый месяц. Берём самую свежую дату
+  // закрытого рабочего дня, чтобы свежий отчёт не считался старым и не затирал прошлый снимок.
+  const dataDate = [pnlDate, cashFlowPrevDate(accountRows, g, header), debtorsDate]
+    .filter((d): d is string => Boolean(d))
+    .sort()
+    .pop()!;
 
   return {
     dataDate,
