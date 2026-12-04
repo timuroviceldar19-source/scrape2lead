@@ -14,7 +14,7 @@ import { buildRopVariant, renderRopVariant } from "../../src/bitrix/salesPult/va
 import { buildRtoVariant, renderRtoVariant } from "../../src/bitrix/salesPult/variants/rto.js";
 import { deployPultVariants } from "../../scripts/pult-variants.mjs";
 import { financeWorkbookBuffer } from "../fixtures/sales-pult/financeWorkbook.js";
-import { multiCompanyRealizationWorkbookBuffer, noVgoNoVatRealizationWorkbookBuffer, opiuConsolidatedWorkbookBuffer, opiuWorkbookBuffer, realizationWorkbookBuffer } from "../fixtures/sales-pult/opiuAndRealizationWorkbooks.js";
+import { monthlyRealizationWorkbookBuffer, multiCompanyRealizationWorkbookBuffer, noVgoNoVatRealizationWorkbookBuffer, opiuConsolidatedWorkbookBuffer, opiuWorkbookBuffer, realizationWorkbookBuffer } from "../fixtures/sales-pult/opiuAndRealizationWorkbooks.js";
 import crypto from "node:crypto";
 
 // Все данные выдуманные (см. tests/fixtures/sales-pult/opiuAndRealizationWorkbooks.ts).
@@ -265,6 +265,46 @@ describe("разбор Отчёта о реализации (Клиент-ТМЦ
       expect(JSON.stringify(derivedAlpha)).not.toMatch(/ВГО Партнер|Внутренняя услуга|Процессор Тест/);
       expect(derivedAlpha.totals.sumNoTax).toBe(15_000_000);
     }
+  });
+
+  it("разбирает отчёт за несколько месяцев (Период месяц -> Контрагент -> Номенклатура): итог за период и каждый месяц, без ВГО", () => {
+    const buf = monthlyRealizationWorkbookBuffer();
+    expect(classifyFinanceWorkbook(buf)).toBe("realization-client-tmc");
+    const [alpha, beta] = parseRealizationExcelAll(buf);
+
+    expect(alpha.organization).toBe('ТОО "Альфа-Тест"');
+    expect(alpha.periodLabel).toBe("Январь–Февраль 2026");
+    expect(alpha.excludesVgo).toBe(true);
+    expect(alpha.warnings).toEqual([]);
+    expect(alpha.levels).toEqual(["Клиент", "Номенклатура", "Номенклатура"]);
+    // За весь период клиенты и товары разных месяцев сложены, ВГО-контрагента нет.
+    expect(alpha.nodes.map((n) => [n.name, n.metrics.sumNoTax, n.children?.map((c) => [c.name, c.metrics.qtyNet])])).toEqual([
+      ["ТОО Внешний Клиент-1", 14_000_000, [["Панель Тест 75", 14]]],
+      ["ГУ Школа Тест-1", 3_000_000, [["Моноблок Тест", 3]]]
+    ]);
+    expect(alpha.totals).toMatchObject({ qtyNet: 17, sumNoTax: 17_000_000, cost: 11_400_000, profit: 5_600_000 });
+    expect(JSON.stringify(alpha)).not.toMatch(/Модуль Тест/);
+
+    expect(alpha.periods?.map((p) => [p.month, p.periodLabel, p.totals.sumNoTax, p.totals.profit])).toEqual([
+      ["2026-01", "Январь 2026", 10_000_000, 3_000_000],
+      ["2026-02", "Февраль 2026", 7_000_000, 2_600_000]
+    ]);
+    const feb = alpha.periods![1];
+    expect(feb.nodes.map((n) => n.name)).toEqual(["ТОО Внешний Клиент-1", "ГУ Школа Тест-1"]);
+    expect(feb.excludesVgo).toBe(true);
+
+    expect(beta.periodLabel).toBe("Февраль 2026");
+    expect(beta.periods?.map((p) => p.month)).toEqual(["2026-02"]);
+    expect(beta.totals.sumNoTax).toBe(1_000_000);
+    expect(beta.warnings).toEqual([]);
+
+    // Обратный разрез строится и для каждого месяца.
+    const derived = deriveOppositeRealization(alpha);
+    expect(derived.kind).toBe("tmc-client");
+    expect(derived.periods?.map((p) => [p.month, p.kind, p.nodes.map((n) => n.name)])).toEqual([
+      ["2026-01", "tmc-client", ["Панель Тест 75"]],
+      ["2026-02", "tmc-client", ["Панель Тест 75", "Моноблок Тест"]]
+    ]);
   });
 });
 
@@ -695,6 +735,70 @@ describe("браузерная проверка ОПиУ (fin-reports.html) и �
       // Переключение на автопостроенный разрез ТМЦ → Клиент у второй компании
       await page.locator('button[data-real-mode="tmc-client"]').click();
       expect((await page.locator("#f-realization .fin-real-l0").allTextContents()).join(" | ")).toContain("Основная номенклатурная группа");
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      expect(errors).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  }, 30_000);
+
+  it("Финансы: «Отчёт о реализации» за несколько месяцев переключает месяцы, сводку по компаниям и оба разреза", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pult-fin-real-months-"));
+    const finPath = path.join(dir, "daily.xlsx");
+    const realPath = path.join(dir, "real-months.xlsx");
+    fs.writeFileSync(finPath, dailyBuf);
+    fs.writeFileSync(realPath, monthlyRealizationWorkbookBuffer());
+
+    const finance = await loadFinanceView({ localFile: finPath, localRealizationFiles: [realPath] });
+    const html = renderFinanceHtml({ asOfDate: "2026-12-04", generatedAt: "2026-12-04 15:30", finance });
+    const filePath = path.join(dir, "fin-months.html");
+    fs.writeFileSync(filePath, html, "utf8");
+
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      await page.goto(`file://${filePath.replace(/\\/g, "/")}`);
+
+      const kpi = () => page.locator("#f-realization .fin-real-kpis .fin-tile").first().textContent();
+      const chips = page.locator("#realPeriodChips button");
+      expect((await chips.allTextContents()).map((s) => s.trim())).toEqual(["Весь период", "Янв", "Фев"]);
+      expect(await page.locator("#realMeta").textContent()).toContain("Январь–Февраль 2026");
+      expect(await kpi()).toContain("17,0");
+      expect(await page.locator("#f-realization .lead").textContent()).toContain("Январь–Февраль 2026");
+
+      // Февраль: без ВГО 7 млн, сводка по компаниям тоже за февраль.
+      await chips.nth(2).click();
+      expect(await page.locator("#realMeta").textContent()).toContain("Февраль 2026");
+      expect(await kpi()).toContain("7,0");
+      const lead = (await page.locator("#f-realization .lead").textContent())!;
+      expect(lead).toContain("Февраль 2026");
+      expect(lead).toContain("1,0");
+      const febRows = (await page.locator("#f-realization .fin-real-l0").allTextContents()).join(" | ");
+      expect(febRows).toContain("ГУ Школа Тест-1");
+      expect(febRows).not.toMatch(/Бета-Тест|Модуль Тест/);
+
+      // Обратный разрез за тот же месяц.
+      await page.locator('button[data-real-mode="tmc-client"]').click();
+      const febTmc = (await page.locator("#f-realization .fin-real-l0").allTextContents()).join(" | ");
+      expect(febTmc).toContain("Моноблок Тест");
+      expect(await page.locator("#realMeta").textContent()).toContain("Февраль 2026");
+
+      // Январь: «Моноблок Тест» продан только в феврале.
+      await page.locator("#realPeriodChips button").nth(1).click();
+      expect(await kpi()).toContain("10,0");
+      expect((await page.locator("#f-realization .fin-real-l0").allTextContents()).join(" | ")).not.toContain("Моноблок Тест");
+
+      // У второй компании только февраль: январь сбрасывается на «Весь период», кнопок месяцев нет.
+      await page.locator("#realCompanyChips button").nth(1).click();
+      expect(await page.locator("#realMeta").textContent()).toContain("ТОО Бета-Тест");
+      expect(await page.locator("#realMeta").textContent()).toContain("Февраль 2026");
+      expect(await page.locator("#realPeriodChips").count()).toBe(0);
+      expect(await kpi()).toContain("1,0");
+
+      await page.setViewportSize({ width: 375, height: 812 });
+      await page.locator("#realCompanyChips button").nth(0).click();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       expect(errors).toEqual([]);
     } finally {

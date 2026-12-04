@@ -2,6 +2,7 @@
 // Поддерживает оба разреза:
 //   - client-tmc: Контрагент -> Номенклатурная группа -> Номенклатура
 //   - tmc-client: Номенклатурная группа -> Номенклатура -> Контрагент
+// и отчёт за несколько месяцев: Период месяц -> Контрагент -> Номенклатура (итог за период и каждый месяц).
 // Умеет автоматически строить второй разрез, если загружен только один файл.
 // В сообщениях об ошибках нет названий компаний, клиентов и сумм (лог Actions публичный).
 
@@ -24,6 +25,27 @@ export class RealizationParseError extends Error {
 const UNGROUPED_LABEL = "Без группы";
 
 const MONTHS_NOM_RE = /(январ|феврал|март|апрел|ма[йя]|июн|июл|август|сентябр|октябр|ноябр|декабр)[а-яё]*\s+\d{4}/i;
+
+const MONTH_NAMES = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
+/** Начала названий месяцев в строках 1С «янв. 2026», «февр. 2026», «май 2026»; «мар» стоит раньше «ма» (май). */
+const MONTH_STEMS = ["янв", "фев", "мар", "апр", "ма", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+
+/** «февр. 2026» -> { month: "2026-02", label: "Февраль 2026" }. */
+function parseMonthRow(name: string): { month: string; label: string } | null {
+  const m = cleanText(name).toLowerCase().match(/^([а-яё]+)\.?\s+(\d{4})$/);
+  if (!m) return null;
+  const idx = MONTH_STEMS.findIndex((stem) => m[1].startsWith(stem));
+  if (idx < 0) return null;
+  return { month: `${m[2]}-${String(idx + 1).padStart(2, "0")}`, label: `${MONTH_NAMES[idx]} ${m[2]}` };
+}
+
+/** «Январь 2026» … «Ноябрь 2026» -> «Январь–Ноябрь 2026». */
+function spanLabel(first: string, last: string): string {
+  if (first === last) return first;
+  const [m1, y1] = first.split(" ");
+  const [m2, y2] = last.split(" ");
+  return y1 && y1 === y2 ? `${m1}–${m2} ${y1}` : `${first} – ${last}`;
+}
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
@@ -257,6 +279,7 @@ function parseRealizationSheet(ws: XLSX.WorkSheet, sheetName: string): Realizati
   let periodLabel: string | undefined;
   let headerRowIdx = -1;
   let kind: RealizationKind | null = null;
+  let monthFirst = false;
 
   for (let i = 0; i < Math.min(rows.length, 15); i++) {
     const first = cleanText(rows[i]?.[0]);
@@ -269,6 +292,13 @@ function parseRealizationSheet(ws: XLSX.WorkSheet, sheetName: string): Realizati
         if (prev && !labelKey(prev).includes("сортировк")) organization = prev;
       }
       continue;
+    }
+    // Отчёт за несколько месяцев: колонки сумм в строке «Период месяц», под ней уровни «Контрагент» и «Номенклатура».
+    if (k.startsWith("период")) {
+      headerRowIdx = i;
+      kind = "client-tmc";
+      monthFirst = true;
+      break;
     }
     if (k === "контрагент" || k.startsWith("контрагент ")) {
       headerRowIdx = i;
@@ -321,9 +351,11 @@ function parseRealizationSheet(ws: XLSX.WorkSheet, sheetName: string): Realizati
   const tmcFirstLevel = firstHeaderKey.includes("номенклатур") && !firstHeaderKey.includes("групп")
     ? "Номенклатура"
     : "Группа ТМЦ";
-  const levels: [string, string, string] = kind === "client-tmc"
-    ? ["Клиент", clientSecondLevel, "Номенклатура"]
-    : [tmcFirstLevel, "Номенклатура", "Клиент"];
+  const levels: [string, string, string] = monthFirst
+    ? ["Клиент", "Номенклатура", "Номенклатура"]
+    : kind === "client-tmc"
+      ? ["Клиент", clientSecondLevel, "Номенклатура"]
+      : [tmcFirstLevel, "Номенклатура", "Клиент"];
 
   const nodes: TrackedNode[] = [];
   let currentL0: TrackedNode | null = null;
@@ -411,7 +443,7 @@ function parseRealizationSheet(ws: XLSX.WorkSheet, sheetName: string): Realizati
     }
   }
 
-  return {
+  const report: RealizationReport = {
     kind,
     sheetName: sheetName.trim(),
     ...(organization ? { organization } : {}),
@@ -422,6 +454,51 @@ function parseRealizationSheet(ws: XLSX.WorkSheet, sheetName: string): Realizati
     nodes: cleanNodes,
     totals: fileTotals ?? computedTotals,
     warnings
+  };
+  return monthFirst ? splitByMonths(report) : report;
+}
+
+/** Складывает узлы с одинаковым названием (клиентов разных месяцев, а в них — товары). */
+function mergeNodesByName(lists: RealizationNode[][], hasProfit: boolean): RealizationNode[] {
+  const byName = new Map<string, { metrics: RealizationMetrics; kids: RealizationNode[][] }>();
+  for (const list of lists) {
+    for (const n of list) {
+      const slot = byName.get(n.name) ?? { metrics: emptyMetrics(hasProfit), kids: [] };
+      slot.metrics = addMetrics(slot.metrics, n.metrics);
+      if (n.children?.length) slot.kids.push(n.children);
+      byName.set(n.name, slot);
+    }
+  }
+  return [...byName.entries()].map(([name, slot]) => ({
+    name,
+    metrics: slot.metrics,
+    ...(slot.kids.length ? { children: mergeNodesByName(slot.kids, hasProfit) } : {})
+  }));
+}
+
+/**
+ * Отчёт за несколько месяцев: верхний уровень дерева — месяцы. Превращает его в отчёт «Клиент -> Номенклатура»
+ * за весь период (клиенты и товары разных месяцев сложены) и такой же отчёт по каждому месяцу в `periods`.
+ */
+function splitByMonths(report: RealizationReport): RealizationReport {
+  const { nodes: monthNodes, ...base } = report;
+  const periods: RealizationReport[] = monthNodes.map((node) => {
+    const parsed = parseMonthRow(node.name);
+    return {
+      ...base,
+      ...(parsed ? { month: parsed.month } : {}),
+      periodLabel: parsed?.label ?? node.name,
+      nodes: node.children ?? [],
+      totals: node.metrics,
+      warnings: []
+    };
+  });
+  const labels = periods.map((p) => p.periodLabel ?? "");
+  return {
+    ...base,
+    ...(labels.length ? { periodLabel: spanLabel(labels[0], labels[labels.length - 1]) } : {}),
+    nodes: mergeNodesByName(monthNodes.map((n) => n.children ?? []), report.hasProfit),
+    periods
   };
 }
 
@@ -589,6 +666,8 @@ export function deriveOppositeRealization(source: RealizationReport): Realizatio
     nodes,
     totals: source.totals,
     derived: true,
-    warnings: []
+    warnings: [],
+    ...(source.month ? { month: source.month } : {}),
+    ...(source.periods?.length ? { periods: source.periods.map(deriveOppositeRealization) } : {})
   };
 }

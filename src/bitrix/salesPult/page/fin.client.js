@@ -694,6 +694,9 @@
   };
   let realCompanyId = realCompanies()[0]?.id || "";
   let realMode = REAL && REAL.clientTmc ? "client-tmc" : "tmc-client";
+  // Месяц из файла за несколько месяцев («2026-02») или "all" — весь период файла.
+  let realPeriod = "all";
+  const REAL_MONTHS_S = ["Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"];
   let realQuery = "";
   let realSort = { key: "sumNoTax", dir: -1 };
   const realOpen = new Set();
@@ -725,10 +728,33 @@
     if (!list.length) return null;
     return list.find((c) => c.id === realCompanyId) || list[0];
   }
+  function realPeriodsOf(co) {
+    const r = co && (co.clientTmc || co.tmcClient);
+    return (r && r.periods) || [];
+  }
+  /** Отчёт выбранного месяца, если файл за несколько месяцев и месяц выбран; иначе отчёт за весь период. */
+  function realReportFor(rep) {
+    if (!rep || realPeriod === "all" || !rep.periods) return rep;
+    return rep.periods.find((p) => p.month === realPeriod) || rep;
+  }
   function activeRealReport() {
     const co = activeRealCompany();
     if (!co) return null;
-    return realMode === "tmc-client" ? (co.tmcClient || co.clientTmc) : (co.clientTmc || co.tmcClient);
+    return realReportFor(realMode === "tmc-client" ? (co.tmcClient || co.clientTmc) : (co.clientTmc || co.tmcClient));
+  }
+  /** «Январь 2026» + «Ноябрь 2026» -> «Январь–Ноябрь 2026». */
+  function realSpanLabel(first, last) {
+    if (!first || first === last) return first || "";
+    const [m1, y1] = first.split(" ");
+    const [m2, y2] = last.split(" ");
+    return y1 && y1 === y2 ? `${m1}–${m2} ${y1}` : `${first} – ${last}`;
+  }
+  /** Подпись периода для сводки по компаниям: выбранный месяц или общий охват всех компаний. */
+  function realSummaryPeriod(list) {
+    const all = list.flatMap(realPeriodsOf).filter((p) => p.month).sort((a, b) => a.month.localeCompare(b.month));
+    if (!all.length) return "";
+    if (realPeriod !== "all") return (all.find((p) => p.month === realPeriod) || {}).periodLabel || "";
+    return realSpanLabel(all[0].periodLabel, all[all.length - 1].periodLabel);
   }
   function filterRealTree(nodes, words) {
     if (!words.length) return nodes.map((n, i) => ({ node: n, id: String(i), autoOpen: false, children: n.children?.map((c1, j) => ({ node: c1, id: `${i}:${j}`, autoOpen: false, children: c1.children?.map((c2, k) => ({ node: c2, id: `${i}:${j}:${k}` })) })) }));
@@ -859,11 +885,22 @@
       return `${u ? f.slice(0, -u.length - 1) : f}<small> ${u}${NB}₸</small>`;
     };
     const anyNoVgo = list.some((c) => (c.clientTmc || c.tmcClient)?.excludesVgo);
+    const summaryPeriod = realSummaryPeriod(list);
     const companySummary = list.length > 1
-      ? `<p class="lead">Выручка без НДС${anyNoVgo ? " (без ВГО)" : ""} по ${list.length} компаниям: ${list.map((c) => {
-          const r = c.clientTmc || c.tmcClient;
+      ? `<p class="lead">Выручка без НДС${anyNoVgo ? " (без ВГО)" : ""}${summaryPeriod ? ` за ${esc(summaryPeriod)}` : ""} по ${list.length} компаниям: ${list.map((c) => {
+          const base = c.clientTmc || c.tmcClient;
+          const r = realPeriod === "all" || !base?.periods ? base : base.periods.find((p) => p.month === realPeriod);
           return `${esc(c.company)} <b>${money(r ? r.totals.sumNoTax : 0)}</b>`;
         }).join(" · ")}.</p>`
+      : "";
+    const periods = realPeriodsOf(co).filter((p) => p.month);
+    const manyYears = new Set(periods.map((p) => p.month.slice(0, 4))).size > 1;
+    const periodChips = periods.length > 1
+      ? `<div class="chips" id="realPeriodChips" role="group" aria-label="Месяц отчёта о реализации">${[{ month: "all", label: "Весь период", title: (co.clientTmc || co.tmcClient).periodLabel || "" }, ...periods.map((p) => ({
+          month: p.month,
+          label: `${REAL_MONTHS_S[Number(p.month.slice(5, 7)) - 1]}${manyYears ? ` ${p.month.slice(2, 4)}` : ""}`,
+          title: p.periodLabel || ""
+        }))].map((x) => `<button type="button" data-real-period="${esc(x.month)}" title="${esc(x.title)}" aria-pressed="${x.month === realPeriod ? "true" : "false"}">${esc(x.label)}</button>`).join("")}</div>`
       : "";
     const companyChips = list.length > 1
       ? `<div class="chips" id="realCompanyChips" role="group" aria-label="Компания отчёта о реализации">${list.map((c) =>
@@ -881,6 +918,7 @@
       ${REAL.notice ? `<div class="note-warn">${esc(REAL.notice)}</div>` : ""}
       ${rep.warnings && rep.warnings.length ? `<div class="note-warn">Сверка отчёта о реализации: ${rep.warnings.map(esc).join("; ")}.</div>` : ""}
       ${companyChips}
+      ${periodChips}
       <div class="fin-real-kpis${rep.hasProfit ? "" : " no-profit"}">
         <div class="fin-tile"><span class="label">Выручка без НДС</span><div class="v">${bigNum(t.sumNoTax)}</div><div class="sub">${esc(revSub)}</div></div>
         ${rep.hasProfit ? `
@@ -1121,10 +1159,23 @@
       const cid = realCompBtn.dataset.realCompany || "";
       if (cid && cid !== realCompanyId) {
         realCompanyId = cid;
+        if (realPeriod !== "all" && !realPeriodsOf(activeRealCompany()).some((p) => p.month === realPeriod)) realPeriod = "all";
         realOpen.clear();
         realShowAll = false;
         rerenderRealization(true);
         document.querySelector(`#realCompanyChips button[data-real-company="${CSS.escape(cid)}"]`)?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    const realPeriodBtn = e.target.closest("#realPeriodChips button");
+    if (realPeriodBtn) {
+      const month = realPeriodBtn.dataset.realPeriod || "all";
+      if (month !== realPeriod) {
+        realPeriod = month;
+        realOpen.clear();
+        realShowAll = false;
+        rerenderRealization(true);
+        document.querySelector(`#realPeriodChips button[data-real-period="${CSS.escape(month)}"]`)?.focus({ preventScroll: true });
       }
       return;
     }
