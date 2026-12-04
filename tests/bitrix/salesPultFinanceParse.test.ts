@@ -312,6 +312,36 @@ describe("финансы: разбор ежедневного отчёта", () 
     expect(rMismatch.warnings[0]).toMatch(/Прочие платежи/);
   });
 
+  it("на стыке месяцев дата отчёта берётся из движения ДС, пока блок счетов 6xxx/7xxx ещё на прошлом месяце", () => {
+    const r = parseFinanceWorkbook(financeWorkbook({ cashFlowDates: ["2026-12-03", "2026-12-04"] }));
+    expect(r.warnings).toEqual([]);
+    expect(r.dataDate).toBe("2026-12-03");
+    expect(financeSnapshot(r).dataDate).toBe("2026-12-03");
+    // Прибыль и счета 1210/3310 остаются на дате блока счетов и не пустеют.
+    expect(r.pnl.current?.date).toBe("2026-11-16");
+    expect(r.pnl.current?.revenue.total).toBe(6_000_000);
+    expect(r.balances.map((b) => [b.code, b.total])).toEqual([
+      ["1210", 10_100_000],
+      ["3310", 4_100_000]
+    ]);
+  });
+
+  it("свежая дата движения ДС сохраняется при расхождении остатка, а без блока ДС берётся дата над «Дебиторы»", () => {
+    const withMismatch = parseFinanceWorkbook(financeWorkbook({ cashFlowDates: ["2026-12-03", "2026-12-04"], cashFlowToday: 9 }));
+    expect(withMismatch.cashFlow).toBeUndefined();
+    expect(withMismatch.dataDate).toBe("2026-12-03");
+
+    const fromDebtors = parseFinanceWorkbook(financeWorkbook({ omitCashFlow: true, debtorsDate: "2026-12-03" }));
+    expect(fromDebtors.warnings).toEqual([]);
+    expect(fromDebtors.dataDate).toBe("2026-12-03");
+    expect(fromDebtors.pnl.current?.date).toBe("2026-11-16");
+    expect(fromDebtors.balances).toHaveLength(2);
+
+    // Если в движении ДС старая дата (забыли обновить), дата отчёта назад не откатывается.
+    const olderCashFlow = parseFinanceWorkbook(financeWorkbook({ cashFlowDates: ["2026-11-10", "2026-11-11"] }));
+    expect(olderCashFlow.dataDate).toBe("2026-11-16");
+  });
+
   it("читает файл .xlsx целиком (формулы — по сохранённым значениям) и даёт запись дня", async () => {
     const r = await parseFinanceExcel(await financeWorkbookBuffer());
     expect(r.dataDate).toBe("2026-11-16");
