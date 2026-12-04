@@ -159,7 +159,7 @@
 /* отчёт о реализации (Клиент-ТМЦ и ТМЦ-Клиент) */
 .fin-real-kpis {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   background: var(--sheet);
   border: 1px solid var(--rule-2);
   border-radius: 10px;
@@ -167,7 +167,7 @@
   overflow: hidden;
   margin-bottom: 14px;
 }
-.fin-real-kpis.no-profit { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.fin-real-kpis.no-profit { grid-template-columns: minmax(0, 1fr); }
 .fin-real-bar {
   display: flex;
   flex-wrap: wrap;
@@ -191,7 +191,7 @@
 .fin-real-search:focus { outline: 2px solid var(--ink); outline-offset: 1px; }
 .fin-real-table {
   width: 100%;
-  min-width: 680px;
+  min-width: 600px;
   border-collapse: collapse;
   font-variant-numeric: tabular-nums;
   background: var(--sheet);
@@ -283,8 +283,9 @@
   color: var(--ink-2);
   white-space: nowrap;
 }
-@media (max-width: 960px) {
+@media (max-width: 900px) {
   .fin-real-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fin-real-kpis > .fin-tile:last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
 @media (max-width: 760px) {
   .fin-real-controls { flex-wrap: wrap; width: 100%; }

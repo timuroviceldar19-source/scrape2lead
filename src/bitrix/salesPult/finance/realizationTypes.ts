@@ -54,6 +54,8 @@ export interface RealizationReport {
   totals: RealizationMetrics;
   /** true, если этот разрез построен автоматически из другого файла. */
   derived?: boolean;
+  /** true, если в файле есть строка «Итого без ВГО» и внутригрупповые строки исключены. */
+  excludesVgo?: boolean;
   warnings: string[];
 }
 

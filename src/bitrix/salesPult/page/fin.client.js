@@ -695,7 +695,7 @@
   let realCompanyId = realCompanies()[0]?.id || "";
   let realMode = REAL && REAL.clientTmc ? "client-tmc" : "tmc-client";
   let realQuery = "";
-  let realSort = { key: "sumNet", dir: -1 };
+  let realSort = { key: "sumNoTax", dir: -1 };
   const realOpen = new Set();
   let realShowAll = false;
   const REAL_LIMIT = 30;
@@ -718,7 +718,7 @@
     if (va == null) return 1;
     if (vb == null) return -1;
     if (va !== vb) return realSort.dir * (va - vb);
-    return b.metrics.sumNet - a.metrics.sumNet;
+    return b.metrics.sumNoTax - a.metrics.sumNoTax;
   }
   function activeRealCompany() {
     const list = realCompanies();
@@ -762,7 +762,7 @@
     };
     const mg = realMargin(m);
     const mgCls = mg != null && mg < 0 ? "bad" : "";
-    return `${numCell(m.qtyNet, true)}${numCell(m.sumNet)}${numCell(m.sumNoTax)}${hasProfit ? `${numCell(m.cost)}${numCell(m.profit)}<td class="num ${mgCls}">${esc(realPct(mg))}</td>` : ""}`;
+    return `${numCell(m.qtyNet, true)}${numCell(m.sumNoTax)}${hasProfit ? `${numCell(m.cost)}${numCell(m.profit)}<td class="num ${mgCls}">${esc(realPct(mg))}</td>` : ""}`;
   }
   function realBodyHtml() {
     const rep = activeRealReport();
@@ -817,9 +817,9 @@
     }
 
     if (!rowsHtml) {
-      rowsHtml = `<tr><td colspan="${rep.hasProfit ? 7 : 4}" class="fin-debt-empty">Ничего не найдено по запросу.</td></tr>`;
+      rowsHtml = `<tr><td colspan="${rep.hasProfit ? 6 : 3}" class="fin-debt-empty">Ничего не найдено по запросу.</td></tr>`;
     } else {
-      rowsHtml += `<tr class="fin-real-total"><td>Итого</td>${realRowCells(rep.totals, rep.hasProfit, "Итого")}</tr>`;
+      rowsHtml += `<tr class="fin-real-total"><td>${rep.excludesVgo ? "Итого без ВГО" : "Итого"}</td>${realRowCells(rep.totals, rep.hasProfit, "Итого")}</tr>`;
     }
 
     const fileInfo = REAL.files && REAL.files[rep.kind];
@@ -838,8 +838,7 @@
       <thead><tr>
         ${sortHead("name", levelTitle, false)}
         ${sortHead("qtyNet", "Кол-во")}
-        ${sortHead("sumNet", "Сумма с НДС")}
-        ${sortHead("sumNoTax", "Без НДС")}
+        ${sortHead("sumNoTax", "Выручка без НДС")}
         ${rep.hasProfit ? `${sortHead("cost", "Себест.")}${sortHead("profit", "Прибыль")}${sortHead("margin", "Маржа")}` : ""}
       </tr></thead>
       <tbody>${rowsHtml}</tbody>
@@ -854,16 +853,16 @@
     const list = realCompanies();
     const t = rep.totals;
     const mg = realMargin(t);
-    const retNote = Math.abs(t.sumReturn) >= 0.5 ? `возвраты ${money(t.sumReturn)}` : `кол-во ${nf0.format(Math.round(t.qtyNet))} шт`;
     const bigNum = (n) => {
       const f = amt(n);
       const u = (f.match(/(млн|млрд|тыс)$/) || [""])[0];
       return `${u ? f.slice(0, -u.length - 1) : f}<small> ${u}${NB}₸</small>`;
     };
+    const anyNoVgo = list.some((c) => (c.clientTmc || c.tmcClient)?.excludesVgo);
     const companySummary = list.length > 1
-      ? `<p class="lead">Реализация (с НДС) по ${list.length} компаниям: ${list.map((c) => {
+      ? `<p class="lead">Выручка без НДС${anyNoVgo ? " (без ВГО)" : ""} по ${list.length} компаниям: ${list.map((c) => {
           const r = c.clientTmc || c.tmcClient;
-          return `${esc(c.company)} <b>${money(r ? r.totals.sumNet : 0)}</b>`;
+          return `${esc(c.company)} <b>${money(r ? r.totals.sumNoTax : 0)}</b>`;
         }).join(" · ")}.</p>`
       : "";
     const companyChips = list.length > 1
@@ -871,16 +870,21 @@
           `<button type="button" data-real-company="${esc(c.id)}" aria-pressed="${c.id === co.id ? "true" : "false"}">${esc(c.company)}</button>`
         ).join("")}</div>`
       : "";
+    const revSub = [
+      `${nf0.format(Math.round(t.qtyNet))} шт`,
+      t.qtyReturn ? `возврат ${nf0.format(Math.round(t.qtyReturn))} шт` : "",
+      rep.excludesVgo ? "без ВГО" : ""
+    ].filter(Boolean).join(" · ");
+    const costShare = Math.abs(t.sumNoTax) >= 0.5 ? `${nf1.format(Math.abs((t.cost || 0) / t.sumNoTax) * 100)}% от выручки` : "";
 
     return `${companySummary}
       ${REAL.notice ? `<div class="note-warn">${esc(REAL.notice)}</div>` : ""}
       ${rep.warnings && rep.warnings.length ? `<div class="note-warn">Сверка отчёта о реализации: ${rep.warnings.map(esc).join("; ")}.</div>` : ""}
       ${companyChips}
       <div class="fin-real-kpis${rep.hasProfit ? "" : " no-profit"}">
-        <div class="fin-tile"><span class="label">Реализация (с НДС)</span><div class="v">${bigNum(t.sumNet)}</div><div class="sub">${retNote}</div></div>
-        <div class="fin-tile"><span class="label">Выручка без НДС</span><div class="v">${bigNum(t.sumNoTax)}</div><div class="sub">НДС ${money(t.vat)} · ${nf0.format(Math.round(t.qtyNet))} шт</div></div>
+        <div class="fin-tile"><span class="label">Выручка без НДС</span><div class="v">${bigNum(t.sumNoTax)}</div><div class="sub">${esc(revSub)}</div></div>
         ${rep.hasProfit ? `
-          <div class="fin-tile"><span class="label">Себестоимость (без НДС)</span><div class="v">${bigNum(t.cost || 0)}</div><div class="sub">реализация ${nf0.format(Math.round(t.qtySale))}${t.qtyReturn ? `, возврат ${nf0.format(Math.round(t.qtyReturn))}` : ""} шт</div></div>
+          <div class="fin-tile"><span class="label">Себестоимость (без НДС)</span><div class="v">${bigNum(t.cost || 0)}</div>${costShare ? `<div class="sub">${esc(costShare)}</div>` : ""}</div>
           <div class="fin-tile${(t.profit || 0) < 0 ? " is-bad" : ""}"><span class="label">Прибыль (Profit)</span><div class="v">${bigNum(t.profit || 0)}</div><div class="sub">маржа ${esc(realPct(mg))}</div></div>
         ` : ""}
       </div>
@@ -896,11 +900,14 @@
       </div>
       <div id="realBody">${realBodyHtml()}</div>`;
   }
+  function realMetaText(co, rep) {
+    return [rep.periodLabel, co.company, rep.excludesVgo ? "без ВГО и НДС" : "без НДС"].filter(Boolean).join(" · ") || "выгрузка 1С";
+  }
   function realizationBlock() {
     const co = activeRealCompany();
     const rep = activeRealReport();
     if (!REAL || !co || !rep) return "";
-    const meta = [rep.periodLabel, co.company].filter(Boolean).join(" · ") || "выгрузка 1С";
+    const meta = realMetaText(co, rep);
     return `<section class="block" id="f-realization">${head("Отчёт о реализации", `<span id="realMeta">${esc(meta)}</span>`)}<div id="realContent">${realInnerHtml()}</div></section>`;
   }
   function rerenderRealization(full = false) {
@@ -909,7 +916,7 @@
       const metaEl = document.getElementById("realMeta");
       const co = activeRealCompany();
       const rep = activeRealReport();
-      if (metaEl && co && rep) metaEl.textContent = [rep.periodLabel, co.company].filter(Boolean).join(" · ") || "выгрузка 1С";
+      if (metaEl && co && rep) metaEl.textContent = realMetaText(co, rep);
       if (content) {
         content.innerHTML = realInnerHtml();
         return;

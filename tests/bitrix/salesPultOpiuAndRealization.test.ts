@@ -14,7 +14,7 @@ import { buildRopVariant, renderRopVariant } from "../../src/bitrix/salesPult/va
 import { buildRtoVariant, renderRtoVariant } from "../../src/bitrix/salesPult/variants/rto.js";
 import { deployPultVariants } from "../../scripts/pult-variants.mjs";
 import { financeWorkbookBuffer } from "../fixtures/sales-pult/financeWorkbook.js";
-import { multiCompanyRealizationWorkbookBuffer, opiuConsolidatedWorkbookBuffer, opiuWorkbookBuffer, realizationWorkbookBuffer } from "../fixtures/sales-pult/opiuAndRealizationWorkbooks.js";
+import { multiCompanyRealizationWorkbookBuffer, noVgoNoVatRealizationWorkbookBuffer, opiuConsolidatedWorkbookBuffer, opiuWorkbookBuffer, realizationWorkbookBuffer } from "../fixtures/sales-pult/opiuAndRealizationWorkbooks.js";
 import crypto from "node:crypto";
 
 // Все данные выдуманные (см. tests/fixtures/sales-pult/opiuAndRealizationWorkbooks.ts).
@@ -228,6 +228,43 @@ describe("разбор Отчёта о реализации (Клиент-ТМЦ
     expect(derived.totals.sumNet).toBe(c2t.totals.sumNet);
     expect(derived.totals.profit).toBe(c2t.totals.profit);
     expect(derived.nodes[0].metrics.qtyNet).toBe(4);
+  });
+
+  it("вырезает ВГО-контрагентов по формуле строки «Итого без ВГО» и распознаёт 2-уровневый заголовок «Номенклатура»", () => {
+    for (const formulaStyle of ["minus", "sum"] as const) {
+      const buf = noVgoNoVatRealizationWorkbookBuffer({ formulaStyle });
+      expect(classifyFinanceWorkbook(buf)).toBe("realization-client-tmc");
+      const reports = parseRealizationExcelAll(buf);
+      expect(reports).toHaveLength(2);
+
+      const [alpha, beta] = reports;
+      expect(alpha.organization).toBe('ТОО "Альфа-Тест"');
+      expect(alpha.excludesVgo).toBe(true);
+      expect(alpha.warnings).toEqual([]);
+      expect(alpha.levels).toEqual(["Клиент", "Номенклатура", "Номенклатура"]);
+      expect(alpha.nodes.map((n) => n.name)).toEqual(["ТОО Внешний Клиент-1", "ТОО Внешний Клиент-2"]);
+      expect(alpha.totals.qtyNet).toBe(15);
+      expect(alpha.totals.sumNoTax).toBe(15_000_000);
+      expect(alpha.totals.cost).toBe(10_500_000);
+      expect(alpha.totals.profit).toBe(4_500_000);
+
+      expect(beta.organization).toBe("ТОО Бета-Тест");
+      expect(beta.excludesVgo).toBe(true);
+      expect(beta.warnings).toEqual([]);
+      expect(beta.nodes.map((n) => n.name)).toEqual(["ГУ Школа Тест-1"]);
+      expect(beta.totals.qtyNet).toBe(4);
+      expect(beta.totals.sumNoTax).toBe(4_000_000);
+      expect(beta.totals.cost).toBe(2_400_000);
+      expect(beta.totals.profit).toBe(1_600_000);
+
+      // Обратный разрез «Номенклатура -> Клиент» тоже не содержит ВГО-позиций и сохраняет уровни/флаг excludesVgo
+      const derivedAlpha = deriveOppositeRealization(alpha);
+      expect(derivedAlpha.excludesVgo).toBe(true);
+      expect(derivedAlpha.levels).toEqual(["Номенклатура", "Номенклатура", "Клиент"]);
+      expect(derivedAlpha.nodes.map((n) => n.name)).toEqual(["Интерактивная панель Тест 75", "Моноблок Тест"]);
+      expect(JSON.stringify(derivedAlpha)).not.toMatch(/ВГО Партнер|Внутренняя услуга|Процессор Тест/);
+      expect(derivedAlpha.totals.sumNoTax).toBe(15_000_000);
+    }
   });
 });
 
@@ -658,6 +695,84 @@ describe("браузерная проверка ОПиУ (fin-reports.html) и �
       // Переключение на автопостроенный разрез ТМЦ → Клиент у второй компании
       await page.locator('button[data-real-mode="tmc-client"]').click();
       expect((await page.locator("#f-realization .fin-real-l0").allTextContents()).join(" | ")).toContain("Основная номенклатурная группа");
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      expect(errors).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  }, 30_000);
+
+  it("Финансы: «Отчёт о реализации» без ВГО и без НДС — 3 KPI, нет колонки «с НДС» и «НДС 0», подпись «Клиент → Номенклатура»", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pult-fin-real-novgo-"));
+    const finPath = path.join(dir, "daily.xlsx");
+    const realPath = path.join(dir, "real-no-vgo.xlsx");
+    fs.writeFileSync(finPath, dailyBuf);
+    fs.writeFileSync(realPath, noVgoNoVatRealizationWorkbookBuffer());
+
+    const finance = await loadFinanceView({ localFile: finPath, localRealizationFiles: [realPath] });
+    const html = renderFinanceHtml({ asOfDate: "2026-12-04", generatedAt: "2026-12-04 15:30", finance });
+    const filePath = path.join(dir, "fin-novgo.html");
+    fs.writeFileSync(filePath, html, "utf8");
+
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      await page.goto(`file://${filePath.replace(/\\/g, "/")}`);
+
+      // Шапка и сводка показывают режим «без ВГО и НДС»
+      expect(await page.locator("#realMeta").textContent()).toContain("без ВГО и НДС");
+      expect(await page.locator("#f-realization .lead").textContent()).toContain("Выручка без НДС (без ВГО)");
+      expect(await page.locator("#f-realization .lead").textContent()).not.toContain("с НДС");
+
+      // 3 KPI-плитки (без «Реализация (с НДС)», без «НДС 0» и «реализация 0»)
+      const tiles = page.locator("#f-realization .fin-real-kpis .fin-tile");
+      expect(await tiles.count()).toBe(3);
+      const kpiText = (await page.locator("#f-realization .fin-real-kpis").textContent())!;
+      expect(kpiText).toContain("Выручка без НДС");
+      expect(kpiText).toContain("Себестоимость (без НДС)");
+      expect(kpiText).toContain("Прибыль (Profit)");
+      expect(kpiText).not.toMatch(/с НДС|НДС 0|реализация 0/i);
+      expect(kpiText).toContain("70,0% от выручки");
+      expect(kpiText).toContain("30,0%");
+
+      // Таблица без колонки «Сумма с НДС», с заголовком «Клиент → Номенклатура» и строкой «Итого без ВГО»
+      const headers = (await page.locator("#f-realization .fin-real-table thead th").allTextContents()).map((s) => s.trim());
+      expect(headers.join(" | ")).not.toContain("Сумма с НДС");
+      expect(headers[0]).toContain("Клиент → Номенклатура");
+      expect(headers[2]).toContain("Выручка без НДС");
+      expect(await page.locator("#f-realization .fin-real-total td").first().textContent()).toBe("Итого без ВГО");
+
+      // ВГО-контрагентов и их товаров нет на странице ни в одном разрезе
+      const blockText1 = (await page.locator("#f-realization").textContent())!;
+      expect(blockText1).toContain("ТОО Внешний Клиент-1");
+      expect(blockText1).toContain("ТОО Внешний Клиент-2");
+      expect(blockText1).not.toMatch(/ВГО Партнер|Внутренняя услуга|Процессор Тест/);
+
+      // Разрез «ТМЦ → Клиент» показывает «Номенклатура → Клиент» и без ВГО
+      await page.locator('button[data-real-mode="tmc-client"]').click();
+      expect(await page.locator("#f-realization .fin-real-table thead th").first().textContent()).toContain("Номенклатура → Клиент");
+      const tmcText = (await page.locator("#f-realization").textContent())!;
+      expect(tmcText).toContain("Интерактивная панель Тест 75");
+      expect(tmcText).toContain("Моноблок Тест");
+      expect(tmcText).not.toMatch(/ВГО Партнер|Внутренняя услуга|Процессор Тест/);
+
+      // Переключение на вторую компанию: в режиме ТМЦ→Клиент нет «Модуль Тест», а в Клиент→ТМЦ — только «ГУ Школа Тест-1» без ВГО
+      await page.locator("#realCompanyChips button").nth(1).click();
+      expect(await page.locator("#realMeta").textContent()).toContain("ТОО Бета-Тест");
+      expect(await page.locator("#realMeta").textContent()).toContain("без ВГО и НДС");
+      const betaTmcText = (await page.locator("#f-realization").textContent())!;
+      expect(betaTmcText).toContain("Интерактивная панель Тест 75");
+      expect(betaTmcText).not.toMatch(/Модуль Тест/);
+
+      await page.locator('button[data-real-mode="client-tmc"]').click();
+      const betaClientRows = (await page.locator("#f-realization .fin-real-l0").allTextContents()).join(" | ");
+      expect(betaClientRows).toContain("ГУ Школа Тест-1");
+      expect(betaClientRows).not.toContain("ТОО Альфа-Тест");
+
+      // Мобильный 375px без горизонтального переполнения
+      await page.setViewportSize({ width: 375, height: 812 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       expect(errors).toEqual([]);
     } finally {
