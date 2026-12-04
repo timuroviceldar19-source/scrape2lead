@@ -161,6 +161,94 @@ function hasAnyValue(m: RealizationMetrics): boolean {
   );
 }
 
+function isNoVgoTotalKey(k: string): boolean {
+  return (k.includes("итого") || k.includes("всего")) && k.includes("без вго");
+}
+
+function parseCellRefRows(expr: string): number[] {
+  const out: number[] = [];
+  const rest = expr.replace(/\$?[A-Z]+\$?(\d+)\s*:\s*\$?[A-Z]+\$?(\d+)/gi, (_, a: string, b: string) => {
+    const start = Math.min(Number(a), Number(b));
+    const end = Math.max(Number(a), Number(b));
+    for (let r = start; r <= end; r++) out.push(r - 1);
+    return "";
+  });
+  for (const m of rest.matchAll(/\$?[A-Z]+\$?(\d+)/gi)) {
+    out.push(Number(m[1]) - 1);
+  }
+  return out;
+}
+
+/** Извлекает 0-based индексы строк, вычитаемых в формуле строки «Итого без ВГО» (например `B146-B9-B7`, `B146-SUM(B7,B9)`). */
+function extractSubtractedRowIndices(formula: string, totalRow0: number): number[] {
+  const out = new Set<number>();
+  let cleaned = formula.replace(/^=/, "").trim();
+  cleaned = cleaned.replace(/-\s*(?:SUM|СУММ)\s*\(([^)]+)\)/gi, (_, inner: string) => {
+    for (const r of parseCellRefRows(inner)) out.add(r);
+    return "";
+  });
+  cleaned = cleaned.replace(/-\s*\(([^)]+)\)/g, (_, inner: string) => {
+    for (const r of parseCellRefRows(inner)) out.add(r);
+    return "";
+  });
+  for (const m of cleaned.matchAll(/-\s*\$?[A-Z]+\$?(\d+)/gi)) {
+    out.add(Number(m[1]) - 1);
+  }
+  out.delete(totalRow0);
+  return [...out].filter((r) => r >= 0);
+}
+
+interface TrackedNode {
+  rowIdx: number;
+  name: string;
+  metrics: RealizationMetrics;
+  children?: TrackedNode[];
+}
+
+function stripTrackedNodes(nodes: TrackedNode[], excludedRows: Set<number>, hasProfit: boolean): RealizationNode[] {
+  const result: RealizationNode[] = [];
+  for (const n0 of nodes) {
+    if (excludedRows.has(n0.rowIdx)) continue;
+    if (!n0.children?.length) {
+      result.push({ name: n0.name, metrics: n0.metrics });
+      continue;
+    }
+    let l0Changed = false;
+    const cleanL1: RealizationNode[] = [];
+    for (const n1 of n0.children) {
+      if (excludedRows.has(n1.rowIdx)) {
+        l0Changed = true;
+        continue;
+      }
+      if (!n1.children?.length) {
+        cleanL1.push({ name: n1.name, metrics: n1.metrics });
+        continue;
+      }
+      const keptL2 = n1.children.filter((n2) => !excludedRows.has(n2.rowIdx));
+      if (keptL2.length !== n1.children.length) l0Changed = true;
+      if (!keptL2.length) continue;
+      const l1Metrics = keptL2.length !== n1.children.length
+        ? keptL2.reduce((acc, c) => addMetrics(acc, c.metrics), emptyMetrics(hasProfit))
+        : n1.metrics;
+      cleanL1.push({
+        name: n1.name,
+        metrics: l1Metrics,
+        children: keptL2.map((n2) => ({ name: n2.name, metrics: n2.metrics }))
+      });
+    }
+    if (l0Changed && !cleanL1.length) continue;
+    const l0Metrics = l0Changed
+      ? cleanL1.reduce((acc, c) => addMetrics(acc, c.metrics), emptyMetrics(hasProfit))
+      : n0.metrics;
+    result.push({
+      name: n0.name,
+      metrics: l0Metrics,
+      ...(cleanL1.length ? { children: cleanL1 } : {})
+    });
+  }
+  return result;
+}
+
 function parseRealizationSheet(ws: XLSX.WorkSheet, sheetName: string): RealizationReport {
   const rows = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, raw: true, defval: "" });
   const rowMeta = ws["!rows"] ?? [];
@@ -192,20 +280,26 @@ function parseRealizationSheet(ws: XLSX.WorkSheet, sheetName: string): Realizati
       kind = "tmc-client";
       break;
     }
+    if (k === "номенклатура" || k.startsWith("номенклатура ")) {
+      headerRowIdx = i;
+      kind = "tmc-client";
+      break;
+    }
   }
 
   if (headerRowIdx < 0 || !kind) {
     throw new RealizationParseError("не найдена шапка отчёта о реализации (Контрагент / Номенклатурная группа)");
   }
 
-  const cols = detectColumns(rows[headerRowIdx] ?? []);
-  if (cols.sumNet < 0 && cols.sumSale < 0) {
+  const headerRow = rows[headerRowIdx] ?? [];
+  const cols = detectColumns(headerRow);
+  if (cols.sumNet < 0 && cols.sumSale < 0 && cols.sumNoTax < 0) {
     throw new RealizationParseError("в шапке отчёта о реализации нет колонки суммы реализации");
   }
   const hasProfit = cols.cost >= 0 || cols.profit >= 0;
 
   // Подзаголовки уровней 1 и 2 идут сразу под headerRowIdx (например R7, R8) и не имеют числовых значений.
-  const levelHeaders: string[] = [cleanText(rows[headerRowIdx]?.[0])];
+  const levelHeaders: string[] = [cleanText(headerRow[0])];
   let dataStartIdx = headerRowIdx + 1;
   while (dataStartIdx < rows.length && levelHeaders.length < 3) {
     const row = rows[dataStartIdx] ?? [];
@@ -219,14 +313,25 @@ function parseRealizationSheet(ws: XLSX.WorkSheet, sheetName: string): Realizati
     }
   }
 
+  const secondHeaderKey = labelKey(levelHeaders[1] ?? "");
+  const firstHeaderKey = labelKey(levelHeaders[0] ?? "");
+  const clientSecondLevel = levelHeaders.length === 2 && secondHeaderKey.includes("номенклатур") && !secondHeaderKey.includes("групп")
+    ? "Номенклатура"
+    : "Группа ТМЦ";
+  const tmcFirstLevel = firstHeaderKey.includes("номенклатур") && !firstHeaderKey.includes("групп")
+    ? "Номенклатура"
+    : "Группа ТМЦ";
   const levels: [string, string, string] = kind === "client-tmc"
-    ? ["Клиент", "Группа ТМЦ", "Номенклатура"]
-    : ["Группа ТМЦ", "Номенклатура", "Клиент"];
+    ? ["Клиент", clientSecondLevel, "Номенклатура"]
+    : [tmcFirstLevel, "Номенклатура", "Клиент"];
 
-  const nodes: RealizationNode[] = [];
-  let currentL0: RealizationNode | null = null;
-  let currentL1: RealizationNode | null = null;
+  const nodes: TrackedNode[] = [];
+  let currentL0: TrackedNode | null = null;
+  let currentL1: TrackedNode | null = null;
   let fileTotals: RealizationMetrics | null = null;
+  let totalRowIdx = -1;
+  let excludesVgo = false;
+  const excludedRows = new Set<number>();
 
   for (let i = dataStartIdx; i < rows.length; i++) {
     const row = rows[i] ?? [];
@@ -238,52 +343,68 @@ function parseRealizationSheet(ws: XLSX.WorkSheet, sheetName: string): Realizati
     const lvl = Number(rowMeta[i]?.level ?? 0);
     if (lvl === 0 && (nameKey === "итого" || nameKey === "всего")) {
       fileTotals = metrics;
+      totalRowIdx = i;
       break;
     }
 
     const displayName = rawName || UNGROUPED_LABEL;
     if (lvl <= 0) {
-      currentL0 = { name: displayName, metrics, children: [] };
+      currentL0 = { rowIdx: i, name: displayName, metrics, children: [] };
       currentL1 = null;
       nodes.push(currentL0);
     } else if (lvl === 1) {
       if (!currentL0) {
-        currentL0 = { name: UNGROUPED_LABEL, metrics: emptyMetrics(hasProfit), children: [] };
+        currentL0 = { rowIdx: -1, name: UNGROUPED_LABEL, metrics: emptyMetrics(hasProfit), children: [] };
         nodes.push(currentL0);
       }
-      currentL1 = { name: displayName, metrics, children: [] };
+      currentL1 = { rowIdx: i, name: displayName, metrics, children: [] };
       currentL0.children!.push(currentL1);
     } else {
       if (!currentL0) {
-        currentL0 = { name: UNGROUPED_LABEL, metrics: emptyMetrics(hasProfit), children: [] };
+        currentL0 = { rowIdx: -1, name: UNGROUPED_LABEL, metrics: emptyMetrics(hasProfit), children: [] };
         nodes.push(currentL0);
       }
       if (!currentL1) {
-        currentL1 = { name: UNGROUPED_LABEL, metrics: emptyMetrics(hasProfit), children: [] };
+        currentL1 = { rowIdx: -1, name: UNGROUPED_LABEL, metrics: emptyMetrics(hasProfit), children: [] };
         currentL0.children!.push(currentL1);
       }
-      currentL1.children!.push({ name: displayName, metrics });
+      currentL1.children!.push({ rowIdx: i, name: displayName, metrics });
     }
   }
 
-  // Убираем пустые массивы children у листовых узлов
-  const cleanNodes = nodes.map((n0) => ({
-    ...n0,
-    ...(n0.children?.length
-      ? {
-          children: n0.children.map((n1) => ({
-            ...n1,
-            ...(n1.children?.length ? { children: n1.children } : { children: undefined })
-          }))
+  // Если под «Итого» есть строка «Итого без ВГО», исключаем вычитаемые формулой ВГО-строки и берём её в итоги.
+  if (totalRowIdx >= 0) {
+    const scanEnd = Math.min(rows.length, totalRowIdx + 5);
+    const maxCol = Math.max(headerRow.length, 16);
+    for (let j = totalRowIdx + 1; j < scanEnd; j++) {
+      const row = rows[j] ?? [];
+      const k = labelKey(cleanText(row[0]));
+      if (!isNoVgoTotalKey(k)) continue;
+      excludesVgo = true;
+      for (let c = 1; c < maxCol; c++) {
+        const cell = ws[XLSX.utils.encode_cell({ r: j, c })] as { f?: string } | undefined;
+        if (typeof cell?.f === "string" && cell.f) {
+          for (const idx of extractSubtractedRowIndices(cell.f, totalRowIdx)) {
+            excludedRows.add(idx);
+          }
         }
-      : { children: undefined })
-  }));
+      }
+      const noVgoMetrics = readMetrics(row, cols, hasProfit);
+      fileTotals = hasAnyValue(noVgoMetrics) ? noVgoMetrics : (excludedRows.size > 0 ? null : noVgoMetrics);
+      break;
+    }
+  }
+
+  const cleanNodes = stripTrackedNodes(nodes, excludedRows, hasProfit);
 
   const computedTotals = cleanNodes.reduce((acc, n) => addMetrics(acc, n.metrics), emptyMetrics(hasProfit));
   const warnings: string[] = [];
   if (fileTotals) {
-    if (Math.abs(fileTotals.sumNet - computedTotals.sumNet) > 10) {
+    if ((cols.sumNet >= 0 || cols.sumSale >= 0) && Math.abs(fileTotals.sumNet - computedTotals.sumNet) > 10) {
       warnings.push("итог реализации в файле расходится с суммой строк");
+    }
+    if (cols.sumNoTax >= 0 && Math.abs(fileTotals.sumNoTax - computedTotals.sumNoTax) > 10) {
+      warnings.push("итог выручки без НДС в файле расходится с суммой строк");
     }
     if (hasProfit && Math.abs((fileTotals.profit ?? 0) - (computedTotals.profit ?? 0)) > 10) {
       warnings.push("итог прибыли в файле расходится с суммой строк");
@@ -296,6 +417,7 @@ function parseRealizationSheet(ws: XLSX.WorkSheet, sheetName: string): Realizati
     ...(organization ? { organization } : {}),
     ...(periodLabel ? { periodLabel } : {}),
     hasProfit,
+    ...(excludesVgo ? { excludesVgo: true } : {}),
     levels,
     nodes: cleanNodes,
     totals: fileTotals ?? computedTotals,
@@ -307,8 +429,8 @@ function parseRealizationSheet(ws: XLSX.WorkSheet, sheetName: string): Realizati
 export function parseRealizationExcelAll(buffer: Buffer | Uint8Array): RealizationReport[] {
   let wb: XLSX.WorkBook;
   try {
-    // cellStyles: true нужен, чтобы @e965/xlsx заполнил ws["!rows"][i].level (уровни группировки 1С).
-    wb = XLSX.read(buffer, { type: "buffer", cellStyles: true, cellFormula: false });
+    // cellStyles: true — для ws["!rows"][i].level (уровни 1С); cellFormula: true — для формул «Итого без ВГО».
+    wb = XLSX.read(buffer, { type: "buffer", cellStyles: true, cellFormula: true });
   } catch {
     throw new RealizationParseError("не удалось открыть книгу отчёта о реализации");
   }
@@ -453,15 +575,17 @@ export function deriveOppositeRealization(source: RealizationReport): Realizatio
     }
   }
 
+  const derivedFirstLevel = !hasThirdLevel && source.kind === "client-tmc" ? source.levels[1] : "Группа ТМЦ";
   return {
     kind: targetKind,
     ...(source.sheetName ? { sheetName: source.sheetName } : {}),
     ...(source.organization ? { organization: source.organization } : {}),
     ...(source.periodLabel ? { periodLabel: source.periodLabel } : {}),
     hasProfit: source.hasProfit,
+    ...(source.excludesVgo ? { excludesVgo: true } : {}),
     levels: targetKind === "client-tmc"
       ? ["Клиент", "Группа ТМЦ", "Номенклатура"]
-      : ["Группа ТМЦ", "Номенклатура", "Клиент"],
+      : [derivedFirstLevel, "Номенклатура", "Клиент"],
     nodes,
     totals: source.totals,
     derived: true,

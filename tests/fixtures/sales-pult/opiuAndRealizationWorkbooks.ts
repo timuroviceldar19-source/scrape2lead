@@ -529,3 +529,99 @@ export function multiCompanyRealizationWorkbookBuffer(): Buffer {
   XLSX.utils.book_append_sheet(wb, beta, "Бета");
   return Buffer.from(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }));
 }
+
+/**
+ * Создаёт выдуманную книгу «Отчет о реализации» нового формата:
+ * 2 компании, 2 уровня (Контрагент -> Номенклатура), без колонок «Сумма НДС» и «Количество реализации»,
+ * со строкой «Итого без ВГО», вычитающей ВГО-контрагентов формулой.
+ */
+export function noVgoNoVatRealizationWorkbookBuffer(opts: { formulaStyle?: "minus" | "sum" } = {}): Buffer {
+  const wb = XLSX.utils.book_new();
+  const cols = ["B", "C", "D", "E", "F"];
+  const buildSheet = (
+    org: string,
+    clientHeader: string,
+    rowsData: Array<[unknown[], number]>,
+    noVgoRowValues: unknown[],
+    totalRow1: number,
+    subtractRows1: number[]
+  ) => {
+    const aoa: unknown[][] = [
+      [org],
+      ["Отчет о реализации товаров (услуг) за Ноябрь 2026 г."],
+      [
+        clientHeader,
+        "Количество реализации (с возвратами)",
+        "Сумма реализации (с возвратами)",
+        "Сумма без налогов",
+        "Стоимость (без НДС)",
+        "Profit (сумма)"
+      ],
+      ["Номенклатура"]
+    ];
+    const rowLevels: Array<{ level?: number }> = Array.from({ length: aoa.length }, () => ({}));
+    for (const [r, lvl] of rowsData) {
+      aoa.push(r);
+      rowLevels.push(lvl > 0 ? { level: lvl } : {});
+    }
+    const noVgoRowIdx0 = aoa.length;
+    aoa.push(noVgoRowValues);
+    rowLevels.push({});
+
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws["!rows"] = rowLevels;
+
+    for (let i = 0; i < cols.length; i++) {
+      const col = cols[i];
+      const addr = `${col}${noVgoRowIdx0 + 1}`;
+      const val = Number(noVgoRowValues[i + 1] ?? 0);
+      const expr =
+        opts.formulaStyle === "sum" && subtractRows1.length > 1
+          ? `${col}${totalRow1}-SUM(${subtractRows1.map((r) => `${col}${r}`).join(",")})`
+          : `${col}${totalRow1}${subtractRows1.map((r) => `-${col}${r}`).join("")}`;
+      ws[addr] = { t: "n", v: val, f: expr };
+    }
+    return ws;
+  };
+
+  // Лист 1: 2 внешних клиента + 2 ВГО-строки (положительная R7 и отрицательный возврат R9).
+  // Итого R13, Итого без ВГО R14 (=R13-R9-R7).
+  const alpha = buildSheet(
+    'ТОО "Альфа-Тест"',
+    "Контрагент",
+    [
+      [["ТОО Внешний Клиент-1", 10, 11_600_000, 10_000_000, 7_000_000, 3_000_000], 0],
+      [["Интерактивная панель Тест 75", 10, 11_600_000, 10_000_000, 7_000_000, 3_000_000], 1],
+      [["ТОО ВГО Партнер-1", 2, 2_320_000, 2_000_000, "", 2_000_000], 0],
+      [["Внутренняя услуга Тест", 2, 2_320_000, 2_000_000, "", 2_000_000], 1],
+      [["ТОО Бета-Тест", -5, -5_600_000, -5_000_000, -4_000_000, -1_000_000], 0],
+      [["Процессор Тест", -5, -5_600_000, -5_000_000, -4_000_000, -1_000_000], 1],
+      [["ТОО Внешний Клиент-2", 5, 5_800_000, 5_000_000, 3_500_000, 1_500_000], 0],
+      [["Моноблок Тест", 5, 5_800_000, 5_000_000, 3_500_000, 1_500_000], 1],
+      [["Итого", 12, 14_120_000, 12_000_000, 6_500_000, 5_500_000], 0]
+    ],
+    ["Итого без ВГО", 15, 17_400_000, 15_000_000, 10_500_000, 4_500_000],
+    13,
+    [9, 7]
+  );
+
+  // Лист 2: 1 ВГО-строка R5 + 1 внешний клиент R7. Итого R9, Итого без ВГО R10 (=R9-R5).
+  const beta = buildSheet(
+    "ТОО Бета-Тест",
+    "Контрагент.Наименование",
+    [
+      [["ТОО Альфа-Тест", 1, 1_160_000, 1_000_000, 800_000, 200_000], 0],
+      [["Модуль Тест", 1, 1_160_000, 1_000_000, 800_000, 200_000], 1],
+      [["ГУ Школа Тест-1", 4, 4_640_000, 4_000_000, 2_400_000, 1_600_000], 0],
+      [["Интерактивная панель Тест 75", 4, 4_640_000, 4_000_000, 2_400_000, 1_600_000], 1],
+      [["Итого", 5, 5_800_000, 5_000_000, 3_200_000, 1_800_000], 0]
+    ],
+    ["Итого без ВГО", 4, 4_640_000, 4_000_000, 2_400_000, 1_600_000],
+    9,
+    [5]
+  );
+
+  XLSX.utils.book_append_sheet(wb, alpha, "Альфа ноя");
+  XLSX.utils.book_append_sheet(wb, beta, "Бета ноя");
+  return Buffer.from(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }));
+}
