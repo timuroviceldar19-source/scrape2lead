@@ -1,6 +1,7 @@
 // Типы отчёта ОПиУ (Отчёт о прибылях и убытках) с 1- и 2-уровневой расшифровкой.
 // Названия организаций, контрагентов и статей берутся только из файла; в коде и тестах их нет.
 
+import type { BalanceReport } from "./balanceTypes.js";
 import type { FinanceFileInfo } from "./types.js";
 
 /** Годовая колонка ОПиУ: например key="2023", label="2023" или key="2026", label="9 мес. 2026". */
@@ -92,6 +93,8 @@ export interface OpiuView {
   report?: OpiuReport;
   /** Все ОПиУ из книги («ОПиУ конс.» первым, далее «ОПиУ» / «ОПиУ_*» в порядке книги). */
   reports?: OpiuReport[];
+  /** Бухгалтерские балансы компаний из той же книги ФО («Баланс_*» + «Расш. Баланса_*»). */
+  balances?: BalanceReport[];
   file?: FinanceFileInfo;
   error?: string;
   notice?: string;

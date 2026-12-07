@@ -13,6 +13,8 @@
 
 import type ExcelJS from "exceljs";
 import JSZip from "jszip";
+import type { BalanceReport } from "./balanceTypes.js";
+import { parseBalanceWorkbookAll } from "./parseBalance.js";
 import { labelKey } from "./parseReport.js";
 import type {
   OpiuBreakdownItem,
@@ -801,7 +803,8 @@ async function pruneNonOpiuSheets(buffer: Buffer): Promise<Buffer> {
   const keepTargets = new Set<string>();
   for (const m of wbXml.matchAll(/<sheet\s+[^>]*name="([^"]+)"[^>]*r:id="(rId\d+)"/g)) {
     const target = relMap.get(m[2]);
-    if (target && /опиу/i.test(m[1])) {
+    const nm = m[1].trim();
+    if (target && (/опиу/i.test(nm) || /^(?:баланс|расш\.?\s*баланс)/i.test(nm))) {
       keepTargets.add(target);
     }
   }
@@ -821,7 +824,10 @@ async function pruneNonOpiuSheets(buffer: Buffer): Promise<Buffer> {
   return zip.generateAsync({ type: "nodebuffer", compression: "STORE" });
 }
 
-export async function parseOpiuExcelAll(buffer: Buffer): Promise<OpiuReport[]> {
+/** Разбирает в один проход все листы ОПиУ и (если есть в книге) все листы «Баланс_*» с расшифровками. */
+export async function parseFinReportsExcelAll(
+  buffer: Buffer
+): Promise<{ reports: OpiuReport[]; balances: BalanceReport[] }> {
   const ExcelJS = await import("exceljs");
   const workbook = new ExcelJS.default.Workbook();
   let loadBuf = buffer;
@@ -835,7 +841,14 @@ export async function parseOpiuExcelAll(buffer: Buffer): Promise<OpiuReport[]> {
   } catch {
     throw new OpiuParseError("файл ОПиУ не читается как .xlsx");
   }
-  return parseOpiuWorkbookAll(workbook);
+  return {
+    reports: parseOpiuWorkbookAll(workbook),
+    balances: parseBalanceWorkbookAll(workbook)
+  };
+}
+
+export async function parseOpiuExcelAll(buffer: Buffer): Promise<OpiuReport[]> {
+  return (await parseFinReportsExcelAll(buffer)).reports;
 }
 
 export async function parseOpiuExcel(buffer: Buffer): Promise<OpiuReport> {

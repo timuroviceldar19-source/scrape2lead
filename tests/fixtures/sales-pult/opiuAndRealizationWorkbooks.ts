@@ -695,3 +695,187 @@ export function monthlyRealizationWorkbookBuffer(): Buffer {
   XLSX.utils.book_append_sheet(wb, beta, "Бета");
   return Buffer.from(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }));
 }
+
+/**
+ * Создаёт выдуманную книгу ФО с «ОПиУ конс.», 2 компаниями ОПиУ («ОПиУ_ALPHA», «ОПиУ_BETA»)
+ * и 2 парами листов бухгалтерского баланса («Баланс_*» + «Расш. Баланса_*») с 1-, 2- и 3-уровневыми расшифровками.
+ */
+export async function opiuWithBalanceWorkbookBuffer(): Promise<Buffer> {
+  const baseBuf = await opiuConsolidatedWorkbookBuffer();
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(baseBuf as any);
+
+  const d = (iso: string) => new Date(`${iso}T00:00:00Z`);
+  const f = (formula: string, result: number) => ({ formula, result });
+
+  // Служебный лист «Данные_Баланс_ALPHA» (должен пропускаться при облегчении zip).
+  const rawBal = wb.addWorksheet("Данные_Баланс_ALPHA");
+  rawBal.getCell("A1").value = "Служебные обороты баланса";
+
+  const addBalancePair = (opts: {
+    suffix: string;
+    org: string;
+    cash: [number, number];
+    finInv: [number, number];
+    ar1210: [number, number];
+    ar1250: [number, number];
+    fixed: [number, number];
+    ap3310: [number, number];
+    shareCap: [number, number];
+    ret5600: [number, number];
+    pnl5700: [number, number];
+    unclosed67: [number, number];
+    rev6010: [number, number];
+    cost7010: [number, number];
+  }) => {
+    const rbName = `Расш. Баланса_${opts.suffix}`;
+    const bName = `Баланс_${opts.suffix}`;
+    const rb = wb.addWorksheet(rbName);
+    const b = wb.addWorksheet(bName);
+
+    const setRb = (r: number, label: string, v25: number | Date | null, v26: number | Date | null, bold = false, f25?: string, f26?: string) => {
+      const row = rb.getRow(r);
+      row.getCell(2).value = label;
+      if (bold) row.getCell(2).font = { bold: true };
+      if (v25 !== null) row.getCell(3).value = f25 && typeof v25 === "number" ? f(f25, v25) : v25;
+      if (v26 !== null) row.getCell(4).value = f26 && typeof v26 === "number" ? f(f26, v26) : v26;
+    };
+
+    rb.getCell("B1").value = `${opts.org}. Источник: реестр операций.`;
+    setRb(3, "Расшифровка статей Баланса", null, null, true);
+    setRb(4, "Дата баланса", d("2025-12-31"), d("2026-11-30"), true);
+    rb.getRow(5).getCell(3).value = "2025";
+    rb.getRow(5).getCell(4).value = "11 мес. 2026";
+
+    // Блок 1: Счет 1000 (1 уровень)
+    setRb(7, "Счет 1000 Денежные средства", d("2025-12-31"), d("2026-11-30"), true);
+    setRb(8, "Итого", opts.cash[0], opts.cash[1], true);
+    setRb(9, "1010, Денежные средства в кассе", Math.round(opts.cash[0] * 0.2), Math.round(opts.cash[1] * 0.2));
+    setRb(10, "1030, Денежные средства на текущих банковских счетах", opts.cash[0] - Math.round(opts.cash[0] * 0.2), opts.cash[1] - Math.round(opts.cash[1] * 0.2));
+
+    // Блок 2: 1100 (2 уровня: жирный субсчёт -> контрагент)
+    setRb(12, "1100, Краткосрочные финансовые активы", d("2025-12-31"), d("2026-11-30"), true);
+    setRb(13, "Итого", opts.finInv[0], opts.finInv[1], true);
+    setRb(14, "1111, Краткосрочные финансовые активы", opts.finInv[0], opts.finInv[1], true);
+    setRb(15, `ТОО Партнёр Займ ${opts.suffix}`, opts.finInv[0], opts.finInv[1]);
+
+    // Блок 3: Счет 1210 (1 уровень, часть составной строки 016)
+    setRb(17, "Счет 1210 Краткосрочная дебиторская покупателей и заказчиков", d("2025-12-31"), d("2026-11-30"), true);
+    setRb(18, "Итого", opts.ar1210[0], opts.ar1210[1], true);
+    setRb(19, `ТОО Покупатель ${opts.suffix}`, opts.ar1210[0], opts.ar1210[1]);
+    setRb(20, "ТОО Нулевой Клиент", 0, 0);
+
+    // Блок 4: Счет 1250 (2 уровня: 1251 -> сотрудник, вторая часть строки 016 => 3 уровня от Баланса!)
+    setRb(22, "Счет 1250 Краткосрочная дебиторская задолженность работников", d("2025-12-31"), d("2026-11-30"), true);
+    setRb(23, "Итого", opts.ar1250[0], opts.ar1250[1], true);
+    setRb(24, "1251, Краткосрочная задолженность подотчетных лиц", opts.ar1250[0], opts.ar1250[1], true);
+    setRb(25, `Сотрудник Подотчёт ${opts.suffix}`, opts.ar1250[0], opts.ar1250[1]);
+
+    // Одиночная строка ОС (без дочерних)
+    setRb(29, "2400, Основные средства", opts.fixed[0], opts.fixed[1], true);
+
+    // Блок 5: Счет 3310 (обязательства)
+    setRb(32, "Счет 3310 Краткосрочная задолженность поставщикам", d("2025-12-31"), d("2026-11-30"), true);
+    setRb(33, "Итого", opts.ap3310[0], opts.ap3310[1], true);
+    setRb(34, `ТОО Поставщик ${opts.suffix}`, opts.ap3310[0], opts.ap3310[1]);
+
+    // Капитал: 5000, 5600, 5700 (+ незакрытые счета классов 6 и 7)
+    setRb(37, "5000, Уставный капитал", opts.shareCap[0], opts.shareCap[1], true);
+    setRb(38, "5600, Нераспределенная прибыль непокрытый убыток", opts.ret5600[0], opts.ret5600[1], true);
+    setRb(39, "5700, Итоговая прибыль итоговый убыток", opts.pnl5700[0], opts.pnl5700[1], true, `ROUND(0,2)+C40`, `ROUND(0,2)+D40`);
+    setRb(40, "Незакрытые счета доходов и расходов (классы 6 и 7), не закрытые на 5710", opts.unclosed67[0], opts.unclosed67[1], true, "SUM(C41:C42)", "SUM(D41:D42)");
+    setRb(41, "6010, Доходы от реализации", opts.rev6010[0], opts.rev6010[1]);
+    setRb(42, "7010, Себестоимость реализованной продукции и услуг", opts.cost7010[0], opts.cost7010[1]);
+
+    // Лист Баланс_<SUFFIX> (форма № 1-Б)
+    b.getCell("C4").value = "Бухгалтерский баланс";
+    b.getCell("B19").value = "Наименование организации";
+    b.getCell("F19").value = opts.org;
+
+    const ref = (rows1: number[], col: "C" | "D") => rows1.map((rr) => `'${rbName}'!${col}${rr}`).join("+");
+    const setB = (r: number, label: string, code: string, v25: number | Date | null, v26: number | Date | null, o: { bold?: boolean; hidden?: boolean; f25?: string; f26?: string } = {}) => {
+      const row = b.getRow(r);
+      if (o.hidden) row.hidden = true;
+      row.getCell(2).value = label;
+      if (o.bold) row.getCell(2).font = { bold: true };
+      if (code) row.getCell(8).value = code;
+      if (v25 !== null) row.getCell(9).value = o.f25 && typeof v25 === "number" ? f(o.f25, v25) : v25;
+      if (v26 !== null) row.getCell(10).value = o.f26 && typeof v26 === "number" ? f(o.f26, v26) : v26;
+    };
+
+    const curAssets: [number, number] = [
+      opts.cash[0] + opts.finInv[0] + opts.ar1210[0] + opts.ar1250[0],
+      opts.cash[1] + opts.finInv[1] + opts.ar1210[1] + opts.ar1250[1]
+    ];
+    const totalAssets: [number, number] = [curAssets[0] + opts.fixed[0], curAssets[1] + opts.fixed[1]];
+    const retTotal: [number, number] = [opts.ret5600[0] + opts.pnl5700[0], opts.ret5600[1] + opts.pnl5700[1]];
+    const totalEq: [number, number] = [opts.shareCap[0] + retTotal[0], opts.shareCap[1] + retTotal[1]];
+    const totalPassiv: [number, number] = [opts.ap3310[0] + totalEq[0], opts.ap3310[1] + totalEq[1]];
+
+    setB(23, "Активы", "Код строки", d("2025-12-31"), d("2026-11-30"), { bold: true });
+    setB(25, "I. Краткосрочные активы", "", null, null, { bold: true });
+    setB(26, "Денежные средства и их эквиваленты", "010", opts.cash[0], opts.cash[1], { f25: ref([8], "C"), f26: ref([8], "D") });
+    setB(27, "Краткосрочные финансовые активы", "011", opts.finInv[0], opts.finInv[1], { f25: ref([13], "C"), f26: ref([13], "D") });
+    setB(28, "Краткосрочные производные финансовые инструменты", "014", 0, 0, { hidden: true });
+    setB(32, "Краткосрочная торговая и прочая дебиторская задолженность", "016", opts.ar1210[0] + opts.ar1250[0], opts.ar1210[1] + opts.ar1250[1], { f25: ref([18, 23], "C"), f26: ref([18, 23], "D") });
+    setB(39, "Итого краткосрочных активов (сумма строк с 010 по 022)", "100", curAssets[0], curAssets[1], { bold: true });
+    setB(41, "II. Долгосрочные активы", "", null, null, { bold: true });
+    setB(53, "Основные средства", "121", opts.fixed[0], opts.fixed[1], { f25: ref([29], "C"), f26: ref([29], "D") });
+    setB(60, "Итого долгосрочных активов (сумма строк с 110 по 127)", "200", opts.fixed[0], opts.fixed[1], { bold: true });
+    setB(61, "БАЛАНС (строка 100 + строка 101 + строка 200)", "", totalAssets[0], totalAssets[1], { bold: true });
+    b.getRow(62).getCell(9).value = 0;
+
+    setB(64, "Обязательство и капитал", "Код строки", d("2025-12-31"), d("2026-11-30"), { bold: true });
+    setB(66, "III. Краткосрочные обязательства", "", null, null, { bold: true });
+    setB(71, "Краткосрочная торговая и прочая кредиторская задолженность", "214", opts.ap3310[0], opts.ap3310[1], { f25: ref([33], "C"), f26: ref([33], "D") });
+    setB(80, "Итого краткосрочных обязательств (сумма строк с 210 по 222)", "300", opts.ap3310[0], opts.ap3310[1], { bold: true });
+    setB(82, "IV. Долгосрочные обязательства", "", null, null, { bold: true });
+    setB(95, "Итого долгосрочных обязательств (сумма строк с 310 по 321)", "400", 0, 0, { bold: true });
+    setB(96, "V. Капитал", "", null, null, { bold: true });
+    setB(97, "Уставный (акционерный) капитал", "410", opts.shareCap[0], opts.shareCap[1], { f25: ref([37], "C"), f26: ref([37], "D") });
+    setB(101, "Нераспределенная прибыль (непокрытый убыток)", "414", retTotal[0], retTotal[1], { f25: ref([38, 39], "C"), f26: ref([38, 39], "D") });
+    setB(103, "Итого капитал, относимый на собственников", "420", totalEq[0], totalEq[1], { bold: true });
+    setB(105, "Всего капитал (строка 420 + строка 421)", "500", totalEq[0], totalEq[1], { bold: true });
+    setB(107, "БАЛАНС (строка 300 + строка 301 + строка 400 + строка 500)", "", totalPassiv[0], totalPassiv[1], { bold: true });
+    b.getRow(110).getCell(2).value = "Статус проверки";
+    b.getRow(110).getCell(9).value = "БАЛАНС СХОДИТСЯ";
+  };
+
+  // Альфа: Активы 2025 = 50 млн, 2026 = 80 млн; Капитал положительный (50 млн в 2026)
+  addBalancePair({
+    suffix: "ALPHA",
+    org: "ТОО Тест-Альфа",
+    cash: [10_000_000, 15_000_000],
+    finInv: [5_000_000, 10_000_000],
+    ar1210: [20_000_000, 35_000_000],
+    ar1250: [5_000_000, 5_000_000],
+    fixed: [10_000_000, 15_000_000],
+    ap3310: [15_000_000, 30_000_000],
+    shareCap: [200_000, 200_000],
+    ret5600: [34_800_000, 44_800_000],
+    pnl5700: [0, 5_000_000],
+    unclosed67: [0, 8_000_000],
+    rev6010: [0, 20_000_000],
+    cost7010: [0, -12_000_000]
+  });
+
+  // Бета: Активы 2025 = 20 млн, 2026 = 30 млн; Капитал отрицательный (-5 млн в 2026)
+  addBalancePair({
+    suffix: "BETA",
+    org: "ТОО Тест-Бета.kz",
+    cash: [4_000_000, 6_000_000],
+    finInv: [0, 0],
+    ar1210: [12_000_000, 18_000_000],
+    ar1250: [1_000_000, 1_000_000],
+    fixed: [3_000_000, 5_000_000],
+    ap3310: [15_000_000, 35_000_000],
+    shareCap: [100_000, 100_000],
+    ret5600: [4_900_000, -3_100_000],
+    pnl5700: [0, -2_000_000],
+    unclosed67: [0, -2_000_000],
+    rev6010: [0, 5_000_000],
+    cost7010: [0, -7_000_000]
+  });
+
+  return Buffer.from(await wb.xlsx.writeBuffer());
+}
