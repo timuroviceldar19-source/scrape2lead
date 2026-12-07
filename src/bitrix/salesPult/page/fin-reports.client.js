@@ -1,10 +1,11 @@
-// Страница «Фин. отчёты»: ОПиУ по компаниям (по годам и месяцам) с 1- и 2-уровневой расшифровкой статей.
+// Страница «Фин. отчёты»: ОПиУ и бухгалтерский баланс по компаниям с многоуровневой расшифровкой статей.
 (function () {
   "use strict";
 
   const P = typeof PAYLOAD !== "undefined" ? PAYLOAD : {};
   const O = P.opiu || {};
   const REPORTS = Array.isArray(O.reports) && O.reports.length ? O.reports : (O.report ? [O.report] : []);
+  const BALANCES = Array.isArray(O.balances) ? O.balances : [];
   const el = document.getElementById("tab-fin-reports");
 
   const MONTHS_SHORT = ["Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"];
@@ -46,12 +47,20 @@
   const companyName = (rep, idx) => rep.organization || rep.sheetName || `Компания ${idx + 1}`;
 
   // Состояние интерфейса
-  let selectedCompany = REPORTS.length ? companyId(REPORTS[0], 0) : null;
+  let reportTab = REPORTS.length ? "opiu" : (BALANCES.length ? "balance" : "opiu"); // "opiu" | "balance"
+  let selectedCompany = REPORTS.length ? companyId(REPORTS[0], 0) : (BALANCES.length ? companyId(BALANCES[0], 0) : null);
   let viewMode = "years"; // "years" | "YYYY" (помесячно за выбранный год)
   const openSections = new Set(); // ключи раскрытых строк ОПиУ (например "013", "014")
   const openGroups = new Set();   // `${sectionKey}::${groupIndex}` — раскрытые жирные группы 2-го уровня
-  const sectionQuery = new Map(); // поиск внутри конкретной расшифровки
-  const sectionShowAll = new Set(); // показать все строки расшифровки (> 30)
+  const sectionQuery = new Map(); // поиск внутри конкретной расшифровки ОПиУ
+  const sectionShowAll = new Set(); // показать все строки расшифровки ОПиУ (> 30)
+
+  // Состояние вкладки «Баланс»
+  let balShowEmpty = false;
+  const balOpenSections = new Set();
+  const balOpenGroups = new Set();
+  const balSectionQuery = new Map();
+  const balSectionShowAll = new Set();
 
   const DEFAULT_LIMIT = 30;
 
@@ -60,6 +69,13 @@
     const idx = REPORTS.findIndex((r, i) => companyId(r, i) === selectedCompany);
     const safeIdx = idx >= 0 ? idx : 0;
     return { report: REPORTS[safeIdx], idx: safeIdx, name: companyName(REPORTS[safeIdx], safeIdx) };
+  }
+
+  function activeBalanceEntry() {
+    if (!BALANCES.length) return null;
+    const idx = BALANCES.findIndex((r, i) => companyId(r, i) === selectedCompany);
+    const safeIdx = idx >= 0 ? idx : 0;
+    return { report: BALANCES[safeIdx], idx: safeIdx, name: companyName(BALANCES[safeIdx], safeIdx) };
   }
 
   function findRow(report, code) {
@@ -83,7 +99,16 @@
     if (foot && O.file) {
       foot.textContent = `Источник: «${O.file.name}» из чата «Финансовый отчет» Битрикс24, загружен ${almaty(O.file.uploadedAt)}`;
     }
-    if (!dateLabel || !REPORTS.length) return;
+    if (!dateLabel) return;
+    if (reportTab === "balance" && BALANCES.length) {
+      const bEntry = activeBalanceEntry();
+      if (!bEntry) return;
+      const B = bEntry.report;
+      const span = B.dates.length > 1 ? `${B.dates[0].label}–${B.dates[B.dates.length - 1].label}` : B.asOfLabel;
+      dateLabel.textContent = `Баланс · ${bEntry.name} · ${span}${B.unitLabel ? ` · ${B.unitLabel}` : ""}`;
+      return;
+    }
+    if (!REPORTS.length) return;
     const entry = activeEntry();
     if (!entry) return;
     const R = entry.report;
@@ -153,19 +178,39 @@
     return { revRow, grossRow, opRow, netRow, rev, gross, op, net, marginVal, markupVal, opMarginVal, rosVal };
   }
 
+  function renderReportSwitcher() {
+    if (!BALANCES.length || !REPORTS.length) return "";
+    return `<section class="fr-report-tabs" id="fr-report-tabs" aria-label="Вид финансового отчёта">
+      <div class="chips" role="group" aria-label="Переключатель ОПиУ и Баланс">
+        <button type="button" data-fr-report="opiu" aria-pressed="${reportTab === "opiu" ? "true" : "false"}">ОПиУ (${REPORTS.length})</button>
+        <button type="button" data-fr-report="balance" aria-pressed="${reportTab === "balance" ? "true" : "false"}">Баланс (${BALANCES.length})</button>
+      </div>
+      <span class="fr-companies-hint">${reportTab === "balance" ? "бухгалтерский баланс с расшифровками по компаниям" : "консолидированный и по компаниям"}</span>
+    </section>`;
+  }
+
   function renderCompanySwitcher() {
-    if (REPORTS.length <= 1) return "";
-    const hasCons = REPORTS.some((r) => r.isConsolidated);
-    const labelText = hasCons ? `ОПиУ (${REPORTS.length})` : `Компании (${REPORTS.length})`;
+    const list = reportTab === "balance" ? BALANCES : REPORTS;
+    if (list.length <= 1) return "";
+    const activeCid = reportTab === "balance"
+      ? (activeBalanceEntry() ? companyId(activeBalanceEntry().report, activeBalanceEntry().idx) : "")
+      : (activeEntry() ? companyId(activeEntry().report, activeEntry().idx) : "");
+    const hasCons = reportTab !== "balance" && list.some((r) => r.isConsolidated);
+    const labelText = reportTab === "balance"
+      ? `Компании (${list.length})`
+      : (hasCons ? `ОПиУ (${list.length})` : `Компании (${list.length})`);
+    const hintText = reportTab === "balance"
+      ? "по компаниям отдельно, без консолидированного"
+      : "каждый ОПиУ подписан названием компании";
     return `<section class="fr-companies" id="fr-companies" aria-label="Компании">
       <div class="fr-companies-head">
         <span class="label">${labelText}</span>
-        <span class="fr-companies-hint">каждый ОПиУ подписан названием компании</span>
+        <span class="fr-companies-hint">${hintText}</span>
       </div>
-      <div class="chips fr-company-chips" role="group" aria-label="Выбор компании ОПиУ">
-        ${REPORTS.map((rep, idx) => {
+      <div class="chips fr-company-chips" role="group" aria-label="Выбор компании">
+        ${list.map((rep, idx) => {
           const cid = companyId(rep, idx);
-          const active = selectedCompany === cid;
+          const active = activeCid === cid;
           const cls = rep.isConsolidated ? ' class="fr-chip-cons"' : "";
           return `<button type="button"${cls} data-fr-company="${esc(cid)}" aria-pressed="${active ? "true" : "false"}">${esc(companyName(rep, idx))}</button>`;
         }).join("")}
@@ -401,17 +446,276 @@
     </section>`;
   }
 
+  /* ---------- Бухгалтерский баланс («Баланс_*» + «Расш. Баланса_*») ---------- */
+
+  function balVal(B, code, idx) {
+    const row = B.rows.find((r) => r.code === code);
+    return row && idx >= 0 && row.values[idx] != null ? row.values[idx] : 0;
+  }
+
+  function renderBalanceBanner(entry) {
+    const B = entry.report;
+    const span = B.dates.length > 1 ? `${B.dates[0].label} – ${B.dates[B.dates.length - 1].label}` : B.asOfLabel;
+    const statusBadge = B.isBalanced
+      ? `<span class="fr-bal-status is-ok">Баланс сходится</span>`
+      : `<span class="fr-bal-status is-warn">Есть расхождение</span>`;
+    return `<div class="fr-company-banner" id="fr-company-banner">
+      <div class="fr-company-banner-main">
+        <span class="fr-company-kicker">Бухгалтерский баланс (форма № 1-Б)</span>
+        <h1 class="fr-company-title">${esc(entry.name)}</h1>
+      </div>
+      <div class="fr-company-banner-meta">
+        <span>${esc(span)}</span>
+        ${B.unitLabel ? `<span>${esc(B.unitLabel)}</span>` : ""}
+        ${statusBadge}
+      </div>
+    </div>`;
+  }
+
+  function renderBalanceSummary(entry) {
+    const B = entry.report;
+    const lastIdx = B.dates.length - 1;
+    const prevIdx = lastIdx > 0 ? lastIdx - 1 : -1;
+    const prevLabel = prevIdx >= 0 ? B.dates[prevIdx].label : "";
+
+    const assets = balVal(B, "ASSETS", lastIdx);
+    const curAssets = balVal(B, "100", lastIdx);
+    const nonCurAssets = balVal(B, "200", lastIdx);
+    const cash = balVal(B, "010", lastIdx);
+    const liab = balVal(B, "300", lastIdx) + balVal(B, "400", lastIdx);
+    const equity = balVal(B, "500", lastIdx);
+
+    const prevAssets = prevIdx >= 0 ? balVal(B, "ASSETS", prevIdx) : 0;
+    const prevCash = prevIdx >= 0 ? balVal(B, "010", prevIdx) : 0;
+    const prevLiab = prevIdx >= 0 ? balVal(B, "300", prevIdx) + balVal(B, "400", prevIdx) : 0;
+    const prevEquity = prevIdx >= 0 ? balVal(B, "500", prevIdx) : 0;
+
+    const shareTxt = (v) => (Math.abs(assets) >= 1 ? pct(v / assets) : "—");
+    const prevLine = (v) => (prevLabel ? `<br>${esc(prevLabel)}: <b>${money(v)}</b>` : "");
+    const tileHtml = (label, value, sub, bad) =>
+      `<div class="fr-tile${bad ? " is-bad" : ""}"><span class="label">${label}</span><div class="v">${big(value)}</div><div class="sub">${sub}</div></div>`;
+
+    return `<section class="block" id="fr-summary">
+      <div class="block-head"><h2><span class="idx">01</span>Ключевые показатели · ${esc(entry.name)} · на ${esc(B.asOfLabel)}</h2><span class="meta">${esc(entry.name)}${B.unitLabel ? ` · ${esc(B.unitLabel)}` : ""}</span></div>
+      <div class="fr-tiles">
+        ${tileHtml("Всего активы (Баланс)", assets, `краткоср. <b>${money(curAssets)}</b> · долгоср. <b>${money(nonCurAssets)}</b>${prevLine(prevAssets)}`, assets < 0)}
+        ${tileHtml("Денежные средства", cash, `доля <b>${shareTxt(cash)}</b> активов${prevLine(prevCash)}`, cash < 0)}
+        ${tileHtml("Обязательства", liab, `доля <b>${shareTxt(liab)}</b> пассивов${prevLine(prevLiab)}`, false)}
+        ${tileHtml("Капитал", equity, `автономия <b class="${equity < 0 ? "bad" : ""}">${shareTxt(equity)}</b>${prevLine(prevEquity)}`, equity < 0)}
+      </div>
+    </section>`;
+  }
+
+  const isAccountOrdered = (label) => /^(?:сч[её]т\s+\d|\d{4}[,.\s]|закрытый результат|незакрытые счета)/i.test(String(label || "").trim());
+
+  function sortBalanceItems(entries, lastIdx) {
+    if (entries.length <= 1) return entries;
+    const allAccounts = entries.every((e) => isAccountOrdered(e.item.label));
+    if (allAccounts) return entries;
+    return [...entries].sort((a, b) => Math.abs(b.item.values[lastIdx] || 0) - Math.abs(a.item.values[lastIdx] || 0));
+  }
+
+  function renderBalanceBreakdownRows(B, row, assetsLast) {
+    const sec = B.breakdowns[row.breakdownKey];
+    if (!sec) return "";
+    const lastIdx = B.dates.length - 1;
+    const colSpan = B.dates.length + 2;
+    const rawQuery = balSectionQuery.get(sec.key) || "";
+    const words = norm(rawQuery).split(/\s+/).filter(Boolean);
+    const matches = (label) => {
+      if (!words.length) return true;
+      const hay = norm(label);
+      return words.every((w) => hay.includes(w));
+    };
+
+    function filterNodes(items, prefix) {
+      const out = [];
+      for (let origIdx = 0; origIdx < items.length; origIdx++) {
+        const item = items[origIdx];
+        const key = `${prefix}::${origIdx}`;
+        const selfMatch = matches(item.label);
+        const kids = item.children && item.children.length
+          ? (words.length && selfMatch
+              ? item.children.map((ch, cIdx) => ({
+                  item: ch,
+                  key: `${key}::${cIdx}`,
+                  autoOpen: false,
+                  children: ch.children ? ch.children.map((g, gIdx) => ({ item: g, key: `${key}::${cIdx}::${gIdx}`, autoOpen: false, children: null })) : null
+                }))
+              : filterNodes(item.children, key))
+          : null;
+        if (words.length) {
+          if (!selfMatch && (!kids || !kids.length)) continue;
+          out.push({ item, key, autoOpen: !selfMatch && Boolean(kids && kids.length), children: kids });
+        } else {
+          out.push({ item, key, autoOpen: false, children: kids });
+        }
+      }
+      return sortBalanceItems(out, lastIdx);
+    }
+
+    const prepared = filterNodes(sec.items, sec.key);
+    const showAll = balSectionShowAll.has(sec.key) || words.length > 0 || prepared.length <= DEFAULT_LIMIT + 10;
+    const shown = showAll ? prepared : prepared.slice(0, DEFAULT_LIMIT);
+    const hiddenCount = prepared.length - shown.length;
+
+    let html = `<tr class="fr-bd-bar" data-bd-bar="${esc(sec.key)}"><td colspan="${colSpan}">
+      <div class="fr-bd-controls">
+        <input type="search" class="fr-bd-search" data-bd-search="${esc(sec.key)}" value="${esc(rawQuery)}" placeholder="Поиск по счёту или контрагенту…" aria-label="Поиск по расшифровке ${esc(row.label)}">
+        <span class="fr-bd-meta">${plural(prepared.length, sec.hasGroups ? ["счёт", "счёта", "счетов"] : ["позиция", "позиции", "позиций"])}${sec.hasGroups ? " · нажмите на строку для раскрытия" : ""}</span>
+      </div>
+    </td></tr>`;
+
+    if (!shown.length) {
+      html += `<tr><td colspan="${colSpan}" class="fr-empty">Ничего не найдено по запросу.</td></tr>`;
+      return html;
+    }
+
+    const shareCell = (v) => {
+      if (Math.abs(assetsLast) < 1 || v == null || Math.abs(v / assetsLast) < 0.0005) {
+        return `<td class="num zero">—</td>`;
+      }
+      return `<td class="num${v < 0 ? " bad" : ""}">${esc(pct(v / assetsLast))}</td>`;
+    };
+
+    function renderLevel(entries, depth) {
+      const lvlCls = depth === 1 ? "fr-lvl1" : (depth === 2 ? "fr-lvl2" : "fr-lvl3");
+      for (const e of entries) {
+        const hasKids = Boolean(e.children && e.children.length > 0);
+        const isOpen = hasKids && (e.autoOpen || balOpenGroups.has(e.key));
+        const valCells = B.dates.map((_, idx) => formatCell(e.item.values[idx] ?? 0, false, idx === lastIdx)).join("");
+        const sc = shareCell(e.item.values[lastIdx] ?? 0);
+        if (hasKids) {
+          html += `<tr class="${lvlCls} is-group" data-group-toggle="${esc(e.key)}">
+            <td>
+              <button type="button" class="fr-toggle" data-group-toggle="${esc(e.key)}" aria-expanded="${isOpen ? "true" : "false"}">
+                <span class="fr-chev" aria-hidden="true">▸</span>
+                <span>${esc(e.item.label)}<span class="fr-pill">${e.children.length}</span></span>
+              </button>
+            </td>
+            ${valCells}${sc}
+          </tr>`;
+          if (isOpen) renderLevel(e.children, depth + 1);
+        } else {
+          html += `<tr class="${lvlCls}"><td>${esc(e.item.label)}</td>${valCells}${sc}</tr>`;
+        }
+      }
+    }
+
+    renderLevel(shown, 1);
+
+    if (hiddenCount > 0) {
+      html += `<tr class="fr-bd-more"><td colspan="${colSpan}"><button type="button" class="btn" data-bd-all="${esc(sec.key)}">Показать все ${prepared.length} (ещё ${hiddenCount})</button></td></tr>`;
+    } else if (balSectionShowAll.has(sec.key) && prepared.length > DEFAULT_LIMIT + 10) {
+      html += `<tr class="fr-bd-more"><td colspan="${colSpan}"><button type="button" class="btn" data-bd-all="${esc(sec.key)}">Свернуть до топ-${DEFAULT_LIMIT}</button></td></tr>`;
+    }
+    return html;
+  }
+
+  function renderBalanceTable(entry) {
+    const B = entry.report;
+    const lastIdx = B.dates.length - 1;
+    const colSpan = B.dates.length + 2;
+    const assetsLast = balVal(B, "ASSETS", lastIdx);
+    const emptyCount = B.rows.filter((r) => r.isEmpty).length;
+    const expandableKeys = B.rows.filter((r) => (!r.isEmpty || balShowEmpty) && r.breakdownKey && B.breakdowns[r.breakdownKey]).map((r) => r.breakdownKey);
+    const allExpanded = expandableKeys.length > 0 && expandableKeys.every((k) => balOpenSections.has(k));
+
+    let tbody = "";
+    for (const row of B.rows) {
+      if (row.isEmpty && !balShowEmpty) continue;
+      if (row.kind === "section") {
+        tbody += `<tr class="fr-row is-section"><td colspan="${colSpan}">${esc(row.label)}</td></tr>`;
+        continue;
+      }
+      if (row.kind === "subsection") {
+        tbody += `<tr class="fr-row is-subsection"><td colspan="${colSpan}">${esc(row.label)}</td></tr>`;
+        continue;
+      }
+      const hasBreakdown = Boolean(row.breakdownKey && B.breakdowns[row.breakdownKey]);
+      const isOpen = hasBreakdown && balOpenSections.has(row.breakdownKey);
+      const sec = hasBreakdown ? B.breakdowns[row.breakdownKey] : null;
+      const cls = ["fr-row"];
+      if (row.kind === "subtotal") cls.push("is-bold");
+      if (row.kind === "total") cls.push("is-bold", "is-total");
+      if (hasBreakdown) cls.push("is-expandable");
+
+      const codeBadge = /^\d{3}$/.test(row.code) ? `<span class="fr-code">${esc(row.code)}</span>` : "";
+      const countBadge = hasBreakdown && sec.items.length > 0 ? `<span class="fr-pill">${sec.items.length}</span>` : "";
+      const firstCell = hasBreakdown
+        ? `<button type="button" class="fr-toggle" data-sec-toggle="${esc(row.breakdownKey)}" aria-expanded="${isOpen ? "true" : "false"}">
+            <span class="fr-chev" aria-hidden="true">▸</span>
+            <span>${codeBadge}${esc(row.label)}${countBadge}</span>
+          </button>`
+        : `${codeBadge}${esc(row.label)}`;
+
+      const valCells = B.dates.map((_, idx) => formatCell(row.values[idx], false, idx === lastIdx)).join("");
+      const shareCell = row.share != null && Math.abs(row.share) >= 0.0005
+        ? `<td class="num${row.share < 0 ? " bad" : ""}">${esc(pct(row.share))}</td>`
+        : `<td class="num zero">—</td>`;
+
+      tbody += `<tr class="${cls.join(" ")}"${hasBreakdown ? ` data-sec-row="${esc(row.breakdownKey)}"` : ""}><td>${firstCell}</td>${valCells}${shareCell}</tr>`;
+      if (isOpen) tbody += renderBalanceBreakdownRows(B, row, assetsLast);
+    }
+
+    return `<section class="block" id="fr-balance">
+      <div class="block-head">
+        <h2><span class="idx">02</span>Бухгалтерский баланс · ${esc(entry.name)}</h2>
+        <span class="meta">нажмите на строку со стрелкой ▸ для расшифровки счетов</span>
+      </div>
+      <div class="fr-toolbar">
+        <div class="fr-toolbar-actions">
+          ${expandableKeys.length ? `<button type="button" class="btn" id="frExpandAll">${allExpanded ? "Свернуть всё" : "Раскрыть всё"}</button>` : ""}
+          ${emptyCount > 0 ? `<button type="button" class="btn" id="frToggleEmpty" aria-pressed="${balShowEmpty ? "true" : "false"}">${balShowEmpty ? "Скрыть нулевые строки" : `Показать нулевые строки (${emptyCount})`}</button>` : ""}
+        </div>
+      </div>
+      <div class="fr-table-wrap">
+        <table class="fr-table">
+          <thead>
+            <tr>
+              <th>Статья баланса</th>
+              ${B.dates.map((d, idx) => `<th${idx === lastIdx ? ' class="total-col"' : ""}>${esc(d.label)}</th>`).join("")}
+              <th>Доля</th>
+            </tr>
+          </thead>
+          <tbody>${tbody}</tbody>
+        </table>
+      </div>
+    </section>`;
+  }
+
+  function selectReportTab(nextTab) {
+    if (nextTab === reportTab) return;
+    if (nextTab === "balance" && !BALANCES.length) return;
+    if (nextTab === "opiu" && !REPORTS.length) return;
+    reportTab = nextTab;
+    const targetList = reportTab === "balance" ? BALANCES : REPORTS;
+    const hasCurrent = targetList.some((r, i) => companyId(r, i) === selectedCompany);
+    if (!hasCurrent && targetList.length) {
+      selectedCompany = companyId(targetList[0], 0);
+    }
+    setLabels();
+    render();
+  }
+
   function selectCompany(cid) {
     if (selectedCompany === cid) return;
     selectedCompany = cid;
-    openSections.clear();
-    openGroups.clear();
-    sectionQuery.clear();
-    sectionShowAll.clear();
-    const entry = activeEntry();
-    if (entry && viewMode !== "years") {
-      const hasYr = entry.report.years.some((y) => y.year === viewMode && y.months.length > 0);
-      if (!hasYr) viewMode = "years";
+    if (reportTab === "balance") {
+      balOpenSections.clear();
+      balOpenGroups.clear();
+      balSectionQuery.clear();
+      balSectionShowAll.clear();
+    } else {
+      openSections.clear();
+      openGroups.clear();
+      sectionQuery.clear();
+      sectionShowAll.clear();
+      const entry = activeEntry();
+      if (entry && viewMode !== "years") {
+        const hasYr = entry.report.years.some((y) => y.year === viewMode && y.months.length > 0);
+        if (!hasYr) viewMode = "years";
+      }
     }
     setLabels();
     render();
@@ -419,13 +723,25 @@
 
   function render() {
     if (!el) return;
-    if (!REPORTS.length) {
+    if (!REPORTS.length && !BALANCES.length) {
       el.innerHTML = `<section class="block"><p class="lead">${esc(O.error || "Финансовый отчёт (ОПиУ) пока не загружен. Положите файл с листом «ОПиУ» в чат «Финансовый отчет» Битрикс24.")}</p>${O.notice ? `<div class="note-warn">${esc(O.notice)}</div>` : ""}</section>`;
       return;
     }
     let html = "";
     if (O.notice) html += `<div class="note-warn">${esc(O.notice)}</div>`;
+    html += renderReportSwitcher();
     html += renderCompanySwitcher();
+
+    if (reportTab === "balance" && BALANCES.length) {
+      const bEntry = activeBalanceEntry();
+      const B = bEntry.report;
+      if (B.warnings && B.warnings.length) {
+        html += `<section class="block" id="f-warnings"><div class="note-warn">Сверка баланса (${esc(bEntry.name)}): ${B.warnings.map(esc).join("; ")}.</div></section>`;
+      }
+      html += renderBalanceBanner(bEntry) + renderBalanceSummary(bEntry) + renderBalanceTable(bEntry);
+      el.innerHTML = html;
+      return;
+    }
 
     const entry = activeEntry();
     const R = entry.report;
@@ -437,8 +753,10 @@
   }
 
   function rerenderTablePreservingFocus(selector, selectionStart) {
-    const entry = activeEntry();
-    const host = document.getElementById("fr-opiu");
+    const isBal = reportTab === "balance" && BALANCES.length > 0;
+    const hostId = isBal ? "fr-balance" : "fr-opiu";
+    const entry = isBal ? activeBalanceEntry() : activeEntry();
+    const host = document.getElementById(hostId);
     if (!host || !entry) {
       render();
       return;
@@ -446,9 +764,9 @@
     const wrap = host.querySelector(".fr-table-wrap");
     const scrollLeft = wrap ? wrap.scrollLeft : 0;
     const temp = document.createElement("div");
-    temp.innerHTML = renderTable(entry);
+    temp.innerHTML = isBal ? renderBalanceTable(entry) : renderTable(entry);
     host.replaceWith(temp.firstElementChild);
-    const nextWrap = document.querySelector("#fr-opiu .fr-table-wrap");
+    const nextWrap = document.querySelector(`#${hostId} .fr-table-wrap`);
     if (nextWrap) nextWrap.scrollLeft = scrollLeft;
     if (selector) {
       const target = document.querySelector(selector);
@@ -462,6 +780,13 @@
   }
 
   el?.addEventListener("click", (e) => {
+    const reportBtn = e.target.closest("[data-fr-report]");
+    if (reportBtn) {
+      const next = reportBtn.dataset.frReport;
+      selectReportTab(next);
+      document.querySelector(`[data-fr-report="${CSS.escape(next)}"]`)?.focus({ preventScroll: true });
+      return;
+    }
     const compBtn = e.target.closest("[data-fr-company]");
     if (compBtn) {
       const cid = compBtn.dataset.frCompany;
@@ -476,33 +801,59 @@
       document.querySelector(`[data-fr-mode="${CSS.escape(viewMode)}"]`)?.focus({ preventScroll: true });
       return;
     }
+    if (e.target.closest("#frToggleEmpty")) {
+      balShowEmpty = !balShowEmpty;
+      rerenderTablePreservingFocus("#frToggleEmpty");
+      return;
+    }
+    if (e.target.closest("#frExpandAll")) {
+      const bEntry = activeBalanceEntry();
+      if (bEntry) {
+        const B = bEntry.report;
+        const keys = B.rows.filter((r) => (!r.isEmpty || balShowEmpty) && r.breakdownKey && B.breakdowns[r.breakdownKey]).map((r) => r.breakdownKey);
+        const allOpen = keys.length > 0 && keys.every((k) => balOpenSections.has(k));
+        if (allOpen) {
+          balOpenSections.clear();
+          balOpenGroups.clear();
+        } else {
+          for (const k of keys) balOpenSections.add(k);
+        }
+        rerenderTablePreservingFocus("#frExpandAll");
+      }
+      return;
+    }
     if (e.target.closest("#frCollapseAll")) {
       openSections.clear();
       openGroups.clear();
       rerenderTablePreservingFocus();
       return;
     }
+    const isBal = reportTab === "balance";
+    const secSet = isBal ? balOpenSections : openSections;
+    const grpSet = isBal ? balOpenGroups : openGroups;
+    const allSet = isBal ? balSectionShowAll : sectionShowAll;
+
     const showAllBtn = e.target.closest("[data-bd-all]");
     if (showAllBtn) {
       const key = showAllBtn.dataset.bdAll;
-      if (sectionShowAll.has(key)) sectionShowAll.delete(key);
-      else sectionShowAll.add(key);
+      if (allSet.has(key)) allSet.delete(key);
+      else allSet.add(key);
       rerenderTablePreservingFocus(`[data-bd-all="${CSS.escape(key)}"]`);
       return;
     }
     const groupToggle = e.target.closest("[data-group-toggle]");
     if (groupToggle) {
       const gk = groupToggle.dataset.groupToggle;
-      if (openGroups.has(gk)) openGroups.delete(gk);
-      else openGroups.add(gk);
+      if (grpSet.has(gk)) grpSet.delete(gk);
+      else grpSet.add(gk);
       rerenderTablePreservingFocus(`button[data-group-toggle="${CSS.escape(gk)}"]`);
       return;
     }
     const secToggle = e.target.closest("[data-sec-toggle], [data-sec-row]");
     if (secToggle) {
       const key = secToggle.dataset.secToggle || secToggle.dataset.secRow;
-      if (openSections.has(key)) openSections.delete(key);
-      else openSections.add(key);
+      if (secSet.has(key)) secSet.delete(key);
+      else secSet.add(key);
       rerenderTablePreservingFocus(`button[data-sec-toggle="${CSS.escape(key)}"]`);
     }
   });
@@ -511,7 +862,8 @@
     const input = e.target.closest("[data-bd-search]");
     if (!input) return;
     const key = input.dataset.bdSearch;
-    sectionQuery.set(key, input.value);
+    const qMap = reportTab === "balance" ? balSectionQuery : sectionQuery;
+    qMap.set(key, input.value);
     rerenderTablePreservingFocus(`input[data-bd-search="${CSS.escape(key)}"]`, input.selectionStart);
   });
 

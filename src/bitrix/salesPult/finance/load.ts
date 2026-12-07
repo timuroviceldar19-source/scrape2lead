@@ -10,7 +10,8 @@ import path from "node:path";
 import type { ReadOnlyBitrixClient } from "../../reporting/readOnlyClient.js";
 import { decryptPayload, encryptPayload } from "../register/crypto.js";
 import { classifyFinanceWorkbook, type FinanceWorkbookKind } from "./classifyWorkbook.js";
-import { OpiuParseError, parseOpiuExcelAll } from "./parseOpiu.js";
+import type { BalanceReport } from "./balanceTypes.js";
+import { OpiuParseError, parseFinReportsExcelAll } from "./parseOpiu.js";
 import { deriveOppositeRealization, parseRealizationExcelAll, RealizationParseError } from "./parseRealization.js";
 import { FinanceParseError, financeSnapshot, labelKey, parseFinanceExcel } from "./parseReport.js";
 import type { OpiuReport, OpiuView } from "./opiuTypes.js";
@@ -32,7 +33,8 @@ export const DEFAULT_FINANCE_CACHE_PATH = "data/register/finance.json";
 // 11 — на стыке месяцев дата ежедневного отчёта берётся из движения ДС/дебиторов, пока блок счетов 6xxx/7xxx ещё на прошлом месяце (04.12.2026).
 // 12 — «Отчёт о реализации» без ВГО (по формуле строки «Итого без ВГО») и без НДС, 2-уровневый заголовок «Номенклатура» (04.12.2026).
 // 13 — «Отчёт о реализации» за несколько месяцев (Период месяц -> Контрагент -> Номенклатура): итог за период и каждый месяц (04.12.2026).
-export const FINANCE_PARSE_VERSION = 13;
+// 14 — бухгалтерский баланс компаний («Баланс_*» + «Расш. Баланса_*») из книги ФО на вкладке «Фин. отчёты» (07.12.2026).
+export const FINANCE_PARSE_VERSION = 14;
 
 const DEFAULT_MAX_DOWNLOADS = 20;
 const MAX_SNAPSHOTS = 400;
@@ -63,7 +65,7 @@ interface FinanceCache {
   v: number;
   files: Record<string, CachedFile>;
   latest?: { fileId: string; report: FinanceReport };
-  latestOpiu?: { fileId: string; reports: OpiuReport[] };
+  latestOpiu?: { fileId: string; reports: OpiuReport[]; balances?: BalanceReport[] };
   latestRealizationClientTmc?: { fileId: string; reports: RealizationReport[] };
   latestRealizationTmcClient?: { fileId: string; reports: RealizationReport[] };
 }
@@ -234,8 +236,14 @@ function viewFromCache(cache: FinanceCache): FinanceView {
       : undefined
   );
   const opiuReportsList = cache.latestOpiu?.reports ?? [];
+  const opiuBalancesList = cache.latestOpiu?.balances ?? [];
   const opiu: OpiuView | undefined = cache.latestOpiu && opiuReportsList.length
-    ? { report: opiuReportsList[0], reports: opiuReportsList, file: fileInfo(cache, cache.latestOpiu.fileId) }
+    ? {
+        report: opiuReportsList[0],
+        reports: opiuReportsList,
+        ...(opiuBalancesList.length ? { balances: opiuBalancesList } : {}),
+        file: fileInfo(cache, cache.latestOpiu.fileId)
+      }
     : undefined;
 
   return {
@@ -249,12 +257,23 @@ function viewFromCache(cache: FinanceCache): FinanceView {
 async function loadLocalOpiu(filePath: string): Promise<OpiuView> {
   const name = path.basename(filePath);
   try {
-    const reports = await parseOpiuExcelAll(fs.readFileSync(filePath));
+    const { reports, balances } = await parseFinReportsExcelAll(fs.readFileSync(filePath));
     const uploadedAt = fs.statSync(filePath).mtime.toISOString();
-    const totalWarnings = reports.reduce((s, r) => s + r.warnings.length, 0);
+    const totalWarnings =
+      reports.reduce((s, r) => s + r.warnings.length, 0) +
+      balances.reduce((s, b) => s + b.warnings.length, 0);
     const totalBreakdowns = reports.reduce((s, r) => s + Object.keys(r.breakdowns).length, 0);
-    console.log(`[Фин. отчёты] Локальный ОПиУ: компаний ${reports.length}, период ${reports[0].periodLabel}, расшифровок ${totalBreakdowns}, предупреждений ${totalWarnings}`);
-    return { report: reports[0], reports, file: { id: "local-opiu", name, uploadedAt } };
+    console.log(
+      `[Фин. отчёты] Локальный ОПиУ: компаний ${reports.length}, период ${reports[0].periodLabel}, расшифровок ${totalBreakdowns}` +
+        (balances.length ? `, Баланс: ${balances.length} комп.` : "") +
+        `, предупреждений ${totalWarnings}`
+    );
+    return {
+      report: reports[0],
+      reports,
+      ...(balances.length ? { balances } : {}),
+      file: { id: "local-opiu", name, uploadedAt }
+    };
   } catch (err) {
     return { error: `Файл «${name}» не разобран: ${reasonOf(err)}` };
   }
@@ -376,7 +395,7 @@ export async function loadFinanceView(options: LoadFinanceOptions): Promise<Fina
   // Без ключа кэша нет: разбираем только свежие файлы, пока не найдём ежедневный отчёт.
   const budget = key ? options.maxDownloads ?? DEFAULT_MAX_DOWNLOADS : 3;
   const dailyReports = new Map<string, FinanceReport>();
-  const opiuReports = new Map<string, OpiuReport[]>();
+  const opiuReports = new Map<string, { reports: OpiuReport[]; balances: BalanceReport[] }>();
   const realClientTmcReports = new Map<string, RealizationReport[]>();
   const realTmcClientReports = new Map<string, RealizationReport[]>();
   let downloads = 0;
@@ -398,9 +417,9 @@ export async function loadFinanceView(options: LoadFinanceOptions): Promise<Fina
       entry.kind = kind;
 
       if (kind === "opiu") {
-        const reports = await parseOpiuExcelAll(buffer);
+        const parsed = await parseFinReportsExcelAll(buffer);
         entry.ok = true;
-        opiuReports.set(id, reports);
+        opiuReports.set(id, parsed);
       } else if (kind === "realization-client-tmc") {
         const reports = parseRealizationExcelAll(buffer);
         entry.ok = true;
@@ -465,10 +484,21 @@ export async function loadFinanceView(options: LoadFinanceOptions): Promise<Fina
     const id = String(newestOpiuOk.ID);
     if (cache.latestOpiu?.fileId !== id) {
       if (!opiuReports.has(id)) await parseFile(newestOpiuOk);
-      const reports = opiuReports.get(id);
-      if (reports?.length) cache.latestOpiu = { fileId: id, reports };
+      const parsed = opiuReports.get(id);
+      if (parsed?.reports.length) {
+        cache.latestOpiu = {
+          fileId: id,
+          reports: parsed.reports,
+          ...(parsed.balances.length ? { balances: parsed.balances } : {})
+        };
+      }
     } else if (opiuReports.has(id)) {
-      cache.latestOpiu = { fileId: id, reports: opiuReports.get(id)! };
+      const parsed = opiuReports.get(id)!;
+      cache.latestOpiu = {
+        fileId: id,
+        reports: parsed.reports,
+        ...(parsed.balances.length ? { balances: parsed.balances } : {})
+      };
     }
   }
 
@@ -546,7 +576,7 @@ export async function loadFinanceView(options: LoadFinanceOptions): Promise<Fina
       (pending ? `, ждут разбора: ${pending}` : "") +
       (view.report ? `, отчёт на ${view.report.dataDate}, предупреждений сверки ${view.report.warnings.length}` : ", отчёта нет") +
       (view.opiu?.reports?.length
-        ? `, ОПиУ: ${view.opiu.reports.length} комп., ${view.opiu.reports[0].periodLabel}`
+        ? `, ОПиУ: ${view.opiu.reports.length} комп., ${view.opiu.reports[0].periodLabel}${view.opiu.balances?.length ? `, Баланс: ${view.opiu.balances.length} комп.` : ""}`
         : view.opiu?.report
           ? `, ОПиУ: ${view.opiu.report.periodLabel}`
           : "") +

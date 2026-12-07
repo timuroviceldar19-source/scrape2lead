@@ -5,7 +5,7 @@ import { chromium } from "playwright";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { classifyFinanceWorkbook } from "../../src/bitrix/salesPult/finance/classifyWorkbook.js";
 import { loadFinanceView } from "../../src/bitrix/salesPult/finance/load.js";
-import { parseOpiuExcel, parseOpiuExcelAll } from "../../src/bitrix/salesPult/finance/parseOpiu.js";
+import { parseFinReportsExcelAll, parseOpiuExcel, parseOpiuExcelAll } from "../../src/bitrix/salesPult/finance/parseOpiu.js";
 import { deriveOppositeRealization, parseRealizationExcel, parseRealizationExcelAll } from "../../src/bitrix/salesPult/finance/parseRealization.js";
 import { handleGateRequest } from "../../src/bitrix/salesPult/gate/handler.js";
 import { parseGateConfig } from "../../src/bitrix/salesPult/gate/config.js";
@@ -14,7 +14,7 @@ import { buildRopVariant, renderRopVariant } from "../../src/bitrix/salesPult/va
 import { buildRtoVariant, renderRtoVariant } from "../../src/bitrix/salesPult/variants/rto.js";
 import { deployPultVariants } from "../../scripts/pult-variants.mjs";
 import { financeWorkbookBuffer } from "../fixtures/sales-pult/financeWorkbook.js";
-import { monthlyRealizationWorkbookBuffer, multiCompanyRealizationWorkbookBuffer, noVgoNoVatRealizationWorkbookBuffer, opiuConsolidatedWorkbookBuffer, opiuWorkbookBuffer, realizationWorkbookBuffer } from "../fixtures/sales-pult/opiuAndRealizationWorkbooks.js";
+import { monthlyRealizationWorkbookBuffer, multiCompanyRealizationWorkbookBuffer, noVgoNoVatRealizationWorkbookBuffer, opiuConsolidatedWorkbookBuffer, opiuWithBalanceWorkbookBuffer, opiuWorkbookBuffer, realizationWorkbookBuffer } from "../fixtures/sales-pult/opiuAndRealizationWorkbooks.js";
 import crypto from "node:crypto";
 
 // Все данные выдуманные (см. tests/fixtures/sales-pult/opiuAndRealizationWorkbooks.ts).
@@ -23,6 +23,7 @@ let dailyBuf: Buffer;
 let opiuBuf: Buffer;
 let opiuMultiBuf: Buffer;
 let opiuConsBuf: Buffer;
+let opiuWithBalanceBuf: Buffer;
 let opiuValuesOnlyBuf: Buffer;
 let opiuMismatchBuf: Buffer;
 let realClientTmcBuf: Buffer;
@@ -33,6 +34,7 @@ beforeAll(async () => {
   opiuBuf = await opiuWorkbookBuffer();
   opiuMultiBuf = await opiuWorkbookBuffer({ multiCompany: true });
   opiuConsBuf = await opiuConsolidatedWorkbookBuffer();
+  opiuWithBalanceBuf = await opiuWithBalanceWorkbookBuffer();
   opiuValuesOnlyBuf = await opiuWorkbookBuffer({ valuesOnly: true });
   opiuMismatchBuf = await opiuWorkbookBuffer({ mismatchSelling: true });
   realClientTmcBuf = realizationWorkbookBuffer("client-tmc");
@@ -189,6 +191,81 @@ describe("разбор ОПиУ и двухуровневых расшифров
     expect(alpha.breakdowns["010"].items.map((x) => x.label)).toEqual(["ТОО Заказчик Один"]);
     expect(alpha.rows.some((r) => r.label.includes("кредитовый оборот"))).toBe(false);
     expect(alpha.note).toContain("кредитовый оборот");
+  });
+
+  it("разбирает бухгалтерский баланс («Баланс_*» + «Расш. Баланса_*») по компаниям с 1-, 2- и 3-уровневыми расшифровками и сверкой Активы=Пассивы", async () => {
+    const { reports, balances } = await parseFinReportsExcelAll(opiuWithBalanceBuf);
+    expect(reports).toHaveLength(3); // cons + alpha + beta
+    expect(balances).toHaveLength(2); // только компании, без консолидированного
+
+    const [alpha, beta] = balances;
+    expect(alpha.id).toBe("alpha");
+    expect(alpha.organization).toBe("ТОО Тест-Альфа");
+    expect(alpha.asOfLabel).toBe("30.11.2026");
+    expect(alpha.dates.map((d) => d.label)).toEqual(["31.12.2025", "30.11.2026"]);
+    expect(alpha.isBalanced).toBe(true);
+    expect(alpha.warnings).toEqual([]);
+    expect(alpha.rows.find((r) => r.code === "ASSETS")?.values).toEqual([50_000_000, 80_000_000]);
+    expect(alpha.rows.find((r) => r.code === "LIAB_EQ")?.values).toEqual([50_000_000, 80_000_000]);
+    expect(alpha.rows.find((r) => r.code === "010")?.share).toBeCloseTo(15 / 80, 4);
+
+    // 1-уровневая расшифровка строки 010 (Счет 1000)
+    const row010 = alpha.rows.find((r) => r.code === "010");
+    expect(row010?.values).toEqual([10_000_000, 15_000_000]);
+    expect(row010?.breakdownKey).toBe("010");
+    expect(alpha.breakdowns["010"].items.map((x) => x.label)).toEqual([
+      "1010, Денежные средства в кассе",
+      "1030, Денежные средства на текущих банковских счетах"
+    ]);
+
+    // 2-уровневая расшифровка строки 011 (1100 -> 1111 -> контрагент)
+    const bd011 = alpha.breakdowns["011"];
+    expect(bd011.hasGroups).toBe(true);
+    expect(bd011.items[0].label).toContain("1111");
+    expect(bd011.items[0].children?.map((x) => x.label)).toEqual(["ТОО Партнёр Займ ALPHA"]);
+
+    // 3-уровневая расшифровка составной строки 016 (1210 + 1250 -> 1251 -> сотрудник), нулевой клиент отфильтрован
+    const row016 = alpha.rows.find((r) => r.code === "016");
+    expect(row016?.values).toEqual([25_000_000, 40_000_000]);
+    const bd016 = alpha.breakdowns["016"];
+    expect(bd016.hasGroups).toBe(true);
+    expect(bd016.items.map((x) => x.label)).toEqual([
+      "Счет 1210 Краткосрочная дебиторская покупателей и заказчиков",
+      "Счет 1250 Краткосрочная дебиторская задолженность работников"
+    ]);
+    expect(bd016.items[0].children?.map((x) => x.label)).toEqual(["ТОО Покупатель ALPHA"]);
+    expect(bd016.items[1].children?.[0].label).toContain("1251");
+    expect(bd016.items[1].children?.[0].children?.map((x) => x.label)).toEqual(["Сотрудник Подотчёт ALPHA"]);
+
+    // Одиночная строка ОС (121) без дочерних не получает пустую расшифровку
+    const row121 = alpha.rows.find((r) => r.code === "121");
+    expect(row121?.values).toEqual([10_000_000, 15_000_000]);
+    expect(row121?.breakdownKey).toBeUndefined();
+
+    // Пустая скрытая строка 014 помечена isEmpty
+    const row014 = alpha.rows.find((r) => r.code === "014");
+    expect(row014?.isEmpty).toBe(true);
+
+    // Строка 414 (5600 + 5700 -> закрытый результат 5700 + незакрытые счета классов 6 и 7 -> 6010, 7010)
+    const bd414 = alpha.breakdowns["414"];
+    expect(bd414.items.map((x) => x.label)).toEqual([
+      "5600, Нераспределенная прибыль непокрытый убыток",
+      "5700, Итоговая прибыль итоговый убыток"
+    ]);
+    const ch5700 = bd414.items[1].children ?? [];
+    expect(ch5700.map((x) => [x.label, x.values[1]])).toEqual([
+      ["Закрытый результат на счёте 5700", -3_000_000],
+      ["Незакрытые счета доходов и расходов (классы 6 и 7), не закрытые на 5710", 8_000_000]
+    ]);
+    expect(ch5700[1].children?.map((x) => x.label)).toEqual([
+      "6010, Доходы от реализации",
+      "7010, Себестоимость реализованной продукции и услуг"
+    ]);
+
+    // Вторая компания с отрицательным капиталом
+    expect(beta.id).toBe("beta");
+    expect(beta.isBalanced).toBe(true);
+    expect(beta.rows.find((r) => r.code === "500")?.values).toEqual([5_000_000, -5_000_000]);
   });
 });
 
@@ -617,6 +694,81 @@ describe("браузерная проверка ОПиУ (fin-reports.html) и �
       expect(await page.locator("#fr-company-banner .fr-company-title").textContent()).toBe("ТОО Тест-Альфа");
       expect(await page.locator("#fr-opiu .fr-note").textContent()).toContain("кредитовый оборот");
 
+      await page.setViewportSize({ width: 375, height: 812 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      expect(errors).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  }, 30_000);
+
+  it("Фин. отчёты: переключатель «ОПиУ / Баланс», баланс по компаниям без общего, 3-уровневое раскрытие, «Раскрыть всё» и поиск", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pult-fr-balance-browser-"));
+    const { reports, balances } = await parseFinReportsExcelAll(opiuWithBalanceBuf);
+    const html = renderFinReportsHtml({
+      asOfDate: "2026-12-07",
+      generatedAt: "2026-12-07 17:00",
+      opiu: { report: reports[0], reports, balances, file: { id: "1", name: "ФО Баланс.xlsx", uploadedAt: "2026-12-07T17:00:00+05:00" } }
+    });
+    const filePath = path.join(dir, "fin-reports-balance.html");
+    fs.writeFileSync(filePath, html, "utf8");
+
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      await page.goto(`file://${filePath.replace(/\\/g, "/")}`);
+
+      // Виден переключатель «ОПиУ / Баланс»; по умолчанию открыт «ОПиУ конс.»
+      expect(await page.locator('button[data-fr-report="opiu"]').getAttribute("aria-pressed")).toBe("true");
+      expect(await page.locator('button[data-fr-report="balance"]').getAttribute("aria-pressed")).toBe("false");
+      expect(await page.locator("#fr-company-banner .fr-company-title").textContent()).toBe("ОПиУ конс.");
+
+      // Переключаемся на «Баланс»: показываются только компании (без консолидированного), открыта первая компания
+      await page.locator('button[data-fr-report="balance"]').click();
+      expect(await page.locator("#fr-companies button[data-fr-company]").allTextContents()).toEqual([
+        "ТОО Тест-Альфа",
+        "ТОО Тест-Бета.kz"
+      ]);
+      expect(await page.locator("#fr-company-banner .fr-company-title").textContent()).toBe("ТОО Тест-Альфа");
+      expect(await page.locator("#fr-company-banner").textContent()).toContain("Баланс сходится");
+      expect(await page.locator("#fr-summary .fr-tile").count()).toBe(4);
+
+      // Пустая строка 014 скрыта по умолчанию, появляется по кнопке «Показать нулевые строки»
+      expect(await page.locator("#fr-balance").textContent()).not.toContain("Краткосрочные производные");
+      await page.locator("#frToggleEmpty").click();
+      expect(await page.locator("#fr-balance").textContent()).toContain("Краткосрочные производные");
+      await page.locator("#frToggleEmpty").click();
+
+      // 3-уровневое раскрытие строки 016 -> Счет 1250 -> 1251 -> Сотрудник Подотчёт ALPHA
+      await page.locator('button[data-sec-toggle="016"]').click();
+      expect((await page.locator("tr.fr-lvl1").allTextContents()).join(" | ")).toContain("Счет 1250");
+      await page.locator('button[data-group-toggle="016::1"]').click();
+      expect((await page.locator("tr.fr-lvl2").allTextContents()).join(" | ")).toContain("1251");
+      await page.locator('button[data-group-toggle="016::1::0"]').click();
+      expect((await page.locator("tr.fr-lvl3").allTextContents()).join(" | ")).toContain("Сотрудник Подотчёт ALPHA");
+
+      // Поиск внутри расшифровки 016 авто-раскрывает нужную ветку до 3-го уровня
+      await page.locator('input[data-bd-search="016"]').fill("Сотрудник Подотчёт");
+      expect((await page.locator("tr.fr-lvl3").allTextContents()).join(" | ")).toContain("Сотрудник Подотчёт ALPHA");
+
+      // Кнопка «Раскрыть всё» раскрывает расшифровки всех строк
+      await page.locator("#frExpandAll").click();
+      expect((await page.locator("#fr-balance").textContent())!).toContain("1010, Денежные средства в кассе");
+      expect((await page.locator("#fr-balance").textContent())!).toContain("ТОО Поставщик ALPHA");
+
+      // Переключение на вторую компанию (отрицательный капитал подсвечен is-bad)
+      await page.locator('button[data-fr-company="beta"]').click();
+      expect(await page.locator("#fr-company-banner .fr-company-title").textContent()).toBe("ТОО Тест-Бета.kz");
+      expect(await page.locator("#fr-summary .fr-tile.is-bad").count()).toBeGreaterThanOrEqual(1);
+
+      // Возврат в ОПиУ сохраняет выбранную компанию («ТОО Тест-Бета.kz»)
+      await page.locator('button[data-fr-report="opiu"]').click();
+      expect(await page.locator("#fr-company-banner .fr-company-title").textContent()).toBe("ТОО Тест-Бета.kz");
+
+      // Мобильный 375px в режиме Баланса без переполнения
+      await page.locator('button[data-fr-report="balance"]').click();
       await page.setViewportSize({ width: 375, height: 812 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       expect(errors).toEqual([]);

@@ -1,5 +1,37 @@
 /* Страница «Фин. отчёты» (fin-reports.html): подключается после pult.css и fin.css */
 
+.fr-report-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  margin: 0 0 12px;
+}
+.fr-report-tabs .chips { margin: 0; gap: 6px; }
+.fr-report-tabs button {
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.fr-bal-status {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font: 500 11px/1.5 var(--mono);
+}
+.fr-bal-status.is-ok {
+  color: #166534;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+}
+.fr-bal-status.is-warn {
+  color: var(--warn-ink);
+  background: var(--warn-t);
+  border: 1px solid #fde68a;
+}
+
 .fr-companies {
   margin: 0 0 18px;
   padding: 14px 16px;
@@ -189,7 +221,26 @@
   font-weight: 500;
 }
 
-/* Строки ОПиУ */
+/* Строки ОПиУ и Баланса */
+.fr-row.is-section td {
+  background: var(--ink);
+  color: var(--sheet);
+  font: 600 11px/1.3 var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+.fr-row.is-section td:first-child { background: var(--ink); color: var(--sheet); }
+.fr-row.is-subsection td {
+  background: var(--paper);
+  color: var(--ink-2);
+  font: 600 12px/1.3 var(--display);
+  padding-top: 9px;
+  padding-bottom: 9px;
+  border-top: 1px solid var(--rule-2);
+}
+.fr-row.is-subsection td:first-child { background: var(--paper); }
 .fr-row.is-bold td {
   background: var(--paper);
   font-weight: 500;
@@ -197,6 +248,14 @@
 }
 .fr-row.is-bold td:first-child { background: var(--paper); }
 .fr-row.is-bold td.num { font-weight: 500; }
+.fr-row.is-total td {
+  background: #eef2f6;
+  font-weight: 600;
+  border-top: 2px solid var(--ink-3);
+  border-bottom: 2px solid var(--rule-2);
+}
+.fr-row.is-total td:first-child { background: #eef2f6; }
+.fr-row.is-total td.num { font-weight: 600; }
 .fr-row.is-pct td {
   padding-top: 7px;
   padding-bottom: 7px;
@@ -303,7 +362,7 @@
 .fr-lvl1.is-group:hover td,
 .fr-lvl1.is-group:hover td:first-child { background: #f1f5f9; }
 
-/* Уровень 2 расшифровки (контрагенты / сотрудники под жирной статьёй) */
+/* Уровень 2 расшифровки (контрагенты / сотрудники под жирной статьёй или субсчета баланса) */
 .fr-lvl2 td {
   padding-top: 6px;
   padding-bottom: 6px;
@@ -317,6 +376,25 @@
   box-shadow: inset 3px 0 0 var(--ink-3);
 }
 .fr-lvl2 td.num { font-size: 12px; color: var(--ink-2); }
+.fr-lvl2.is-group td:first-child,
+.fr-lvl2.is-group td.num { font-weight: 500; color: var(--ink); }
+.fr-lvl2.is-group:hover td,
+.fr-lvl2.is-group:hover td:first-child { background: #eef2f6; }
+
+/* Уровень 3 расшифровки (контрагенты / сотрудники под субсчётом баланса) */
+.fr-lvl3 td {
+  padding-top: 5px;
+  padding-bottom: 5px;
+  background: #f1f5f9;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.fr-lvl3 td:first-child {
+  background: #f1f5f9;
+  padding-left: 78px;
+  box-shadow: inset 3px 0 0 var(--ink-2);
+}
+.fr-lvl3 td.num { font-size: 11.5px; color: var(--ink-2); }
 
 .fr-bd-more td {
   background: #fbfcfd;
@@ -341,6 +419,7 @@
   .fr-table th, .fr-table td { padding: 8px 10px; }
   .fr-lvl1 td:first-child { padding-left: 22px; }
   .fr-lvl2 td:first-child { padding-left: 38px; }
+  .fr-lvl3 td:first-child { padding-left: 52px; }
   .fr-bd-bar td { padding-left: 18px; }
 }
 @media (max-width: 480px) {
