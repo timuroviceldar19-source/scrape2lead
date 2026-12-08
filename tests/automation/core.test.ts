@@ -30,6 +30,17 @@ describe("automation core", () => {
       { year: 2027, months: [1, 2, 3, 4] }
     ]);
   });
+  it("includes previous months when lookbackMonths is configured", () => {
+    expect(computeRollingPeriod(new Date(2026, 11, 8), 6, 1)).toEqual([
+      { year: 2026, months: [11, 12] },
+      { year: 2027, months: [1, 2, 3, 4, 5] }
+    ]);
+    expect(computeRollingPeriod(new Date(2027, 0, 5), 6, 1)).toEqual([
+      { year: 2026, months: [12] },
+      { year: 2027, months: [1, 2, 3, 4, 5, 6] }
+    ]);
+    expect(() => computeRollingPeriod(new Date(2026, 11, 8), 6, -1)).toThrow(/lookbackMonths/);
+  });
   it("detects mojibake but accepts Cyrillic", () => {
     expect(hasBrokenEncoding(["РєРѕРјРїСЊСЋС‚РµСЂ"])).toBe(true);
     expect(hasBrokenEncoding(["компьютер", "Опубликован"])).toBe(false);

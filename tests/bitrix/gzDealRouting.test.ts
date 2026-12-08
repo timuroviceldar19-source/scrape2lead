@@ -94,6 +94,14 @@ describe("shipped multimedia systems routing", () => {
     }
   });
 
+  it("keeps educational equipment kit plans in the default pipeline", () => {
+    expect(resolveGzRoute({
+      truCode: "329959.900.000019",
+      keyword: "Комплект учебного оборудования",
+      itemName: "Комплект учебного оборудования"
+    }, routing)).toEqual(DEFAULT_ROUTE);
+  });
+
   it("does not route by the 11/13 suffix: PC codes 262013.000.000011/13 end the same way", () => {
     // Правило «суффиксы 11 и 13 → воронка ИП» забрало бы и компьютеры, поэтому его нет.
     expect(routing.rules.flatMap((rule) => rule.enstruSuffixes ?? [])).not.toContain(11);

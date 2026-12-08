@@ -77,6 +77,13 @@ describe("loadGzPlansConfig", () => {
     expect(loadGzPlansConfig("config/gz-plans.pk.json").keywords).not.toContain("Система мультимедийная");
   });
 
+  it("searches the daily plans for educational equipment kits, but leaves them out of the PK plans", () => {
+    const daily = loadGzPlansConfig("config/gz-plans.json");
+    expect(daily.keywords).toContain("Комплект учебного оборудования");
+    expect(daily.excludeKeywords.some((stop) => "комплект учебного оборудования".includes(stop.toLowerCase()))).toBe(false);
+    expect(loadGzPlansConfig("config/gz-plans.pk.json").keywords).not.toContain("Комплект учебного оборудования");
+  });
+
   it("reads both daily plan searches from zakup.gov.kz", () => {
     // С 13.11.2026 реестр планов procurement.gov.kz не пополняется, новые пункты есть только на zakup.gov.kz.
     expect(loadGzPlansConfig("config/gz-plans.json").source).toBe("zakup");

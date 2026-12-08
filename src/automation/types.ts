@@ -78,6 +78,8 @@ export interface AutomationConfig {
   /** Collector config for the `f3-b2b` workflow. Unused by the GZ workflows. */
   procurementConfig: string;
   periodMonths: number;
+  /** How many months before the current month to include in the rolling window (e.g. 1 catches late-approved plans). */
+  lookbackMonths?: number;
   approvalLimit: number | null;
 }
 

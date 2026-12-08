@@ -84,7 +84,9 @@ describe("shipped GZ quantity rules: classification", () => {
     expect(ruleOf("Комплект оборудования для компьютерного класса")).toBeNull();
     expect(ruleOf("Стол компьютерный")).toBeNull();
     expect(ruleOf("Радар-процессор RP-4.2")).toBeNull();
-    expect(ruleOf("Комплект учебного оборудования")).toBeNull();
+    expect(ruleOf("Комплект учебного оборудования")).toBe("panels");
+    expect(ruleOf("Комплект учебного оборудования (типовой компьютерный)", "329959.900.000019")).toBe("panels");
+    expect(check("Комплект учебного оборудования", "1", "329959.900.000019")).toMatchObject({ allowed: true, ruleName: "panels", reason: null });
   });
 
   it("treats monitors by ENSTRU code or by a name that starts with «Монитор»", () => {
