@@ -357,12 +357,12 @@ describe("страница «Финансы»", () => {
     } finally { await page.close(); }
   });
 
-  it("старый отчёт помечается, текст из файла экранируется", async () => {
+  it("старый отчёт не показывает предупреждение о старости, текст из файла экранируется", async () => {
     const v = view({ debtors: [{ name: '<img src=x onerror="window.hacked=1">', company: 0, amount: 1, date: "2026-11-01" }] });
     v.report!.dataDate = "2026-11-10";
     const { page, errors } = await open(renderFinanceHtml(payload(v)), 1440);
     try {
-      expect(await text(page, "#tab-fin > .note-warn")).toMatch(/Отчёт старый: данные на 10\.11/);
+      expect(await page.locator("#tab-fin > .note-warn").count()).toBe(0);
       expect(await page.evaluate(() => (window as unknown as { hacked?: number }).hacked)).toBeUndefined();
       expect(await page.locator("#f-debtors img").count()).toBe(0);
       expect(errors).toEqual([]);

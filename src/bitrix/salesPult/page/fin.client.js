@@ -980,10 +980,8 @@
       return;
     }
     blockNo = 0;
-    const stale = today && daysBetween(R.dataDate, today) > 3;
     let s = "";
     if (F.notice) s += `<div class="note-warn">${esc(F.notice)}</div>`;
-    if (stale) s += `<div class="note-warn">Отчёт старый: данные на ${ddmm(R.dataDate)}. Свежего файла в чате нет.</div>`;
     s += warningsBlock() + overview();
     s += `<section class="block" id="f-debtors">${debtorsBlock()}</section>`;
     s += payments() + stockBlock() + pnl() + realizationBlock() + cashBlock() + incomingBlock() + balanceBlock();
