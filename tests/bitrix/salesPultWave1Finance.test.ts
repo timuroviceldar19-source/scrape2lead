@@ -58,7 +58,7 @@ describe("Финансы (волна 1): дефицит и фильтры воз
   for (const width of [1440, 375]) {
     it(`контраст предупреждения о дефиците >= 4.5:1 и читаемость без переполнения на ${width} px`, async () => {
       const v = buildView(AGE_TEST_DEBTORS, 3);
-      v.report!.dataDate = "2026-11-10"; // дополнительно проверяем .note-warn о старом отчёте
+      v.notice = "Не удалось прочитать папку чата, показан последний сохранённый отчёт."; // дополнительно проверяем контраст .note-warn
       const { page, errors } = await open(renderFinanceHtml(makePayload(v)), width);
       try {
         await page.locator("#debtMainBox summary").click();
