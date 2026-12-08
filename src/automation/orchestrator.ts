@@ -31,7 +31,7 @@ export async function prepareAutomationRun(config: AutomationConfig, deps: Autom
   };
   save(manifestPath, manifest);
   const log = (message: string) => fs.appendFileSync(path.join(runDir, "run.log"), `${new Date().toISOString()} ${message}\n`);
-  const periods = computeRollingPeriod(now, config.periodMonths);
+  const periods = computeRollingPeriod(now, config.periodMonths, config.lookbackMonths ?? 0);
   const includeLots = config.workflow === "plans-and-lots";
   try {
     if (config.workflow === "f3-b2b") {

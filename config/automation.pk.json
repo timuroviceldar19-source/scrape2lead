@@ -6,5 +6,6 @@
   "staleLockMinutes": 180,
   "plansConfig": "config/gz-plans.pk.json",
   "periodMonths": 6,
+  "lookbackMonths": 1,
   "approvalLimit": null
 }

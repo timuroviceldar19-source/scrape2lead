@@ -428,4 +428,14 @@ describe("automation manifest compatibility",()=>{
     await expect(pushAutomationRun(config(runs),prepared.runId,d)).rejects.toThrow(/lots artifact is missing/);
     expect(d.applyPlans).not.toHaveBeenCalled();
   });
+
+  it("threads lookbackMonths into the rolling plan periods",async()=>{
+    const runs=root(), d=deps();
+    const prepared=await prepareAutomationRun({ ...config(runs, "plans-only"), lookbackMonths: 1 }, d, new Date(2026, 11, 8, 10, 0, 0));
+    expect(prepared.status).toBe("ready");
+    expect(d.exportPlans).toHaveBeenCalledWith("plans.json", expect.any(String), [
+      { year: 2026, months: [11, 12] },
+      { year: 2027, months: [1, 2, 3, 4, 5] }
+    ]);
+  });
 });

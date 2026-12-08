@@ -14,6 +14,7 @@ const AutomationConfigSchema = z.object({
   lotsConfig: z.string().min(1).default("config/gz-lots-computers.json"),
   procurementConfig: z.string().min(1).default("config/procurement-sources.json"),
   periodMonths: z.number().int().min(1).max(24).default(6),
+  lookbackMonths: z.number().int().min(0).max(12).default(0),
   approvalLimit: z.number().int().positive().nullable().default(null)
 });
 

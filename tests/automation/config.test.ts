@@ -21,6 +21,7 @@ describe("automation workflow config", () => {
     const config = loadAutomationConfig("config/automation.json");
     expect(config.workflow).toBe("plans-and-lots");
     expect(config.runsDir).toBe("runs");
+    expect(config.lookbackMonths).toBe(1);
   });
 
   it("loads the PK config as a plans-only workflow over the PK plans collector", () => {
@@ -28,6 +29,7 @@ describe("automation workflow config", () => {
     expect(config.workflow).toBe("plans-only");
     expect(config.plansConfig).toBe("config/gz-plans.pk.json");
     expect(config.runsDir).toBe("runs/pk");
+    expect(config.lookbackMonths).toBe(1);
   });
 
   it("shares one prepare lock so the daily and PK tasks never collect at once", () => {

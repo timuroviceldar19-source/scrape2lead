@@ -6,5 +6,6 @@
   "plansConfig": "config/gz-plans.json",
   "lotsConfig": "config/gz-lots-computers.json",
   "periodMonths": 6,
+  "lookbackMonths": 1,
   "approvalLimit": null
 }

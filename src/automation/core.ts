@@ -8,10 +8,11 @@ export function createRunId(now = new Date()): string {
   return `${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}${p(now.getSeconds())}`;
 }
 
-export function computeRollingPeriod(now: Date, count: number): RollingPeriod[] {
+export function computeRollingPeriod(now: Date, count: number, lookbackMonths = 0): RollingPeriod[] {
   if (!Number.isInteger(count) || count < 1) throw new Error("periodMonths must be a positive integer");
+  if (!Number.isInteger(lookbackMonths) || lookbackMonths < 0) throw new Error("lookbackMonths must be a non-negative integer");
   const grouped = new Map<number, number[]>();
-  for (let offset = 0; offset < count; offset++) {
+  for (let offset = -lookbackMonths; offset < count; offset++) {
     const date = new Date(now.getFullYear(), now.getMonth() + offset, 1);
     const months = grouped.get(date.getFullYear()) ?? [];
     months.push(date.getMonth() + 1); grouped.set(date.getFullYear(), months);
