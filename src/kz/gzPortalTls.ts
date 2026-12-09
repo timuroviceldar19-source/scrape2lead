@@ -27,7 +27,36 @@ export function gzPortalChromiumArgs(pins: readonly string[] = GZ_PORTAL_PINNED_
   return valid.length ? [`--ignore-certificate-errors-spki-list=${valid.join(",")}`] : [];
 }
 
-/** Параметры запуска браузера для страниц портала: свои аргументы сохраняются, ключ портала добавляется. */
-export function gzPortalLaunchOptions(options: LaunchOptions = {}): LaunchOptions {
-  return { ...options, args: [...(options.args ?? []), ...gzPortalChromiumArgs()] };
+const GZ_PORTAL_PROXY_BYPASS = "<-loopback>;*.bitrix24.kz;ows.goszakup.gov.kz;zakup.gov.kz;api.anthropic.com";
+const GZ_PORTAL_PROXY_PROTOCOLS = new Set(["http:", "https:", "socks5:"]);
+
+function resolvePortalProxyOption(env: NodeJS.ProcessEnv = process.env): LaunchOptions["proxy"] | undefined {
+  const raw = env.GZ_PORTAL_PROXY?.trim();
+  if (!raw) return undefined;
+  try {
+    const parsed = new URL(raw);
+    if (!GZ_PORTAL_PROXY_PROTOCOLS.has(parsed.protocol) || !parsed.hostname) return undefined;
+    const server = `${parsed.protocol}//${parsed.hostname}${parsed.port ? `:${parsed.port}` : ""}`;
+    return {
+      server,
+      bypass: GZ_PORTAL_PROXY_BYPASS,
+      ...(parsed.username ? { username: decodeURIComponent(parsed.username) } : {}),
+      ...(parsed.password ? { password: decodeURIComponent(parsed.password) } : {})
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Параметры запуска браузера для страниц портала: свои аргументы сохраняются, ключ портала и опциональный прокси добавляются. */
+export function gzPortalLaunchOptions(
+  options: LaunchOptions = {},
+  env: NodeJS.ProcessEnv = process.env
+): LaunchOptions {
+  const proxy = options.proxy ?? resolvePortalProxyOption(env);
+  return {
+    ...options,
+    ...(proxy ? { proxy } : {}),
+    args: [...(options.args ?? []), ...gzPortalChromiumArgs()]
+  };
 }

@@ -40,6 +40,8 @@ on:
         required: true
       GOSZAKUP_TOKEN:
         required: false
+      GZ_PROXY_URL:
+        required: false
 
 jobs:
   run:
@@ -61,6 +63,7 @@ jobs:
       GZ_PORTAL_MACHINE: ${{ inputs.machine }}
       BITRIX24_WEBHOOK_URL: ${{ secrets.BITRIX24_WEBHOOK_URL }}
       GOSZAKUP_TOKEN: ${{ secrets.GOSZAKUP_TOKEN }}
+      GZ_PROXY_URL: ${{ secrets.GZ_PROXY_URL }}
 
     steps:
       - uses: actions/checkout@v4
@@ -114,6 +117,7 @@ jobs:
         id: collect
         env:
           GZ_PORTAL_HANDOFF: ${{ inputs.machine < 3 && '1' || '0' }}
+          GZ_FREE_PROXY_FALLBACK: ${{ inputs.machine == 3 && '1' || '0' }}
           GZ_SIMULATE_PORTAL_BLOCK: ${{ inputs.machine <= inputs.simulate-portal-block && '1' || '0' }}
           NODE_EXTRA_CA_CERTS: ${{ github.workspace }}/certs/rapidssl-tls-rsa-ca-g1.crt
         run: |

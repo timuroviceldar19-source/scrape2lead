@@ -203,4 +203,12 @@ describe("GZ machine handoff chain", () => {
     expect(daily).toContain("fromJSON(inputs.simulate_portal_block || '0')");
     expect(readWorkflow("gz-automation-machine.yml")).toContain("inputs.machine <= inputs.simulate-portal-block");
   });
+  it("enables free KZ proxy fallback on machine 3 and forwards optional GZ_PROXY_URL", () => {
+    const machine = readWorkflow("gz-automation-machine.yml");
+    expect(machine).toContain("GZ_FREE_PROXY_FALLBACK: ${{ inputs.machine == 3 && '1' || '0' }}");
+    expect(machine).toContain("GZ_PROXY_URL: ${{ secrets.GZ_PROXY_URL }}");
+    expect(readWorkflow("gz-automation.yml")).toContain("GZ_PROXY_URL: ${{ secrets.GZ_PROXY_URL }}");
+    expect(readWorkflow("gz-daily-main.yml")).toContain("GZ_PROXY_URL: ${{ secrets.GZ_PROXY_URL }}");
+    expect(readWorkflow("gz-daily-pk.yml")).toContain("GZ_PROXY_URL: ${{ secrets.GZ_PROXY_URL }}");
+  });
 });

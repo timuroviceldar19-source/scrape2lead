@@ -1,5 +1,6 @@
 import { buildPlanSearchUrl } from "./goszakupPlanHtmlParser.js";
 import { assertPortalResponse, assertPortalHtmlAvailable, isTransientNetworkError } from "./gzCollection.js";
+import { gzPortalFetch } from "./gzPortalProxy.js";
 
 interface ProbeDependencies {
   fetch?: typeof globalThis.fetch;
@@ -42,7 +43,7 @@ function tlsFailureReason(error: unknown): string | null {
 
 /** До 3 GET по 20 с (включая тело), две паузы по 10 с: максимум около 80 с. */
 export async function probeGzPortal(deps: ProbeDependencies = {}): Promise<PortalProbeResult> {
-  const fetch = deps.fetch ?? globalThis.fetch;
+  const fetch = deps.fetch ?? gzPortalFetch;
   const sleep = deps.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
   const now = deps.now ?? Date.now;
   const started = now();

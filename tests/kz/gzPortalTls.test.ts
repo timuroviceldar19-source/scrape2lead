@@ -15,8 +15,15 @@ describe("GZ portal certificate pin", () => {
     expect(gzPortalChromiumArgs()).toEqual(["--ignore-certificate-errors-spki-list=9RlsLxKR74pobuctfC2lt7f8FaL4ri1iZg4DflJ9mjI="]);
   });
   it("keeps the caller's launch options and arguments", () => {
-    expect(gzPortalLaunchOptions({ headless: false, slowMo: 50, args: ["--lang=ru-RU"] })).toEqual({
+    expect(gzPortalLaunchOptions({ headless: false, slowMo: 50, args: ["--lang=ru-RU"] }, {})).toEqual({
       headless: false, slowMo: 50, args: ["--lang=ru-RU", "--ignore-certificate-errors-spki-list=9RlsLxKR74pobuctfC2lt7f8FaL4ri1iZg4DflJ9mjI="]
+    });
+  });
+  it("attaches proxy with bypass rules when GZ_PORTAL_PROXY is configured", () => {
+    const opts = gzPortalLaunchOptions({ headless: true }, { GZ_PORTAL_PROXY: "http://127.0.0.1:45123" });
+    expect(opts.proxy).toEqual({
+      server: "http://127.0.0.1:45123",
+      bypass: "<-loopback>;*.bitrix24.kz;ows.goszakup.gov.kz;zakup.gov.kz;api.anthropic.com"
     });
   });
   it("rejects a pin that is not a base64 SHA-256 hash", () => {

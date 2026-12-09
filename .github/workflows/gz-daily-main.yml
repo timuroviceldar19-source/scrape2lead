@@ -75,3 +75,4 @@ jobs:
     secrets:
       BITRIX24_WEBHOOK_URL: ${{ secrets.BITRIX24_WEBHOOK_URL }}
       GOSZAKUP_TOKEN: ${{ secrets.GOSZAKUP_TOKEN }}
+      GZ_PROXY_URL: ${{ secrets.GZ_PROXY_URL }}

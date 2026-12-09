@@ -34,6 +34,52 @@ cd -- "$root" || exit 1
 # Отдельно от кэша manifests; ключ не позволяет принять состояние прошлого job/повтора.
 STATE="$LOG.portal-probe-state"
 STATE_KEY="${GITHUB_RUN_ID:-local}:${GITHUB_RUN_ATTEMPT:-1}${GZ_PORTAL_MACHINE:+:$GZ_PORTAL_MACHINE}"
+PROXY_PID=""
+PROXY_READY_FILE="$LOG.proxy-bridge-url"
+
+cleanup_proxy() {
+  if [ -n "$PROXY_PID" ]; then
+    kill "$PROXY_PID" 2>/dev/null || true
+    wait "$PROXY_PID" 2>/dev/null || true
+    PROXY_PID=""
+  fi
+  rm -f -- "$PROXY_READY_FILE"
+}
+trap cleanup_proxy EXIT INT TERM
+
+try_start_proxy_bridge() {
+  [ -n "${GZ_PORTAL_PROXY:-}" ] && return 0
+  if [ "${GZ_FREE_PROXY_FALLBACK:-0}" != "1" ] && [ -z "${GZ_PROXY_URL:-}" ]; then
+    return 1
+  fi
+  rm -f -- "$PROXY_READY_FILE"
+  printf '%s\n' 'portal proxy fallback: direct access unreachable, discovering KZ proxies...' >>"$LOG"
+  npx --no-install tsx "$root/scripts/gz-proxy-bridge.mts" --ready-file "$PROXY_READY_FILE" >>"$LOG" 2>&1 &
+  PROXY_PID=$!
+  waited=0
+  while [ "$waited" -lt 90 ]; do
+    if [ -s "$PROXY_READY_FILE" ]; then
+      proxy_url=$(head -n 1 "$PROXY_READY_FILE")
+      if [ -n "$proxy_url" ]; then
+        GZ_PORTAL_PROXY="$proxy_url"
+        export GZ_PORTAL_PROXY
+        printf 'portal proxy fallback: enabled (%s)\n' "$GZ_PORTAL_PROXY" >>"$LOG"
+        return 0
+      fi
+    fi
+    if ! kill -0 "$PROXY_PID" 2>/dev/null; then
+      wait "$PROXY_PID" 2>/dev/null || true
+      PROXY_PID=""
+      return 1
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  printf '%s\n' 'portal proxy fallback: bridge startup timed out' >>"$LOG"
+  cleanup_proxy
+  return 1
+}
+
 started=0
 printf '%s:probing\n' "$STATE_KEY" > "$STATE" || exit 1
 attempt=1
@@ -44,6 +90,12 @@ while :; do
   else
     npx --no-install tsx "$root/scripts/gz-portal-probe.mts" >>"$LOG" 2>&1
     probe_code=$?
+    if [ "$probe_code" -eq 75 ] && [ "${GZ_PORTAL_HANDOFF:-0}" != "1" ]; then
+      if try_start_proxy_bridge; then
+        npx --no-install tsx "$root/scripts/gz-portal-probe.mts" >>"$LOG" 2>&1
+        probe_code=$?
+      fi
+    fi
   fi
   if [ "$probe_code" -eq 75 ]; then
     if [ "${GZ_PORTAL_HANDOFF:-0}" = "1" ] && [ "$attempt" -eq 1 ] && [ "$started" -eq 0 ]; then
