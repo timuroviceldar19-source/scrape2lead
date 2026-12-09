@@ -91,6 +91,7 @@ jobs:
     secrets:
       BITRIX24_WEBHOOK_URL: ${{ secrets.BITRIX24_WEBHOOK_URL }}
       GOSZAKUP_TOKEN: ${{ secrets.GOSZAKUP_TOKEN }}
+      GZ_PROXY_URL: ${{ secrets.GZ_PROXY_URL }}
 
   # Итоги закупок по открытым сделкам: договор (с кем), статус плана. Пишет
   # менеджеру комментарий один раз на событие, этапы не двигает. Едет на том

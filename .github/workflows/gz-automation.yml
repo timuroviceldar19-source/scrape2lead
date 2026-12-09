@@ -32,6 +32,8 @@ on:
         required: true
       GOSZAKUP_TOKEN:
         required: false
+      GZ_PROXY_URL:
+        required: false
 
 # Раннеры эфемерные, поэтому runs/prepare.lock из конфига здесь ничего не
 # сериализует — файла на чистой машине никогда нет. Повторные прогоны ОДНОГО
@@ -59,6 +61,7 @@ jobs:
     secrets:
       BITRIX24_WEBHOOK_URL: ${{ secrets.BITRIX24_WEBHOOK_URL }}
       GOSZAKUP_TOKEN: ${{ secrets.GOSZAKUP_TOKEN }}
+      GZ_PROXY_URL: ${{ secrets.GZ_PROXY_URL }}
 
   machine-2:
     needs: machine-1
@@ -74,6 +77,7 @@ jobs:
     secrets:
       BITRIX24_WEBHOOK_URL: ${{ secrets.BITRIX24_WEBHOOK_URL }}
       GOSZAKUP_TOKEN: ${{ secrets.GOSZAKUP_TOKEN }}
+      GZ_PROXY_URL: ${{ secrets.GZ_PROXY_URL }}
 
   machine-3:
     needs: machine-2
@@ -89,6 +93,7 @@ jobs:
     secrets:
       BITRIX24_WEBHOOK_URL: ${{ secrets.BITRIX24_WEBHOOK_URL }}
       GOSZAKUP_TOKEN: ${{ secrets.GOSZAKUP_TOKEN }}
+      GZ_PROXY_URL: ${{ secrets.GZ_PROXY_URL }}
 
   collection-result:
     needs: [machine-1, machine-2, machine-3]

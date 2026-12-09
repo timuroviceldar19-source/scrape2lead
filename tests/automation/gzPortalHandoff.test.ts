@@ -89,4 +89,34 @@ describe.skipIf(process.platform === "win32")("scheduler runner handoff (posix)"
     expect(r.code).toBe(1); expect(r.calls).toBe(3);
     expect(r.state).toMatch(/:started\n$/); expect(r.log).not.toContain("сбор передан");
   });
+  it("starts the local proxy bridge when direct probe is unreachable and GZ_FREE_PROXY_FALLBACK=1", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "s2l-proxy-fallback-sh-")); dirs.push(dir);
+    const scripts = path.join(dir, "scripts"); fs.mkdirSync(scripts);
+    fs.copyFileSync("scripts/run-automation-with-retry.sh", path.join(scripts, "run-automation-with-retry.sh"));
+    fs.writeFileSync(path.join(scripts, "run-automation.sh"), `#!/bin/sh
+echo "PROXY=$GZ_PORTAL_PROXY" > "${dir}/seen-proxy"
+echo 'scheduler automation:run status=pushed exit=0' >> "$2"
+`);
+    fs.writeFileSync(path.join(dir, "npx"), `#!/bin/sh
+case "$*" in
+  *gz-proxy-bridge.mts*)
+    while [ "$#" -gt 0 ]; do
+      if [ "$1" = "--ready-file" ]; then shift; echo "http://127.0.0.1:41234" > "$1"; fi
+      shift
+    done
+    sleep 30
+    exit 0
+    ;;
+  *)
+    if [ -n "$GZ_PORTAL_PROXY" ]; then echo '${PROBE_OK}'; exit 0; fi
+    echo '${PROBE_FAILURE}'; exit 75
+    ;;
+esac
+`, { mode: 0o755 });
+    const logPath = path.join(dir, "scheduler.log"); fs.writeFileSync(logPath, "");
+    const env = { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH ?? ""}`, RETRY_PAUSE_SECONDS: "0", GZ_FREE_PROXY_FALLBACK: "1", GZ_PORTAL_HANDOFF: "0" };
+    await execFileAsync("sh", [path.join(scripts, "run-automation-with-retry.sh"), "config/automation.json", logPath], { env });
+    expect(fs.readFileSync(path.join(dir, "seen-proxy"), "utf8").trim()).toBe("PROXY=http://127.0.0.1:41234");
+    expect(fs.readFileSync(logPath, "utf8")).toContain("portal proxy fallback: enabled (http://127.0.0.1:41234)");
+  });
 });

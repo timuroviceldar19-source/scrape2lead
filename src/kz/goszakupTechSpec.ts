@@ -20,6 +20,7 @@
  */
 
 import { GZ_PORTAL_ORIGIN } from "./goszakupOrigin.js";
+import { gzPortalFetch } from "./gzPortalProxy.js";
 
 const GOSZAKUP_ORIGIN = GZ_PORTAL_ORIGIN;
 const USER_AGENT =
@@ -109,7 +110,7 @@ export async function fetchTechSpecs(annoId: string): Promise<TechSpecResult> {
 
 /** Downloads a spec PDF, validating it is actually a PDF and within size bounds. */
 export async function downloadPdf(url: string, maxBytes = 25 * 1024 * 1024): Promise<Buffer> {
-  const response = await fetch(url, { headers: { "User-Agent": USER_AGENT, Accept: "application/pdf,*/*" } });
+  const response = await gzPortalFetch(url, { headers: { "User-Agent": USER_AGENT, Accept: "application/pdf,*/*" } });
   if (!response.ok) throw new Error(`download HTTP ${response.status} for ${url}`);
 
   const buffer = Buffer.from(await response.arrayBuffer());
@@ -132,7 +133,7 @@ export function extractAnnounceId(announceUrl: string): string | null {
 }
 
 async function fetchText(url: string): Promise<string> {
-  const response = await fetch(url, {
+  const response = await gzPortalFetch(url, {
     headers: {
       "User-Agent": USER_AGENT,
       Accept: "text/html,application/xhtml+xml,*/*",
