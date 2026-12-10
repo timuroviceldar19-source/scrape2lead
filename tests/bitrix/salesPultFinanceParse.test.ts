@@ -81,6 +81,47 @@ describe("финансы: разбор ежедневного отчёта", () 
     expect(r.stock).toHaveLength(2);
   });
 
+  it("материальная ведомость с шапкой групп в 3-й строке и диапазоном дат (формат 08.12.2026) разбирается полностью", () => {
+    const r = parseFinanceWorkbook(financeWorkbook({ stockSheets: true, stockHeaderGap: true }));
+    expect(r.warnings).toEqual([]);
+    expect(r.stock?.map((s) => s.company)).toEqual(["Бета", "Альфа"]);
+    const [beta, alpha] = r.stock!;
+    expect(alpha).toMatchObject({
+      company: "Альфа",
+      period: "01.12.2026 - 07.12.2026",
+      hasMoves: true,
+      total: { start: 805_250, in: 600_000, out: 450_000, end: 955_250 }
+    });
+    expect(alpha.warehouses.map((w) => [w.name, w.items.length, w.sums.end])).toEqual([
+      ["Склад Один", 3, 805_250],
+      ["Склад Два", 1, 150_000]
+    ]);
+    expect(alpha.warehouses[0].items[0]).toEqual({
+      name: "Ноутбук Тест 15",
+      startQty: 2,
+      startSum: 400_000,
+      inQty: 3,
+      inSum: 600_000,
+      outQty: 1,
+      outSum: 200_000,
+      endQty: 4,
+      endSum: 800_000
+    });
+    expect(beta).toEqual({
+      company: "Бета",
+      period: "01.12.2026 - 07.12.2026",
+      hasMoves: false,
+      warehouses: [
+        {
+          name: "Витрина",
+          sums: { start: 100_000, end: 200_000 },
+          items: [{ name: "Ноутбук Демо", startQty: 1, startSum: 100_000, endQty: 2, endSum: 200_000 }]
+        }
+      ],
+      total: { start: 100_000, end: 200_000 }
+    });
+  });
+
   it("поступления: плательщики в колонках, компании в строках", () => {
     const r = parseFinanceWorkbook(financeWorkbook());
     expect(r.incoming).toEqual([
