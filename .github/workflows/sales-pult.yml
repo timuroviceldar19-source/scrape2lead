@@ -263,6 +263,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          BITRIX24_WEBHOOK_URL: ${{ secrets.BITRIX24_WEBHOOK_URL }}
           # Роли пульта «почта → роль»; без секрета проверка входа выключена (см. AGENTS.md).
           PULT_ROLES: ${{ secrets.PULT_ROLES }}
         run: |
@@ -291,12 +292,16 @@ jobs:
           check_access "https://f3-pult.pages.dev/reg"
           check_access "https://f3-pult.pages.dev/fin"
           check_access "https://f3-pult.pages.dev/fin-reports"
+          check_access "https://f3-pult.pages.dev/suppliers"
 
-          # 2. Подготовка и деплой. Страницы лежат в вариантах _r/<роль>/, их отдаёт по роли
-          # промежуточный код functions/_middleware.ts; выкладка из корня репозитория, чтобы
-          # wrangler нашёл папку functions.
+          # 2. Подготовка, синхронизация секрета для /api/deal-add-products и деплой.
+          # Страницы лежат в вариантах _r/<роль>/, их отдаёт по роли промежуточный код
+          # functions/_middleware.ts; выкладка из корня репозитория, чтобы wrangler нашёл functions.
           npx tsx scripts/pult-gate-config.mts exports/pult-gate/config.json
           npx tsx scripts/pult-variants.mts exports/sales-pult exports/sales-pult-deploy exports/pult-gate/config.json
+          if [ -n "${BITRIX24_WEBHOOK_URL:-}" ]; then
+            printf '%s' "$BITRIX24_WEBHOOK_URL" | npx wrangler pages secret put BITRIX24_WEBHOOK_URL --project-name f3-pult
+          fi
           DEPLOY_OUTPUT=$(npx wrangler pages deploy exports/sales-pult-deploy --project-name f3-pult)
           echo "$DEPLOY_OUTPUT"
 
@@ -305,6 +310,7 @@ jobs:
           check_access "https://f3-pult.pages.dev/reg"
           check_access "https://f3-pult.pages.dev/fin"
           check_access "https://f3-pult.pages.dev/fin-reports"
+          check_access "https://f3-pult.pages.dev/suppliers"
 
           # 4. Проверка Access ПОСЛЕ деплоя: URL деплоя из вывода wrangler
           DEPLOY_URL=$(echo "$DEPLOY_OUTPUT" | grep -Eo 'https://[a-zA-Z0-9.-]+\.pages\.dev' | grep -v '^https://f3-pult\.pages\.dev$' | head -n 1 || true)
@@ -313,4 +319,5 @@ jobs:
             check_access "$DEPLOY_URL/reg"
             check_access "$DEPLOY_URL/fin"
             check_access "$DEPLOY_URL/fin-reports"
+            check_access "$DEPLOY_URL/suppliers"
           fi
