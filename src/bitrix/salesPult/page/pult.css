@@ -48,7 +48,7 @@ a { color: inherit; }
   -webkit-backdrop-filter: saturate(1.6) blur(16px);
   border-bottom: 1px solid var(--rule-2);
 }
-.bar-in { max-width: 1360px; margin: 0 auto; padding: 0 var(--gutter); height: 64px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 16px; }
+.bar-in { max-width: 1360px; margin: 0 auto; padding: 0 var(--gutter); height: 64px; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 16px; }
 .mark { display: flex; align-items: center; gap: 12px; text-decoration: none; }
 .mark-box { width: 30px; height: 30px; background: var(--ink); color: #ffffff; border-radius: 7px; display: grid; place-items: center; font: 600 13px var(--mono); letter-spacing: -0.04em; }
 .mark-name { font-weight: 500; font-size: 16px; letter-spacing: -0.01em; }
@@ -383,9 +383,8 @@ body.tv .tv-cycle { display: block; }
 /* ==================== ТАБЫ, РЕЕСТР И РЫНОК ==================== */
 
 /* sections */
-.sections { display: flex; justify-content: center; gap: 2px; position: relative; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.sections::-webkit-scrollbar { display: none; }
-.sections a { padding: 20px 10px; font-size: 13.5px; color: var(--ink-3); text-decoration: none; transition: color .25s; white-space: nowrap; }
+.sections { display: flex; gap: 4px; position: relative; }
+.sections a { padding: 20px 14px; font-size: 14px; color: var(--ink-3); text-decoration: none; transition: color .25s; white-space: nowrap; }
 .sections a:hover { color: var(--ink); }
 .sections a[aria-current="page"] { color: var(--ink); font-weight: 500; }
 .sections .ind { position: absolute; bottom: -1px; height: 2px; background: var(--ink); transition: left .5s var(--ease), width .5s var(--ease); }
