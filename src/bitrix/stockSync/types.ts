@@ -62,6 +62,10 @@ export interface CatalogProduct {
   readonly price: number | null;
   readonly purchasingPrice: number | null;
   readonly sectionId: number | null;
+  /** Тип товара в Bitrix24: 1 = простой, 3 = товар с торговыми предложениями (SKU parent), 4 = вариация. */
+  readonly productType?: number;
+  /** ID элемента, по которому Bitrix24 ведёт складской учёт (для type=3 это ID вариации type=4 из инфоблока предложений). */
+  readonly stockElementId?: number;
 }
 
 export interface CatalogStoreProduct {

@@ -371,7 +371,7 @@ describe("Software Factory Holdout Scenarios (S1–S10) на Digital Twin Bitrix
 
     const plan = buildStockSyncPlan(renamedSnap, await twin.readState(25), TEST_CONFIG);
     expect(plan.productsToCreate).toHaveLength(0);
-    expect(plan.productsToRename).toEqual([{ skuKey: prodXml, productId: 950, newName: "Новое Название ПК Pro" }]);
+    expect(plan.productsToRename).toEqual([{ skuKey: "b24:950", productId: 950, newName: "Новое Название ПК Pro" }]);
 
     await applyStockSyncPlan(plan, twin, TEST_CONFIG, { dryRun: false });
     expect(twin.products).toHaveLength(1);
@@ -486,5 +486,62 @@ describe("Software Factory Holdout Scenarios (S1–S10) на Digital Twin Bitrix
     ]);
     const plan = buildStockSyncPlan(snap, await twin.readState(25), TEST_CONFIG);
     await expect(applyStockSyncPlan(plan, twin, TEST_CONFIG, { dryRun: false })).rejects.toThrow(/Складской учёт в Bitrix24 выключен/);
+  });
+
+  it("S11: старый 1С-товар с типом SKU-родитель (type=3) оприходуется по ID вариации (stockElementId, type=4)", async () => {
+    const twin = new DigitalTwinCatalogGateway({
+      products: [
+        {
+          id: 5255,
+          iblockId: 25,
+          name: "Камера 4K Тест",
+          active: true,
+          xmlId: "legacy-1c-uuid-5255",
+          measure: 9,
+          price: null,
+          purchasingPrice: null,
+          sectionId: 141,
+          productType: 3,
+          stockElementId: 11705
+        }
+      ]
+    });
+
+    const snap = makeSnapshot([
+      { company: "Альфа", warehouse: "Витрина", name: "Камера 4K Тест", code1c: "00001958", account: "1310", unit: "шт", unitCost: 41_964, endQty: 3, endSum: 125_892 }
+    ]);
+
+    const plan = buildStockSyncPlan(snap, await twin.readState(25), TEST_CONFIG);
+    expect(plan.productsToCreate).toHaveLength(0);
+    expect(plan.receiptLines[0].productId).toBe(11705);
+
+    const res = await applyStockSyncPlan(plan, twin, TEST_CONFIG, { dryRun: false });
+    expect(res.executed).toBe(true);
+    const storeId = res.createdStoreIds[0];
+    expect(twin.getStock(11705, storeId)).toBe(3);
+    expect(twin.documents[0].status).toBe("Y");
+
+    // Повторный запуск на тех же данных — 0 дельт (идемпотентность по offerId 11705!)
+    const plan2 = buildStockSyncPlan(snap, await twin.readState(25), TEST_CONFIG);
+    expect(plan2.receiptLines).toHaveLength(0);
+    expect(plan2.writeOffLines).toHaveLength(0);
+  });
+
+  it("две строки в Excel с разными 1С-кодами и одинаковым именем на одном складе суммируются и идемпотентны после создания", async () => {
+    const twin = new DigitalTwinCatalogGateway();
+    const snap = makeSnapshot([
+      { company: "Альфа", warehouse: "Основной склад", name: "Блок Питания 750W", code1c: "0000101", account: "1310", unit: "шт", unitCost: 30_000, endQty: 4, endSum: 120_000 },
+      { company: "Альфа", warehouse: "Основной склад", name: "Блок Питания 750W", code1c: "0000102", account: "1310", unit: "шт", unitCost: 30_000, endQty: 4, endSum: 120_000 }
+    ]);
+
+    const r1 = await applyStockSyncPlan(buildStockSyncPlan(snap, await twin.readState(25), TEST_CONFIG), twin, TEST_CONFIG, { dryRun: false });
+    const storeId = r1.createdStoreIds[0];
+    const prodId = r1.createdProductIds[0];
+    expect(twin.getStock(prodId, storeId)).toBe(8);
+
+    // Повторный прогон: обе строки резолвятся в b24:<prodId>, суммируются обратно в 8 -> 0 дельт!
+    const plan2 = buildStockSyncPlan(snap, await twin.readState(25), TEST_CONFIG);
+    expect(plan2.receiptLines).toHaveLength(0);
+    expect(plan2.writeOffLines).toHaveLength(0);
   });
 });

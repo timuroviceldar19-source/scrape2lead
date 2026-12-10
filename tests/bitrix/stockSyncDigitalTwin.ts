@@ -206,6 +206,19 @@ export class DigitalTwinCatalogGateway implements CatalogGateway {
       throw new BitrixApiError("Cannot conduct empty document", "EMPTY_DOCUMENT", 400);
     }
 
+    // Валидация типа товара: Bitrix24 запрещает проводить SKU-родителя (type=3) в документе —
+    // в документ должна попадать вариация (type=4 / stockElementId) или простой товар (type=1).
+    for (const el of doc.elements) {
+      const parentMatch = this.products.find((p) => p.id === el.elementId && p.productType === 3);
+      if (parentMatch) {
+        throw new BitrixApiError(
+          `Неверный тип товара #${el.elementId} (type=3) в документе складского учета`,
+          "INVALID_PRODUCT_TYPE",
+          400
+        );
+      }
+    }
+
     // Валидация списания: Bitrix24 запрещает списывать ниже активного резерва или в минус.
     if (doc.docType === "D") {
       for (const el of doc.elements) {

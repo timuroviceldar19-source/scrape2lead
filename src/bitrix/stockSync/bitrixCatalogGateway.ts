@@ -45,18 +45,20 @@ export class BitrixCatalogGateway implements CatalogGateway {
     }
   }
 
-  private async listProductsBatched(catalogId: number): Promise<CatalogProduct[]> {
-    // Читаем через crm.product.list пачками по 50 запросов в batch (~2500 товаров за 1 HTTP-вызов)
-    // чтобы не тратить 80 отдельных вызовов и заодно видеть текущие PRICE (Cost-Leak Guard).
-    const first = await this.client.call("crm.product.list", {
-      filter: { CATALOG_ID: catalogId },
-      select: ["ID", "NAME", "ACTIVE", "XML_ID", "MEASURE", "PRICE", "SECTION_ID"],
+  private async listCatalogProductsBatched(
+    iblockId: number,
+    select: readonly string[]
+  ): Promise<Record<string, unknown>[]> {
+    const first = (await this.client.call("catalog.product.list", {
+      filter: { iblockId },
+      select,
       start: 0
-    });
-    const firstRows = Array.isArray(first) ? (first as Record<string, unknown>[]) : [];
+    })) as Record<string, unknown>;
+    const firstRows = Array.isArray(first?.products) ? (first.products as Record<string, unknown>[]) : [];
     const all: Record<string, unknown>[] = [...firstRows];
 
     if (firstRows.length === PAGE_SIZE) {
+      const selectQuery = select.map((f) => `select[]=${encodeURIComponent(f)}`).join("&");
       let nextStart = PAGE_SIZE;
       while (true) {
         const cmd: Record<string, string> = {};
@@ -64,15 +66,14 @@ export class BitrixCatalogGateway implements CatalogGateway {
         for (let i = 0; i < BATCH_LIMIT; i++) {
           const off = nextStart + i * PAGE_SIZE;
           offsets.push(off);
-          cmd[`p${off}`] =
-            `crm.product.list?start=${off}&filter[CATALOG_ID]=${catalogId}` +
-            `&select[]=ID&select[]=NAME&select[]=ACTIVE&select[]=XML_ID&select[]=MEASURE&select[]=PRICE&select[]=SECTION_ID`;
+          cmd[`p${off}`] = `catalog.product.list?start=${off}&filter[iblockId]=${iblockId}&${selectQuery}`;
         }
         const batchRes = (await this.client.call("batch", { halt: 0, cmd })) as Record<string, unknown>;
         const results = (batchRes?.result ?? {}) as Record<string, unknown>;
         let reachedEnd = false;
         for (const off of offsets) {
-          const page = Array.isArray(results[`p${off}`]) ? (results[`p${off}`] as Record<string, unknown>[]) : [];
+          const slot = results[`p${off}`] as Record<string, unknown> | undefined;
+          const page = Array.isArray(slot?.products) ? (slot.products as Record<string, unknown>[]) : [];
           all.push(...page);
           if (page.length < PAGE_SIZE) {
             reachedEnd = true;
@@ -83,18 +84,72 @@ export class BitrixCatalogGateway implements CatalogGateway {
         nextStart += BATCH_LIMIT * PAGE_SIZE;
       }
     }
+    return all;
+  }
 
-    return all.map((p) => ({
-      id: Number(p.ID),
-      iblockId: catalogId,
-      name: String(p.NAME ?? ""),
-      active: String(p.ACTIVE ?? "Y") === "Y",
-      xmlId: p.XML_ID ? String(p.XML_ID) : null,
-      measure: toNum(p.MEASURE),
-      price: toNum(p.PRICE),
-      purchasingPrice: null,
-      sectionId: toNum(p.SECTION_ID)
-    }));
+  private async listProductsBatched(catalogId: number): Promise<CatalogProduct[]> {
+    // 1. Узнаём, есть ли у каталога инфоблок торговых предложений (SKU offers, например iblockId=27).
+    const catalogsRes = (await this.client.call("catalog.catalog.list", {
+      select: ["id", "iblockId", "productIblockId"]
+    })) as Record<string, unknown>;
+    const catalogs = Array.isArray(catalogsRes?.catalogs)
+      ? (catalogsRes.catalogs as Record<string, unknown>[])
+      : [];
+    const offerCatalog = catalogs.find((c) => Number(c.productIblockId) === catalogId);
+    const offerIblockId = offerCatalog ? Number(offerCatalog.iblockId) : null;
+
+    // 2. Вычитываем товары основного каталога с полем type (1 = простой, 3 = SKU parent).
+    const rawProducts = await this.listCatalogProductsBatched(catalogId, [
+      "id",
+      "iblockId",
+      "name",
+      "active",
+      "xmlId",
+      "measure",
+      "iblockSectionId",
+      "type"
+    ]);
+
+    // 3. Для товаров type=3 строим карту parentId -> offerId из инфоблока предложений.
+    const parentToOfferId = new Map<number, number>();
+    if (offerIblockId) {
+      const rawOffers = await this.listCatalogProductsBatched(offerIblockId, [
+        "id",
+        "iblockId",
+        "type",
+        "parentId"
+      ]);
+      for (const offer of rawOffers) {
+        const rawParent = offer.parentId as { value?: unknown } | string | number | null | undefined;
+        const parentId =
+          typeof rawParent === "object" && rawParent !== null
+            ? toNum(rawParent.value)
+            : toNum(rawParent);
+        const offerId = toNum(offer.id);
+        if (parentId && offerId && !parentToOfferId.has(parentId)) {
+          parentToOfferId.set(parentId, offerId);
+        }
+      }
+    }
+
+    return rawProducts.map((p) => {
+      const id = Number(p.id);
+      const productType = toNum(p.type) ?? 1;
+      const stockElementId = productType === 3 ? (parentToOfferId.get(id) ?? id) : id;
+      return {
+        id,
+        iblockId: catalogId,
+        name: String(p.name ?? ""),
+        active: String(p.active ?? "Y") === "Y",
+        xmlId: p.xmlId ? String(p.xmlId) : null,
+        measure: toNum(p.measure),
+        price: null,
+        purchasingPrice: null,
+        sectionId: toNum(p.iblockSectionId),
+        productType,
+        stockElementId
+      };
+    });
   }
 
   async readState(catalogId: number): Promise<CatalogSnapshotState> {

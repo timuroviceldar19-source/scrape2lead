@@ -177,7 +177,7 @@ function resolveRowSku(row: ExtractedStockRow, index: CatalogIndex): SkuResoluti
   if (codeXmlId) {
     const byCode = index.byXmlId.get(codeXmlId);
     if (byCode) {
-      return { skuKey: codeXmlId, existingProduct: byCode, ambiguous: false, xmlIdForCreate: codeXmlId, row };
+      return { skuKey: `b24:${byCode.id}`, existingProduct: byCode, ambiguous: false, xmlIdForCreate: codeXmlId, row };
     }
   }
 
@@ -266,7 +266,8 @@ export function buildStockSyncPlan(
     const storeId = resolvedStoreIds[storeKey] ?? null;
 
     if (res.existingProduct) {
-      resolvedProductIds[res.skuKey] = res.existingProduct.id;
+      const stockElementId = res.existingProduct.stockElementId ?? res.existingProduct.id;
+      resolvedProductIds[res.skuKey] = stockElementId;
       // Переименование в 1С при том же 1С-коде (S8)
       if (
         res.existingProduct.xmlId?.startsWith("pult-stock:code:") &&
@@ -293,6 +294,10 @@ export function buildStockSyncPlan(
     // Если товара ещё нет в Bitrix и его остаток 0 — карточку создавать не нужно
     if (!res.existingProduct && row.endQty <= 0) continue;
 
+    const effectiveProductId = res.existingProduct
+      ? (res.existingProduct.stockElementId ?? res.existingProduct.id)
+      : null;
+
     const pairKey = `${res.skuKey}@@${storeKey}`;
     const prev = targetByPair.get(pairKey);
     if (prev) {
@@ -300,7 +305,7 @@ export function buildStockSyncPlan(
     } else {
       targetByPair.set(pairKey, {
         skuKey: res.skuKey,
-        productId: res.existingProduct?.id ?? null,
+        productId: effectiveProductId,
         storeKey,
         storeId,
         qty: row.endQty,
