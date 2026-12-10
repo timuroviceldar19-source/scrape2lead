@@ -172,7 +172,7 @@ describe("роль РОП (полный пульт продаж без «Фин�
       try {
         expect(await p1.page.locator('a[href="./fin.html"]').count()).toBe(0);
         expect(await p1.page.locator('.sections a').evaluateAll((es) => es.map((e) => e.textContent!.trim())))
-          .toEqual(["Сегодня", "Радар", "Выручка", "Планы", "Рынок", "Конкуренты"]);
+          .toEqual(["Сегодня", "Радар", "Выручка", "Планы", "Рынок", "Конкуренты", "Поставщики"]);
         // Видит всех менеджеров команды и выбор «вся команда» активен
         expect(await p1.page.locator("#meSelect").isDisabled()).toBe(false);
         const pulseText = await p1.page.locator("#pulse").innerText();

@@ -169,7 +169,7 @@ describe("роль РТО (тендеры, планы, рынок, конкур�
         expect(await p.page.locator('a[href="./fin.html"]').count()).toBe(0);
         expect(await p.page.locator('a[href="./reg.html"]').count()).toBe(0);
         expect(await p.page.locator(".sections a").evaluateAll((es) => es.map((e) => e.textContent!.trim())))
-          .toEqual(["Сегодня", "Радар", "Планы", "Рынок", "Конкуренты"]);
+          .toEqual(["Сегодня", "Радар", "Планы", "Рынок", "Конкуренты", "Поставщики"]);
         expect(await p.page.locator("#meSelect").isDisabled()).toBe(false);
         const pulseText = await p.page.locator("#pulse").innerText();
         expect(pulseText).not.toContain("Кассовый разрыв");
