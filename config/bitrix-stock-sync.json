@@ -1,0 +1,17 @@
+{
+  "catalogId": 25,
+  "currency": "KZT",
+  "defaultSectionName": "Склад 1С (автосинк)",
+  "allowedWarehouses": [
+    "Склад доступных товаров",
+    "Основной склад",
+    "Витрина"
+  ],
+  "excludedAccounts": [
+    "1311"
+  ],
+  "syncPurchasingPrice": false,
+  "maxDropRatio": 0.5,
+  "responsibleUserId": 1,
+  "documentChunkSize": 200
+}
