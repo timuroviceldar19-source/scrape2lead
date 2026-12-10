@@ -837,16 +837,48 @@ function stockCompany(g: Grid, beforeRow: number): string {
   return "";
 }
 
+function findStockGroupRow(g: Grid, headerRow: number): number | null {
+  for (let r = headerRow - 1; r >= 1; r--) {
+    let hasStart = false;
+    let hasEnd = false;
+    for (let c = 1; c <= g.maxCol; c++) {
+      const slot = STOCK_GROUPS[g.key(r, c)];
+      if (slot === "start") hasStart = true;
+      if (slot === "end") hasEnd = true;
+    }
+    if (hasStart && hasEnd) return r;
+  }
+  return null;
+}
+
+function parseStockPeriod(titleText: string): string | undefined {
+  const normalized = titleText.replace(/\s+/g, " ");
+  const range = /за\s+(\d{1,2}\.\d{1,2}\.\d{4}\s*[-–—]\s*\d{1,2}\.\d{1,2}\.\d{4})/i.exec(normalized);
+  if (range) return range[1].replace(/\s*[-–—]\s*/, " - ");
+  return /за\s+(\S+\s+\d{4})/i.exec(normalized)?.[1];
+}
+
 function parseStockSheet(ws: ExcelJS.Worksheet, warnings: string[]): FinanceStock | null {
   const g = gridFromSheet(ws);
   const nameHead = g.find((k) => k === "номенклатура");
   if (!nameHead || nameHead.r < 2) return null;
   const hr = nameHead.r;
+  const groupRow = findStockGroupRow(g, hr);
+  if (!groupRow) return null;
+
+  // В выгрузках 1С подпись группы («Начальный остаток», «Конечный остаток» и т. д.) может быть
+  // записана либо в каждой колонке диапазона на строке hr - 1, либо только в левой колонке группы
+  // выше по шапке (например, в 3-й строке при пустых 4–7). Протягиваем активную группу вправо
+  // по пустым ячейкам и сбрасываем при встрече любой другой подписи.
   const cols: Partial<Record<StockSlot, { qty?: number; sum?: number }>> = {};
+  let activeSlot: StockSlot | null = null;
   for (let c = 1; c <= g.maxCol; c++) {
-    const slot = STOCK_GROUPS[g.key(hr - 1, c)];
-    if (!slot) continue;
-    const at = (cols[slot] ??= {});
+    const groupKey = g.key(groupRow, c);
+    if (groupKey) {
+      activeSlot = STOCK_GROUPS[groupKey] ?? null;
+    }
+    if (!activeSlot) continue;
+    const at = (cols[activeSlot] ??= {});
     const sub = g.key(hr, c);
     if (sub === "количество" && !at.qty) at.qty = c;
     if (sub === "сумма" && !at.sum) at.sum = c;
@@ -861,9 +893,9 @@ function parseStockSheet(ws: ExcelJS.Worksheet, warnings: string[]): FinanceStoc
     if (k === "№ п/п") numCol = c;
     if (k === "ед изм" && !unitCol) unitCol = c;
   }
-  const company = stockCompany(g, hr - 1) || ws.name;
+  const company = stockCompany(g, groupRow) || ws.name;
   const title = g.find((k) => k.startsWith("материальная ведомость"));
-  const period = title ? /за\s+(\S+\s+\d{4})/i.exec(g.text(title.r, title.c)!.replace(/\s+/g, " "))?.[1] : undefined;
+  const period = title ? parseStockPeriod(g.text(title.r, title.c)!) : undefined;
 
   const sums = (r: number): FinanceStockSums => ({
     start: g.num(r, cols.start!.sum!) ?? 0,

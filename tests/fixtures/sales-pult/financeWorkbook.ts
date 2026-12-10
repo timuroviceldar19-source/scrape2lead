@@ -46,6 +46,12 @@ export interface FinanceWorkbookOptions {
   /** Итог «Склада Один» в ведомости «Альфы» больше суммы товаров на 1 000. */
   stockMismatch?: boolean;
   /**
+   * Формат выгрузки 1С от 08.12.2026: шапка групп («Начальный остаток», «Конечный остаток»)
+   * стоит в 3-й строке только в первой колонке каждой группы (строки 4–7 пустые),
+   * подписи колонок — в 8-й строке, а период задан диапазоном дат.
+   */
+  stockHeaderGap?: boolean;
+  /**
    * Как файл 20.11.2026: после «Даты реализации» вставлены четыре колонки («Дата оплаты»,
    * «Дней до оплаты», «Дата подачи иска», «Номер иска») — всё правее сдвигается на 4.
    * Дата оплаты — дата реализации + 30 дней.
@@ -66,7 +72,7 @@ export interface FinanceWorkbookOptions {
 const plusDays = (iso: string, days: number) => new Date(Date.parse(`${iso}T00:00:00.000Z`) + days * 86_400_000).toISOString().slice(0, 10);
 
 /** Выдуманная выгрузка 1С «Материальная ведомость» той же формы. */
-function addStockSheet(wb: ExcelJS.Workbook, kind: "alpha" | "beta", mismatch = false, name?: string): ExcelJS.Worksheet {
+function addStockSheet(wb: ExcelJS.Workbook, kind: "alpha" | "beta", mismatch = false, name?: string, headerGap = false): ExcelJS.Worksheet {
   const ws = wb.addWorksheet(name ?? (kind === "alpha" ? "Мат вед Альфа" : "Мат вед Бета"));
   const set = (addr: string, value: unknown) => {
     ws.getCell(addr).value = value as ExcelJS.CellValue;
@@ -74,7 +80,10 @@ function addStockSheet(wb: ExcelJS.Workbook, kind: "alpha" | "beta", mismatch = 
   const moves = kind === "alpha";
   const company = kind === "alpha" ? "ТОО «Альфа»" : "ТОО \"Бета\"";
   "ABCDEFG".split("").forEach((c) => set(`${c}1`, company));
-  "ABCDEFG".split("").forEach((c) => set(`${c}2`, "Материальная ведомость  за Ноябрь 2026 г.\nпо счетам: 1310; 1330"));
+  const titleText = headerGap
+    ? "Материальная ведомость за 01.12.2026 - 07.12.2026 по счетам: 1310; 1330"
+    : "Материальная ведомость  за Ноябрь 2026 г.\nпо счетам: 1310; 1330";
+  "ABCDEFG".split("").forEach((c) => set(`${c}2`, titleText));
   // группы и подписи: [колонка, группа, подпись]
   const layout: Array<[string, string, string]> = moves
     ? [["A", "Склад", "№ п/п"], ["B", "Склад", "Номенклатура"], ["C", "Склад", "Номенклатура"], ["D", "Склад", "Счет учета"], ["E", "Склад", "Код"], ["F", "Склад", "Ед.изм."],
@@ -84,8 +93,17 @@ function addStockSheet(wb: ExcelJS.Workbook, kind: "alpha" | "beta", mismatch = 
     : [["A", "Склад", "№ п/п"], ["B", "Склад", "Номенклатура"], ["C", "Склад", "Номенклатура"], ["D", "Склад", "Счет учета"], ["E", "Склад", "Код"], ["F", "Склад", "Ед.изм."],
        ["G", "Начальный остаток", "Учетная цена"], ["H", "Начальный остаток", "Учетная цена"], ["I", "Начальный остаток", "Количество"], ["J", "Начальный остаток", "Сумма"],
        ["K", "Конечный остаток", "Учетная цена"], ["L", "Конечный остаток", "Количество"], ["M", "Конечный остаток", "Сумма"]];
+  const seenGroups = new Set<string>();
   for (const [c, group, sub] of layout) {
-    set(`${c}7`, group);
+    if (headerGap) {
+      // В новом формате 1С название группы записано только в левой колонке объединённого диапазона на строке 3.
+      if (!seenGroups.has(group)) {
+        seenGroups.add(group);
+        set(`${c}3`, group);
+      }
+    } else {
+      set(`${c}7`, group);
+    }
     set(`${c}8`, sub);
   }
   const col = moves
@@ -395,10 +413,10 @@ export function financeWorkbook(options: FinanceWorkbookOptions = {}): ExcelJS.W
   set(`${am}${tp + 3}`, f(70_000));
   if (!options.omitDebtors && (options.debtorColumns || options.claimColumnsOnly)) addDebtorColumns(ws, options);
   if (options.stockSheets) {
-    addStockSheet(wb, "beta");
-    addStockSheet(wb, "alpha", options.stockMismatch);
+    addStockSheet(wb, "beta", false, undefined, Boolean(options.stockHeaderGap));
+    addStockSheet(wb, "alpha", options.stockMismatch, undefined, Boolean(options.stockHeaderGap));
     // скрытый лист той же формы не читается
-    addStockSheet(wb, "beta", false, "Мат вед старая").state = "hidden";
+    addStockSheet(wb, "beta", false, "Мат вед старая", Boolean(options.stockHeaderGap)).state = "hidden";
     // лист с «Номенклатурой», но без остатков — не ведомость, пропускается молча
     const other = wb.addWorksheet("Прайс");
     other.getCell("A1").value = "Прайс-лист";
