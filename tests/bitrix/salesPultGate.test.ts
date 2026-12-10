@@ -162,6 +162,11 @@ describe("роли пульта: выдача страниц", () => {
           const pretty = url.pathname.replace(/index\.html$/, "").replace(/\.html$/, "");
           return new Response(null, { status: 308, headers: { location: pretty } });
         }
+        if (url.pathname.endsWith(".json")) {
+          return url.pathname in files
+            ? new Response(files[url.pathname], { headers: { "content-type": "application/json; charset=utf-8" } })
+            : new Response("not found", { status: 404 });
+        }
         const file = url.pathname.endsWith("/") ? `${url.pathname}index.html` : `${url.pathname}.html`;
         return file in files
           ? new Response(files[file], { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=0" } })
@@ -173,6 +178,8 @@ describe("роли пульта: выдача страниц", () => {
     "/_r/all/index.html": "ПОЛНЫЙ ПУЛЬТ",
     "/_r/all/reg.html": "ПОЛНАЯ ВЫРУЧКА",
     "/_r/all/fin.html": "ПОЛНЫЕ ФИНАНСЫ",
+    "/_r/all/suppliers.html": "СКЛАДЫ ПОСТАВЩИКОВ",
+    "/_r/all/suppliers.json": '{"offers":[]}',
     "/_r/tv/index.html": "ПУЛЬТ ДЛЯ ТЕЛЕВИЗОРА"
   };
   const config = parseGateConfig(JSON.stringify({
@@ -274,6 +281,23 @@ describe("роли пульта: выдача страниц", () => {
     expect(html).toContain("недоступна");
     expect(html).toContain('href="./"');
     expect(html).not.toContain("ПОЛН");
+  });
+
+  it("«Поставщики» и suppliers.json открыты директору и закрыты для ТВ", async () => {
+    const bossHtml = await asUser("boss@example.test", "/suppliers");
+    expect(bossHtml.status).toBe(200);
+    expect(await bossHtml.text()).toBe("СКЛАДЫ ПОСТАВЩИКОВ");
+
+    const bossJson = await asUser("boss@example.test", "/suppliers.json");
+    expect(bossJson.status).toBe(200);
+    expect(bossJson.headers.get("content-type")).toContain("application/json");
+    expect(await bossJson.text()).toBe('{"offers":[]}');
+
+    const tvHtml = await asUser("tv@example.test", "/suppliers.html");
+    expect(tvHtml.status).toBe(403);
+
+    const tvJson = await asUser("tv@example.test", "/suppliers.json");
+    expect(tvJson.status).toBe(403);
   });
 });
 

@@ -17,7 +17,7 @@ export interface GateDeps {
   now?: () => number;
 }
 
-type Page = "index" | "reg" | "fin" | "fin-reports";
+type Page = "index" | "reg" | "fin" | "fin-reports" | "suppliers";
 
 const PAGES: Record<string, Page> = {
   "/": "index",
@@ -30,7 +30,10 @@ const PAGES: Record<string, Page> = {
   "/fin.html": "fin",
   "/fin-reports": "fin-reports",
   "/fin-reports/": "fin-reports",
-  "/fin-reports.html": "fin-reports"
+  "/fin-reports.html": "fin-reports",
+  "/suppliers": "suppliers",
+  "/suppliers/": "suppliers",
+  "/suppliers.html": "suppliers"
 };
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -120,8 +123,9 @@ export async function handleGateRequest(request: Request, deps: GateDeps): Promi
   }
   const url = new URL(request.url);
   const page = PAGES[url.pathname];
-  const marketMatch = page ? null : MARKET_JSON_RE.exec(url.pathname);
-  if (!page && !marketMatch) return new Response("not found", { status: 404, headers: SECURITY_HEADERS });
+  const isSuppliersJson = url.pathname === "/suppliers.json";
+  const marketMatch = page || isSuppliersJson ? null : MARKET_JSON_RE.exec(url.pathname);
+  if (!page && !marketMatch && !isSuppliersJson) return new Response("not found", { status: 404, headers: SECURITY_HEADERS });
 
   let variant = "all";
   let role: PultRole | null = null;
@@ -136,6 +140,23 @@ export async function handleGateRequest(request: Request, deps: GateDeps): Promi
     role = deps.config.users[who.email] ?? null;
     if (!role) return denied(who.email);
     variant = variantOf(role);
+  }
+
+  if (isSuppliersJson) {
+    if (role?.kind === "tv") {
+      return pageClosed();
+    }
+    const asset = await fetchAsset(deps.assets, url.origin, `/_r/${variant}/suppliers.json`);
+    if (asset.status === 404) {
+      return new Response("not found", { status: 404, headers: SECURITY_HEADERS });
+    }
+    if (!asset.ok) {
+      return new Response("upstream error", { status: 502, headers: SECURITY_HEADERS });
+    }
+    return new Response(request.method === "HEAD" ? null : asset.body, {
+      status: 200,
+      headers: { ...SECURITY_HEADERS, "content-type": "application/json; charset=utf-8" }
+    });
   }
 
   if (marketMatch) {

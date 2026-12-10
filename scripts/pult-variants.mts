@@ -40,6 +40,16 @@ function copyMarketFiles(srcMarketDir: string, destMarketDir: string): number {
   return copied;
 }
 
+function copySuppliersFiles(srcDir: string, destVariantDir: string): void {
+  for (const name of ["suppliers.html", "suppliers.json"]) {
+    const src = path.join(srcDir, name);
+    if (fs.existsSync(src)) {
+      fs.mkdirSync(destVariantDir, { recursive: true });
+      fs.copyFileSync(src, path.join(destVariantDir, name));
+    }
+  }
+}
+
 export function deployPultVariants(
   srcDir = "exports/sales-pult",
   outDir = "exports/sales-pult-deploy",
@@ -61,6 +71,7 @@ export function deployPultVariants(
   }
   const marketSrcDir = path.join(srcDir, "market");
   copyMarketFiles(marketSrcDir, path.join(outDir, "_r", "all", "market"));
+  copySuppliersFiles(srcDir, path.join(outDir, "_r", "all"));
   const built = ["all"];
 
   const config = readJson<PultGateConfig | null>(configPath);
@@ -89,12 +100,14 @@ export function deployPultVariants(
         write("rop", "index.html", ropPages.index);
         write("rop", "reg.html", ropPages.reg);
         copyMarketFiles(marketSrcDir, path.join(outDir, "_r", "rop", "market"));
+        copySuppliersFiles(srcDir, path.join(outDir, "_r", "rop"));
         built.push("rop");
       }
       if (hasRto) {
         const rtoPages = renderRtoVariant(buildRtoVariant({ pult }));
         write("rto", "index.html", rtoPages.index);
         copyMarketFiles(marketSrcDir, path.join(outDir, "_r", "rto", "market"));
+        copySuppliersFiles(srcDir, path.join(outDir, "_r", "rto"));
         built.push("rto");
       }
       if (managerIds.length && reg) {
@@ -110,6 +123,7 @@ export function deployPultVariants(
           write(`m${managerId}`, "index.html", pages.index);
           write(`m${managerId}`, "reg.html", pages.reg);
           copyMarketFiles(marketSrcDir, path.join(outDir, "_r", `m${managerId}`, "market"));
+          copySuppliersFiles(srcDir, path.join(outDir, "_r", `m${managerId}`));
           built.push(`m${managerId}`);
         }
       }

@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Склады поставщиков · Пульт продаж F3</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geologica:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/*__CSS__*/
+</style>
+</head>
+<body>
+<header class="bar">
+  <div class="bar-in">
+    <a class="mark" href="./" aria-label="Пульт продаж F3">
+      <span class="mark-box">F3</span><span class="mark-name">Пульт продаж</span>
+    </a>
+    <nav class="sections" aria-label="Разделы">
+      <a href="./#pult">Сегодня</a>
+      <a href="./#radar-ip">Радар</a>
+      <a href="./reg.html">Выручка</a>
+      <a href="./suppliers.html" class="active" aria-current="page">Поставщики</a>
+      <a href="./#plans-ip">Планы</a>
+      <a href="./#ip">Рынок</a>
+    </nav>
+    <div class="bar-right">
+      <div class="live" id="liveBadge"><i></i><span id="liveText">Загрузка...</span></div>
+    </div>
+  </div>
+</header>
+
+<main class="page">
+  <!--__ACCOUNT__-->
+
+  <section class="hero" aria-labelledby="pageTitle">
+    <div class="hero-main">
+      <p class="eyebrow">ДИСТРИБЬЮТОРЫ РК · ТОЛЬКО В НАЛИЧИИ · 6 КАТЕГОРИЙ</p>
+      <h1 id="pageTitle">Склады поставщиков</h1>
+      <p class="hero-sub">Быстрый подбор позиций для КП, которых нет на складе F3. В таблице показана <b>закупочная дилерская цена</b> — в Bitrix24 уходит только ваша цена продажи с НДС 16%.</p>
+    </div>
+    <div class="hero-stats" id="heroStats"></div>
+  </section>
+
+  <section class="controls-card" aria-label="Поиск и фильтры">
+    <div class="search-row">
+      <label class="search-box" for="searchInput">
+        <span class="search-icon" aria-hidden="true">⌕</span>
+        <input id="searchInput" type="search" placeholder="Поиск по модели, артикулу, процессору, диагонали (например: i5 16 512 или 75&quot;)" autocomplete="off">
+        <span class="kbd" aria-hidden="true">/</span>
+      </label>
+      <label class="select-wrap">
+        <span class="label">Поставщик</span>
+        <select id="supplierFilter" aria-label="Фильтр по поставщику">
+          <option value="all">Все поставщики</option>
+        </select>
+      </label>
+      <label class="select-wrap">
+        <span class="label">Сортировка</span>
+        <select id="sortSelect" aria-label="Сортировка">
+          <option value="price_asc">Сначала дешевле</option>
+          <option value="price_desc">Сначала дороже</option>
+          <option value="stock_desc">Больше остаток</option>
+          <option value="name_asc">По названию (А–Я)</option>
+        </select>
+      </label>
+    </div>
+    <div class="cats" id="categoryPills" role="tablist" aria-label="Категории товаров"></div>
+  </section>
+
+  <div class="workspace">
+    <section class="catalog-col" aria-label="Каталог предложений">
+      <div class="results-bar">
+        <span class="results-count" id="resultsCount">Загрузка каталога...</span>
+        <span class="rate-pill" id="ratePill"></span>
+      </div>
+      <div class="table-wrap">
+        <table class="offers-table">
+          <thead>
+            <tr>
+              <th>Товар и артикул</th>
+              <th>Категория</th>
+              <th>Поставщик</th>
+              <th class="num-col">Остаток</th>
+              <th class="num-col">Закуп (₸)</th>
+              <th class="act-col">В КП</th>
+            </tr>
+          </thead>
+          <tbody id="offersBody">
+            <tr><td colspan="6" class="empty-cell">Загружаем актуальные остатки поставщиков...</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="more-row" id="moreRow" hidden>
+        <button type="button" class="btn btn-secondary" id="loadMoreBtn">Показать ещё</button>
+      </div>
+    </section>
+
+    <aside class="kp-col" aria-label="Подбор в КП">
+      <div class="kp-card">
+        <div class="kp-head">
+          <div>
+            <p class="label">СБОРКА КОММЕРЧЕСКОГО ПРЕДЛОЖЕНИЯ</p>
+            <h2>Подбор в КП <span class="kp-badge" id="kpCount">0</span></h2>
+          </div>
+          <button type="button" class="link-btn" id="clearCartBtn" hidden>Очистить</button>
+        </div>
+
+        <div class="deal-bar">
+          <label class="deal-input-wrap" for="dealIdInput">
+            <span class="label">ID сделки Bitrix24</span>
+            <input id="dealIdInput" type="text" inputmode="numeric" placeholder="Например: 59412">
+          </label>
+          <div class="markup-presets" role="group" aria-label="Наценка по умолчанию">
+            <span class="label">Наценка</span>
+            <div class="preset-btns" id="markupPresets">
+              <button type="button" class="preset-btn" data-markup="15">+15%</button>
+              <button type="button" class="preset-btn active" data-markup="20">+20%</button>
+              <button type="button" class="preset-btn" data-markup="25">+25%</button>
+              <button type="button" class="preset-btn" data-markup="30">+30%</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="kp-items" id="kpItems">
+          <div class="kp-empty">
+            <p>Нажмите <b>+ В КП</b> напротив нужных позиций слева.</p>
+            <p class="muted">Цена продажи рассчитается автоматически — вы сможете поправить её вручную перед отправкой в Bitrix24.</p>
+          </div>
+        </div>
+
+        <div class="kp-summary" id="kpSummary" hidden>
+          <div class="sum-line">
+            <span>Себестоимость (закуп)</span>
+            <span class="mono" id="sumCost">0 ₸</span>
+          </div>
+          <div class="sum-line">
+            <span>Оценка маржи</span>
+            <span class="mono good" id="sumMargin">0 ₸ (0%)</span>
+          </div>
+          <div class="sum-line sum-total">
+            <span>Итого в КП (с НДС 16%)</span>
+            <span class="mono" id="sumSell">0 ₸</span>
+          </div>
+        </div>
+
+        <div class="kp-actions">
+          <button type="button" class="btn btn-primary" id="sendDealBtn" disabled>Отправить в сделку Bitrix24</button>
+          <button type="button" class="btn btn-secondary" id="copyListBtn" disabled>Скопировать список</button>
+        </div>
+
+        <div class="kp-status" id="kpStatus" role="status" aria-live="polite" hidden></div>
+      </div>
+    </aside>
+  </div>
+
+  <details class="feeds-details" id="feedsDetails">
+    <summary>Источники прайсов (Bitrix24 «Прайс»): <span id="feedsSummaryCount">0</span></summary>
+    <div class="feeds-grid" id="feedsGrid"></div>
+  </details>
+</main>
+
+<script>window.__SUPPLIERS_META__ = __META__;</script>
+<script>
+/*__CLIENT_JS__*/
+</script>
+</body>
+</html>
