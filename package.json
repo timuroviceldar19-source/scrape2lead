@@ -42,6 +42,7 @@
     "bitrix:refresh-gz-plan-status": "tsx scripts/bitrix-refresh-gz-plan-status.mts",
     "bitrix:sales-pult": "tsx scripts/sales-pult.mts",
     "bitrix:suppliers": "tsx scripts/suppliers-build.mts",
+    "bitrix:sync-stock": "tsx scripts/bitrix-sync-stock.mts",
     "bitrix:sync-gz-plan-items": "tsx scripts/bitrix-sync-gz-plan-items.mts",
     "bitrix:activity-audit": "tsx scripts/bitrix-activity-audit.mts",
     "bitrix:apply-procurement-layout": "tsx scripts/bitrix-apply-procurement-layout.mts",
