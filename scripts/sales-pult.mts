@@ -48,6 +48,8 @@ import {
 } from "../src/bitrix/salesPult/site.js";
 import { loadRegisterView } from "../src/bitrix/salesPult/register/load.js";
 import { loadFinanceView } from "../src/bitrix/salesPult/finance/load.js";
+import { loadSuppliersCatalog } from "../src/bitrix/suppliers/load.js";
+import { renderSuppliersHtml } from "../src/bitrix/suppliers/renderPage.js";
 import { buildStockAvailability, buildStockDemand, summarizeStagnantDemand, withStockHints } from "../src/bitrix/salesPult/stock/availability.js";
 import { updateMarketWindow } from "../src/kz/market/updateWindow.js";
 import { fetchMarketUnits } from "../src/kz/market/fetchMarket.js";
@@ -108,6 +110,10 @@ export interface PultConfig {
   };
   /** Ежедневный отчёт финансиста: папка файлов чата «Финансовый отчет» на Диске Битрикс24. */
   finance?: {
+    diskFolderId?: number;
+  };
+  /** Прайсы поставщиков: папка файлов чата «Прайс» на Диске Битрикс24. */
+  suppliers?: {
     diskFolderId?: number;
   };
 }
@@ -929,6 +935,23 @@ export async function runSalesPult(args: string[], options?: SalesPultRunOptions
     };
     fs.writeFileSync(path.join(outDir, "fin-reports.html"), renderFinReportsHtml(finReportsPayload), "utf8");
     fs.writeFileSync(path.join(outDir, "payload-fin-reports.json"), JSON.stringify(finReportsPayload, null, 2), "utf8");
+
+    // 5. Склады поставщиков: доступно всем, кроме ТВ (не роняет сборку пульта при временном сбое).
+    if (config.suppliers?.diskFolderId) {
+      try {
+        const suppliersPayload = await loadSuppliersCatalog({
+          reader,
+          folderId: config.suppliers.diskFolderId,
+          portal: config.portal
+        });
+        fs.writeFileSync(path.join(outDir, "suppliers.json"), JSON.stringify(suppliersPayload), "utf8");
+        fs.writeFileSync(path.join(outDir, "suppliers.html"), renderSuppliersHtml(suppliersPayload), "utf8");
+        const okCount = suppliersPayload.feeds.filter((f) => f.status === "ok").length;
+        console.log(`[Поставщики] Собрано: feeds=${okCount}/${suppliersPayload.feeds.length}, offers=${suppliersPayload.totalOffers}`);
+      } catch (err) {
+        console.warn(`[Поставщики] Не удалось собрать каталог поставщиков (${formatSafeErrorStatus(err)}) — продолжаем без него`);
+      }
+    }
 
     console.log(`[Sales Pult] Готово: index.html, reg.html, fin.html, fin-reports.html и payload.json`);
     if (hasTaskErrors) {
