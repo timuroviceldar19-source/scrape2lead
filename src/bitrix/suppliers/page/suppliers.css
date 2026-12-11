@@ -306,6 +306,17 @@ a { color: inherit; }
 .feed-dot.error { background: var(--bad); }
 .feed-meta { margin-top: 4px; color: var(--ink-3); font-family: var(--mono); font-size: 11px; }
 
+/* ---------- Bitrix24 Embedded Deal Tab Mode ---------- */
+body.b24-embed .bar { display: none; }
+body.b24-embed .page { padding-top: 14px; padding-bottom: 36px; }
+body.b24-embed .hero { margin-bottom: 12px; }
+body.b24-embed .hero h1 { font-size: 24px; }
+.b24-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 8px 14px; margin-bottom: 12px; background: var(--good-bg);
+  border: 1px solid var(--good-border); border-radius: 10px; font-size: 13px; color: var(--good);
+}
+
 @media (max-width: 1060px) {
   .workspace { grid-template-columns: 1fr; }
   .kp-col { position: static; }
