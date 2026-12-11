@@ -1,5 +1,14 @@
 (function () {
   const META = window.__SUPPLIERS_META__ || { feeds: [], countsByCategory: {}, totalOffers: 0, usdKztRate: 500 };
+  const B24_EMBED = window.__B24_EMBED__ || null;
+
+  function authHeaders(extra) {
+    const h = Object.assign({}, extra || {});
+    if (B24_EMBED && B24_EMBED.token) {
+      h["Authorization"] = `Bearer ${B24_EMBED.token}`;
+    }
+    return h;
+  }
 
   const CATEGORIES = [
     { id: "all", label: "Все категории" },
@@ -113,6 +122,20 @@
       }
     }
     els.supplierFilter.innerHTML = opts.join("");
+
+    // Встроенный режим внутри карточки сделки Bitrix24 (без email).
+    if (B24_EMBED) {
+      document.body.classList.add("b24-embed");
+      if (B24_EMBED.dealId) {
+        els.dealIdInput.value = String(B24_EMBED.dealId);
+      }
+      const banner = document.createElement("div");
+      banner.className = "b24-banner";
+      const dealLabel = B24_EMBED.dealId ? `Сделка #${B24_EMBED.dealId}` : "Bitrix24";
+      banner.innerHTML = `<span><b>${esc(dealLabel)}</b> · ${esc(B24_EMBED.userName || "Сотрудник Bitrix24")}</span><span class="mono">Обновлено ${fmtDateShort(META.generatedAt)}</span>`;
+      const mainEl = document.querySelector("main.page");
+      if (mainEl) mainEl.prepend(banner);
+    }
 
     // Предзаполнить dealId из ?dealId=... (для встраивания в карточку Bitrix24).
     const params = new URLSearchParams(window.location.search);
@@ -324,7 +347,7 @@
     try {
       const res = await fetch("/api/deal-add-products", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: authHeaders({ "content-type": "application/json" }),
         body: JSON.stringify({ dealId, rows })
       });
       const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
@@ -332,12 +355,14 @@
         showStatus("err", esc(data.error || `Ошибка отправки (HTTP ${res.status})`));
         return;
       }
-      const dealLink = META.portal
+      const nextHint = B24_EMBED
+        ? " Перейдите на вкладку <b>«Товары»</b> (или обновите карточку), чтобы увидеть позиции и сформировать КП."
+        : META.portal
         ? ` <a href="${esc(META.portal)}/crm/deal/details/${dealId}/" target="_blank" rel="noopener">Открыть сделку #${dealId} →</a>`
         : "";
       showStatus(
         "ok",
-        `Добавлено <b>${data.addedCount}</b> поз. в сделку #${dealId} (всего в сделке: ${data.totalRows}). НДС 16% включён.${dealLink}`
+        `Добавлено <b>${data.addedCount}</b> поз. в сделку #${dealId} (всего в сделке: ${data.totalRows}). НДС 16% включён.${nextHint}`
       );
     } catch {
       showStatus("err", "Не удалось связаться с сервером. Используйте кнопку «Скопировать список».");
@@ -459,7 +484,7 @@
     renderCart();
 
     try {
-      const res = await fetch("./suppliers.json", { cache: "no-store" });
+      const res = await fetch("./suppliers.json", { cache: "no-store", headers: authHeaders() });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const payload = await res.json();
       state.offers = (payload.offers || []).map((o) => ({

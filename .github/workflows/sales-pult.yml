@@ -321,3 +321,29 @@ jobs:
             check_access "$DEPLOY_URL/fin-reports"
             check_access "$DEPLOY_URL/suppliers"
           fi
+
+      - name: Deploy Bitrix24 embedded suppliers app
+        if: ${{ (github.event.inputs.mode || 'site') == 'site' && vars.PULT_ACCESS_READY == 'true' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          BITRIX24_WEBHOOK_URL: ${{ secrets.BITRIX24_WEBHOOK_URL }}
+        run: |
+          set -eu
+          if [ ! -f exports/sales-pult/suppliers.html ] || [ ! -f exports/sales-pult/suppliers.json ]; then
+            echo "[B24 Поставщики] Нет suppliers.html/json — пропуск деплоя виджета"
+            exit 0
+          fi
+          npx tsx scripts/b24-suppliers-deploy-dir.mts exports/sales-pult infra/b24-suppliers/dist
+          npx wrangler pages project create f3-b24-suppliers --production-branch main || true
+          if [ -n "${BITRIX24_WEBHOOK_URL:-}" ]; then
+            printf '%s' "$BITRIX24_WEBHOOK_URL" | npx wrangler pages secret put BITRIX24_WEBHOOK_URL --project-name f3-b24-suppliers
+          fi
+          npx wrangler pages deploy dist --project-name f3-b24-suppliers --cwd infra/b24-suppliers
+          # Проверяем, что прямой доступ из браузера без сессии Bitrix24 закрыт (403)
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" "https://f3-b24-suppliers.pages.dev/")
+          echo "Direct GET https://f3-b24-suppliers.pages.dev/ -> HTTP $STATUS"
+          if [ "$STATUS" != "403" ]; then
+            echo "SECURITY ALERT: f3-b24-suppliers returned HTTP $STATUS without Bitrix24 auth!" >&2
+            exit 1
+          fi
