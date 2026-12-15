@@ -122,6 +122,13 @@ export function updateLotComments(
   return newLines.filter(Boolean).join("\n");
 }
 
+const TERMINAL_LOT_STATUS_RE = /^(закупка состоялась|закупка не состоялась|отменен|отменён|отказ от закупки|договор заключен|договор заключён|договор действует|завершено|завершен|завершён)/i;
+const PUBLISHED_LOT_STATUS_RE = /^опубликован/i;
+
+function isStatusRegression(currentStatus: string, newStatus: string): boolean {
+  return TERMINAL_LOT_STATUS_RE.test(currentStatus) && PUBLISHED_LOT_STATUS_RE.test(newStatus);
+}
+
 export function evaluateLotDealUpdate(
   deal: ExistingLotDeal,
   row: GzLotUpdateRow,
@@ -135,7 +142,7 @@ export function evaluateLotDealUpdate(
 
   const currentStatus = (deal.UF_CRM_6627AEBD85B4D || "").trim();
   const newStatus = (row.status || "").trim();
-  const statusChanged = Boolean(newStatus && currentStatus !== newStatus);
+  const statusChanged = Boolean(newStatus && currentStatus !== newStatus && !isStatusRegression(currentStatus, newStatus));
   const datesPlaceholder = isPlaceholderWindow(deal);
   const commentMissingDates = !hasBidWindowInComment(deal.COMMENTS);
   const datesNeedUpdate = datesPlaceholder || commentMissingDates;

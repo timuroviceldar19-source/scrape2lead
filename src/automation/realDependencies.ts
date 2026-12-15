@@ -4,7 +4,8 @@ import path from "node:path";
 import { promisify } from "node:util";
 import ExcelJS from "exceljs";
 import { z } from "zod";
-import { exportGoszakupLotsByNstru, readNstruCodes, resolveLotStatusIds } from "../kz/goszakupLotsNstruExporter.js";
+import { readNstruCodes } from "../kz/goszakupLotsNstruExporter.js";
+import { exportZakupLotsByNstru } from "../kz/zakupGzLotsExporter.js";
 import { exportGzPlansReport } from "../kz/gzPlanExporter.js";
 import { loadGzPlansConfig, mergeGzPlansExportOptions } from "../kz/gzPlansConfig.js";
 import { collectionErrorMessage, GzSourceUnavailableError, isTransientNetworkError, type GzCollectionReport, type GzSkippedQuery } from "../kz/gzCollection.js";
@@ -115,13 +116,17 @@ async function exportLotsForPeriods(configPath: string, outputPath: string, peri
   const config = LotsConfigSchema.parse(JSON.parse(fs.readFileSync(configPath, "utf8")));
   const nstruCodes = config.nstruCodes.length || config.keywords.length ? config.nstruCodes : readNstruCodes(config.inputPath);
   return exportPeriods("lots", outputPath, periods, [...nstruCodes, ...config.keywords], async (period, partPath) => {
-    return exportGoszakupLotsByNstru({
-      inputPath: config.inputPath, nstruCodes: nstruCodes.length ? nstruCodes : undefined, keywords: config.keywords,
-      // Лоты ищем по году целиком: месяц плана у повторного объявления обычно уже прошёл (02.12.2026).
-      year: period.year, months: period.months, wholeYear: true,
-      statusIds: resolveLotStatusIds(config.statuses), minAmount: config.minAmount,
-      excludeKeywords: config.excludeKeywords, maxPages: config.maxPages, delayMs: config.delayMs, headless: config.headless, debugDir: config.debugDir,
-      pageLoadTimeoutMs: config.pageLoadTimeoutMs, outPath: partPath, partialCollection: true,
+    return exportZakupLotsByNstru({
+      nstruCodes: nstruCodes.length ? nstruCodes : undefined,
+      keywords: config.keywords,
+      year: period.year,
+      months: period.months,
+      wholeYear: true,
+      statuses: config.statuses,
+      minAmount: config.minAmount,
+      excludeKeywords: config.excludeKeywords,
+      outPath: partPath,
+      partialCollection: true,
       maxConsecutiveNetworkFailures: config.maxConsecutiveNetworkFailures
     });
   });
