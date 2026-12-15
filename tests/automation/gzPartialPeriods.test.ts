@@ -5,9 +5,8 @@ import ExcelJS from "exceljs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ plans: vi.fn(), lots: vi.fn() }));
 vi.mock("../../src/kz/gzPlanExporter.js", () => ({ exportGzPlansReport: mocks.plans }));
-vi.mock("../../src/kz/goszakupLotsNstruExporter.js", async importOriginal => ({
-  ...await importOriginal<typeof import("../../src/kz/goszakupLotsNstruExporter.js")>(),
-  exportGoszakupLotsByNstru: mocks.lots, resolveLotStatusIds: () => []
+vi.mock("../../src/kz/zakupGzLotsExporter.js", () => ({
+  exportZakupLotsByNstru: mocks.lots
 }));
 import { createRealAutomationDependencies } from "../../src/automation/realDependencies.js";
 

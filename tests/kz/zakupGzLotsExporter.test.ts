@@ -1,0 +1,162 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import ExcelJS from "exceljs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { evaluateLotDealUpdate } from "../../src/bitrix/gzLotSync.js";
+import { exportZakupLotsByNstru } from "../../src/kz/zakupGzLotsExporter.js";
+
+const tmpDirs: string[] = [];
+
+function makeTmpDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zakup-lots-test-"));
+  tmpDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  for (const dir of tmpDirs.splice(0)) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe("exportZakupLotsByNstru", () => {
+  it("filters by status/amount/exclude, deduplicates by lot_number, and writes workbook", async () => {
+    const mockFetch = vi.fn().mockImplementation(async (input: string | URL) => {
+      const url = new URL(String(input));
+      const q = url.searchParams.get("q");
+      const results =
+        q === "262013.000.000011"
+          ? [
+              {
+                id: 1,
+                external_id: 44100001,
+                announcement_external_id: 18090001,
+                announcement_number: "18090001-1",
+                announcement_name_ru: "Покупка ПК",
+                lot_number: "89500001-ЗЦП1",
+                name_ru: "Компьютер",
+                organization_name: "КГУ Школа №1",
+                quantity: 10,
+                total_price: 5_000_000,
+                purchase_method_name: "Запрос ценовых предложений",
+                status_name: "Опубликован (прием ценовых предложений)",
+                system: { id: 1 },
+                customers: [{ id: 100, name_ru: "КГУ Школа №1", bin: "010203040506" }]
+              },
+              {
+                id: 2,
+                external_id: 44100002,
+                lot_number: "89500002-ЗЦП1",
+                name_ru: "Компьютер",
+                total_price: 300_000,
+                status_name: "Опубликован",
+                system: { id: 1 }
+              },
+              {
+                id: 3,
+                external_id: 44100003,
+                lot_number: "89500003-ЗЦП1",
+                name_ru: "Компьютер",
+                total_price: 5_000_000,
+                status_name: "Закупка состоялась",
+                system: { id: 1 }
+              },
+              {
+                id: 4,
+                external_id: 44100004,
+                lot_number: "89500004-ЗЦП1",
+                name_ru: "Услуги по ремонту компьютера",
+                total_price: 5_000_000,
+                status_name: "Опубликован",
+                system: { id: 1 }
+              }
+            ]
+          : [
+              // Duplicate lot_number returned by second query
+              {
+                id: 1,
+                external_id: 44100001,
+                announcement_external_id: 18090001,
+                announcement_number: "18090001-1",
+                lot_number: "89500001-ЗЦП1",
+                name_ru: "Компьютер",
+                total_price: 5_000_000,
+                status_name: "Опубликован",
+                system: { id: 1 }
+              }
+            ];
+      return new Response(JSON.stringify({ count: results.length, next: null, previous: null, results }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" }
+      });
+    });
+
+    const outPath = path.join(makeTmpDir(), "lots.xlsx");
+    const result = await exportZakupLotsByNstru({
+      nstruCodes: ["262013.000.000011"],
+      keywords: ["компьютер"],
+      year: 2026,
+      statuses: ["Опубликован"],
+      minAmount: 500_000,
+      excludeKeywords: ["Услуги"],
+      outPath,
+      pauseMs: 0,
+      zakup: { fetchFn: mockFetch as unknown as typeof fetch, pauseMs: 0 }
+    });
+
+    expect(result.rows).toBe(1);
+    expect(result.successfulQueries).toBe(2);
+    expect(result.skippedQueries).toEqual([]);
+
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.readFile(outPath);
+    const ws = wb.worksheets[0]!;
+    expect(ws.rowCount).toBe(2);
+    expect(String(ws.getRow(2).getCell(3).value)).toBe("89500001-ЗЦП1");
+    expect(String(ws.getRow(2).getCell(5).value)).toBe("18090001-1");
+  });
+});
+
+describe("evaluateLotDealUpdate status regression guard", () => {
+  it("does not overwrite terminal status with Опубликован", () => {
+    const res = evaluateLotDealUpdate(
+      {
+        ID: "59377",
+        COMPANY_ID: "123",
+        STAGE_SEMANTIC_ID: "P",
+        CLOSED: "N",
+        UF_CRM_6627AEBD85B4D: "Отменен",
+        BEGINDATE: "2026-12-07",
+        CLOSEDATE: "2026-12-09",
+        COMMENTS: "GZ лот: 44073984-ОЛ-ЗЦП1\nПриём заявок: 2026-12-07 09:00 — 2026-12-09 09:00\nСтатус: Отменен"
+      },
+      { lotNumber: "44073984-ОЛ-ЗЦП1", status: "Опубликован" },
+      null,
+      null
+    );
+    expect(res.action).toBe("existing");
+    expect(res.updateFields).toBeNull();
+  });
+
+  it("still updates Опубликован to Закупка состоялась", () => {
+    const res = evaluateLotDealUpdate(
+      {
+        ID: "59169",
+        COMPANY_ID: "123",
+        STAGE_SEMANTIC_ID: "P",
+        CLOSED: "N",
+        UF_CRM_6627AEBD85B4D: "Опубликован",
+        BEGINDATE: "2026-12-04",
+        CLOSEDATE: "2026-12-08",
+        COMMENTS: "GZ лот: 88978188-ЗЦП1\nПриём заявок: 2026-12-04 00:00 — 2026-12-08 00:00\nСтатус: Опубликован"
+      },
+      { lotNumber: "88978188-ЗЦП1", status: "Закупка состоялась" },
+      null,
+      null
+    );
+    expect(res.action).toBe("update");
+    expect(res.updateFields?.UF_CRM_6627AEBD85B4D).toBe("Закупка состоялась");
+  });
+});
