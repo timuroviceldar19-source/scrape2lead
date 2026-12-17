@@ -1,4 +1,4 @@
-import { buildRegisterView, listedPlanManagers } from "./buildView.js";
+import { buildRegisterView, listedPlanManagers, resolveHiddenManagers } from "./buildView.js";
 import { zakupListAll, zakupGet, type ZakupPage, type ZakupApiOptions } from "../../../kz/zakupPublicApi.js";
 import type { MarketConfig } from "../../../kz/market/types.js";
 import { isExcludedStatus, loadMarketConfig } from "../../../kz/market/config.js";
@@ -1157,6 +1157,8 @@ export async function buildFullRegisterHistory(
   const months: RegisterMonthSummary[] = [];
   const allFinalContracts: RegisterContract[] = [];
 
+  const resolvedHiddenManagers = resolveHiddenManagers(options.hiddenManagers, options.managerAliases);
+
   for (const m of sortedMonths) {
     const monthFiles = parsedFiles.filter((pf) => pf.dateKey.slice(0, 7) === m);
     let finalPf = monthFiles[0];
@@ -1174,7 +1176,7 @@ export async function buildFullRegisterHistory(
         rows: finalPf.rows,
         plans: finalPf.plans,
         hasValColumn: finalPf.hasValColumn,
-        hiddenManagers: options.hiddenManagers
+        hiddenManagers: resolvedHiddenManagers
       }),
       ...(summaryUpdatedAt ? { updatedAt: summaryUpdatedAt } : {})
     };
@@ -1219,7 +1221,7 @@ export async function buildFullRegisterHistory(
       rows: finalPf.rows, plans: finalPf.plans, missing,
       extraDealsCount: summary.reconciliationPerformed ? summary.crmExtra || 0 : 0,
       fileName: finalPf.fileName, asOf: finalPf.dateKey, month: summary.month,
-      hasValColumn: finalPf.hasValColumn, hiddenManagers: options.hiddenManagers
+      hasValColumn: finalPf.hasValColumn, hiddenManagers: resolvedHiddenManagers
     });
     if (view.error === undefined) {
       const { history, historyError, ...snapshot } = view;
