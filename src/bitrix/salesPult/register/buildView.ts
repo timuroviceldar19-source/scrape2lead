@@ -26,9 +26,31 @@ function countUniqueContracts(rows: RegisterRow[]): number {
   return set.size;
 }
 
+/** Определяет строку плана канала B2B независимо от регистра («B2B», «b2b»). */
+export function isB2bPlanKey(name: string): boolean {
+  return name.trim().toUpperCase() === "B2B";
+}
+
+/** Раскрывает скрытых менеджеров с учётом managerAliases, чтобы совпадали и исходное, и итоговое имя. */
+export function resolveHiddenManagers(
+  hiddenManagers: string[] = [],
+  managerAliases?: Record<string, string>
+): string[] {
+  const expanded = new Set<string>();
+  for (const raw of hiddenManagers) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    expanded.add(trimmed);
+    const aliased = managerAliases?.[trimmed];
+    if (aliased) expanded.add(aliased.trim());
+  }
+  return [...expanded];
+}
+
 /** B2B и скрытые менеджеры входят в план отдела, но своей строки в списке не получают. */
 export function listedPlanManagers(plans: Record<string, number>, hiddenManagers: string[] = []): string[] {
-  return Object.keys(plans).filter((n) => n !== "B2B" && !hiddenManagers.includes(n));
+  const hiddenSet = new Set(hiddenManagers.map((n) => n.trim()));
+  return Object.keys(plans).filter((n) => !isB2bPlanKey(n) && !hiddenSet.has(n.trim()));
 }
 
 function buildDailyPoints(rows: RegisterRow[]): RegisterDailyPoint[] {
@@ -180,7 +202,7 @@ export function buildRegisterView(params: {
   const totalBonusRop = sumBy(rows, (r) => r.bonusRop);
   const totalContracts = countUniqueContracts(rows);
   const totalPlan = Object.values(plans).reduce((s, p) => s + p, 0);
-  const b2bPlan = plans.B2B ?? 0;
+  const b2bPlan = Object.entries(plans).reduce((sum, [k, v]) => sum + (isB2bPlanKey(k) ? v : 0), 0);
   const b2bSale = sumBy(
     rows.filter((r) => r.type.toLowerCase() === "b2b"),
     (r) => r.sale

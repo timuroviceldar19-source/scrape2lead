@@ -245,7 +245,8 @@ export function parseRegisterWorkbook(
       const row = ws.getRow(r);
       const rawMgr = String(getCellValue(row.getCell(summaryColMgr)) ?? "").trim();
       if (!rawMgr) break;
-      const mgr = (aliases && aliases[rawMgr]) || rawMgr;
+      const aliased = (aliases && aliases[rawMgr]) || rawMgr;
+      const mgr = aliased.toUpperCase() === "B2B" ? "B2B" : aliased;
       const planVal = Number(getCellValue(row.getCell(summaryColPlan))) || 0;
       plans[mgr] = planVal;
     }

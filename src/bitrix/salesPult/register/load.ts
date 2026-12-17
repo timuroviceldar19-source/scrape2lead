@@ -14,7 +14,7 @@ import {
 import { parseRegisterExcel } from "./parseExcel.js";
 import { groupRegisterContracts, matchRegisterWithCrm, type MatchCrmResult } from "./matchCrm.js";
 import { fetchCrmWonDealsForRegister, fetchCrmWonDealsForMonths, getNextMonth } from "./fetchCrmWon.js";
-import { buildRegisterView } from "./buildView.js";
+import { buildRegisterView, resolveHiddenManagers } from "./buildView.js";
 import {
   buildFullRegisterHistory,
   buildRegisterMonthSummary,
@@ -297,6 +297,8 @@ async function loadRegisterViewImpl(options: LoadRegisterOptions): Promise<Regis
       }
     }
 
+    const resolvedHiddenManagers = resolveHiddenManagers(hiddenManagers, managerAliases);
+
     const view = buildRegisterView({
       rows: parsed.rows,
       plans: parsed.plans,
@@ -306,7 +308,7 @@ async function loadRegisterViewImpl(options: LoadRegisterOptions): Promise<Regis
       asOf,
       month: parsed.month || todayAlmaty.slice(0, 7),
       hasValColumn: parsed.hasValColumn,
-      hiddenManagers,
+      hiddenManagers: resolvedHiddenManagers,
       history: historyPayload,
       historyError
     });
@@ -334,7 +336,7 @@ async function loadRegisterViewImpl(options: LoadRegisterOptions): Promise<Regis
             rows: parsed.rows,
             plans: parsed.plans,
             hasValColumn: parsed.hasValColumn,
-            hiddenManagers
+            hiddenManagers: resolvedHiddenManagers
           }),
           ...(updatedAt ? { updatedAt } : {}),
           missingCrm: cachedRow.missingCrm,

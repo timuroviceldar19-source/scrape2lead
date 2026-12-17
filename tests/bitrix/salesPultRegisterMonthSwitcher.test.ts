@@ -81,6 +81,76 @@ describe("переключатель месяцев реестра", () => {
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 
+  it("скрывает b2b в любом регистре из списка менеджеров и учитывает его в b2bPlan", async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("Лист1");
+    ws.getRow(1).values = [null, "Дата договора", "Контрагент", "Товар", "Сумма продажи без НДС", "Менеджер"];
+    ws.getRow(2).values = [null, "2026-12-05", "Заказчик", "панель", 1000, "Менеджер А"];
+    ws.getRow(4).values = [null, null, "Менеджер", "План на месяц"];
+    ws.getRow(5).values = [null, null, "Менеджер А", 3000];
+    ws.getRow(6).values = [null, null, "b2b", 4000];
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "register-b2b-case-"));
+    try {
+      const registerFilePath = path.join(dir, "ОП 15.12.26.xlsx");
+      await wb.xlsx.writeFile(registerFilePath);
+      const reader = { call: async () => [], listAllBatched: async () => [] } as unknown as ReadOnlyBitrixClient;
+
+      const view = await loadRegisterView({
+        reader,
+        registerFilePath,
+        todayAlmaty: "2026-12-16",
+        historyCachePath: path.join(dir, "history.json"),
+        secretKey: "test-key",
+        fetchPortal: false
+      });
+
+      expect(view.error).toBeUndefined();
+      expect(view.managers?.map((m) => m.name)).toEqual(["Менеджер А"]);
+      expect(view.total?.plan).toBe(7000);
+      expect(view.total?.b2bPlan).toBe(4000);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it("hiddenManagers работает и для имён после managerAliases, даже если в конфиге написан исходный алиас", async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("Лист1");
+    ws.getRow(1).values = [null, "Дата договора", "Контрагент", "Товар", "Сумма продажи без НДС", "Менеджер"];
+    ws.getRow(2).values = [null, "2026-12-05", "Заказчик", "панель", 1000, "Менеджер А"];
+    ws.getRow(4).values = [null, null, "Менеджер", "План на месяц"];
+    ws.getRow(5).values = [null, null, "Менеджер А", 3000];
+    ws.getRow(6).values = [null, null, "СкрытыйСтарый", 2000];
+    const history = await buildFullRegisterHistory({
+      files: [{ fileName: "ОП 15.12.26.xlsx", buffer: Buffer.from(await wb.xlsx.writeBuffer()) }],
+      managerAliases: { СкрытыйСтарый: "СкрытыйНовый" },
+      hiddenManagers: ["СкрытыйСтарый"],
+      todayAlmaty: "2026-12-16",
+      fetchPortal: false,
+      crmWonDealsByMonth: new Map()
+    });
+
+    expect(history.months[0].byManager.map((m) => m.name)).toEqual(["Менеджер А"]);
+    expect(history.monthViews!["2026-12"].managers.map((m) => m.name)).toEqual(["Менеджер А"]);
+    expect(history.months[0].plan).toBe(5000);
+  });
+
+  it("listedPlanManagers исключает b2b в любом регистре даже при прямом вызове buildRegisterView", async () => {
+    const { buildRegisterView } = await import("../../src/bitrix/salesPult/register/buildView.js");
+    const view = buildRegisterView({
+      rows: [],
+      plans: { "Менеджер А": 3000, b2b: 4000 },
+      missing: [],
+      extraDealsCount: 0,
+      fileName: "ОП 15.12.26.xlsx",
+      asOf: "2026-12-15",
+      month: "2026-12"
+    });
+
+    expect(view.error).toBeUndefined();
+    expect(view.managers?.map((m) => m.name)).toEqual(["Менеджер А"]);
+    expect(view.total?.b2bPlan).toBe(4000);
+    expect(view.total?.plan).toBe(7000);
+  });
+
   it("сохраняет независимые полные срезы после сверки CRM", async () => {
     const history = await fixture();
     const views = history.monthViews!;
