@@ -6,6 +6,17 @@ import { parseAnnounceCustomer, type AnnounceCustomer } from "../src/kz/goszakup
 import { fetchLotBidWindow, type LotBidWindow } from "../src/kz/goszakupLotWindow.js";
 import { bidWindowComment, bidWindowFields, isBidWindowClosed, isPlaceholderWindow } from "../src/bitrix/gzLotDates.js";
 import {
+  buildLotTitle,
+  LOT_CONTEST_NUMBER_FIELD,
+  LOT_CUSTOMER_FIELD,
+  LOT_METHOD_FIELD,
+  LOT_NAME_FIELD,
+  LOT_QUANTITY_FIELD,
+  LOT_STATUS_FIELD,
+  LOT_TENDER_NUMBER_FIELD,
+  LOT_TENDER_URL_FIELD
+} from "../src/bitrix/gzLotFields.js";
+import {
   LOT_EXISTING_DEAL_FIELDS,
   evaluateLotDealUpdate,
   hasBidWindowInComment,
@@ -530,11 +541,14 @@ function buildDealFields(row: GzLotRow, args: CliArgs, companyId: string | null,
     ORIGINATOR_ID,
     ORIGIN_ID: originId(row),
     COMMENTS: buildComments(row, bidWindow),
-    UF_CRM_6627AEBD4503E: row.method,
-    UF_CRM_6627AEBD54B8D: row.lotName,
-    UF_CRM_6627AEBD67FFF: row.quantity,
-    UF_CRM_6627AEBD72587: row.customer,
-    UF_CRM_6627AEBD85B4D: row.status
+    [LOT_TENDER_NUMBER_FIELD]: row.announceNumber || undefined,
+    [LOT_CONTEST_NUMBER_FIELD]: row.announceNumber || undefined,
+    [LOT_TENDER_URL_FIELD]: row.announceUrl || undefined,
+    [LOT_METHOD_FIELD]: row.method || undefined,
+    [LOT_NAME_FIELD]: row.lotName || undefined,
+    [LOT_QUANTITY_FIELD]: row.quantity || undefined,
+    [LOT_CUSTOMER_FIELD]: row.customer || undefined,
+    [LOT_STATUS_FIELD]: row.status || undefined
   });
 }
 
@@ -557,7 +571,7 @@ function buildComments(row: GzLotRow, bidWindow: LotBidWindow | null): string {
 }
 
 function buildTitle(row: GzLotRow): string {
-  return `[GZ лот ${row.lotNumber}] ${row.customer} — ${row.lotName}`.slice(0, 250);
+  return buildLotTitle(row);
 }
 
 /** Код ЕНС ТРУ, если лот нашёлся по коду; для поиска по слову в колонке запроса стоит само слово. */

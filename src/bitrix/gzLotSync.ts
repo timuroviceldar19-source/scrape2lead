@@ -1,4 +1,10 @@
 import { bidWindowComment, bidWindowFields, isPlaceholderWindow, type LotDateDeal } from "./gzLotDates.js";
+import {
+  addAnnounceNumberToTitle,
+  LOT_CONTEST_NUMBER_FIELD,
+  LOT_TENDER_NUMBER_FIELD,
+  LOT_TENDER_URL_FIELD
+} from "./gzLotFields.js";
 import { fetchLotBidWindow, zakupDateToAlmaty, type LotBidWindow, type LotWindowOptions } from "../kz/goszakupLotWindow.js";
 import { zakupListAll } from "../kz/zakupPublicApi.js";
 import { goszakupGraphqlAll } from "../kz/goszakupGraphql.js";
@@ -11,6 +17,7 @@ export const LOT_CATEGORY_ID = 43;
 
 export const LOT_EXISTING_DEAL_FIELDS = [
   "ID",
+  "TITLE",
   "ORIGIN_ID",
   "COMPANY_ID",
   "STAGE_SEMANTIC_ID",
@@ -19,11 +26,15 @@ export const LOT_EXISTING_DEAL_FIELDS = [
   "BEGINDATE",
   "CLOSEDATE",
   "COMMENTS",
-  "UF_CRM_6627AEBD85B4D"
+  "UF_CRM_6627AEBD85B4D",
+  LOT_TENDER_NUMBER_FIELD,
+  LOT_CONTEST_NUMBER_FIELD,
+  LOT_TENDER_URL_FIELD
 ] as const;
 
 export interface ExistingLotDeal extends LotDateDeal {
   ID: string;
+  TITLE?: string | null;
   COMPANY_ID: string | null;
   STAGE_SEMANTIC_ID?: string | null;
   CLOSED?: string | null;
@@ -32,6 +43,9 @@ export interface ExistingLotDeal extends LotDateDeal {
   CLOSEDATE?: string | null;
   COMMENTS?: string | null;
   UF_CRM_6627AEBD85B4D?: string | null;
+  UF_CRM_1780635868018?: string | null;
+  UF_CRM_1721625409804?: string | null;
+  UF_CRM_1780635978250?: string | null;
 }
 
 export interface GzLotUpdateRow {
@@ -147,9 +161,40 @@ export function evaluateLotDealUpdate(
   const commentMissingDates = !hasBidWindowInComment(deal.COMMENTS);
   const datesNeedUpdate = datesPlaceholder || commentMissingDates;
 
-  if (statusChanged || datesNeedUpdate) {
+  const announceNumber = (row.announceNumber || "").trim();
+  const announceUrl = (row.announceUrl || "").trim();
+  const nextTitle = deal.TITLE ? addAnnounceNumberToTitle(deal.TITLE, announceNumber) : null;
+  const needsTenderNumber = Boolean(
+    announceNumber && LOT_TENDER_NUMBER_FIELD in deal && !(deal[LOT_TENDER_NUMBER_FIELD] || "").trim()
+  );
+  const needsContestNumber = Boolean(
+    announceNumber && LOT_CONTEST_NUMBER_FIELD in deal && !(deal[LOT_CONTEST_NUMBER_FIELD] || "").trim()
+  );
+  const needsTenderUrl = Boolean(
+    announceUrl && LOT_TENDER_URL_FIELD in deal && !(deal[LOT_TENDER_URL_FIELD] || "").trim()
+  );
+  const searchFieldsNeedUpdate = Boolean(nextTitle || needsTenderNumber || needsContestNumber || needsTenderUrl);
+
+  if (statusChanged || datesNeedUpdate || searchFieldsNeedUpdate) {
     const updateFields: Record<string, unknown> = {};
     const reasons: string[] = [];
+
+    if (nextTitle) {
+      updateFields.TITLE = nextTitle;
+      reasons.push(`title_announce_added: ${announceNumber}`);
+    }
+    if (needsTenderNumber) {
+      updateFields[LOT_TENDER_NUMBER_FIELD] = announceNumber;
+      reasons.push(`tender_number_filled: ${announceNumber}`);
+    }
+    if (needsContestNumber) {
+      updateFields[LOT_CONTEST_NUMBER_FIELD] = announceNumber;
+      reasons.push(`contest_number_filled: ${announceNumber}`);
+    }
+    if (needsTenderUrl) {
+      updateFields[LOT_TENDER_URL_FIELD] = announceUrl;
+      reasons.push("tender_url_filled");
+    }
 
     if (statusChanged) {
       updateFields.UF_CRM_6627AEBD85B4D = newStatus;
@@ -166,10 +211,12 @@ export function evaluateLotDealUpdate(
       reasons.push(`closedate_updated: ${wf.CLOSEDATE}`);
     }
 
-    const updatedComments = updateLotComments(deal.COMMENTS, row, bidWindow);
-    if (updatedComments && updatedComments !== (deal.COMMENTS || "").trim()) {
-      updateFields.COMMENTS = updatedComments;
-      reasons.push("comments_updated");
+    if (statusChanged || datesNeedUpdate) {
+      const updatedComments = updateLotComments(deal.COMMENTS, row, bidWindow);
+      if (updatedComments && updatedComments !== (deal.COMMENTS || "").trim()) {
+        updateFields.COMMENTS = updatedComments;
+        reasons.push("comments_updated");
+      }
     }
 
     if (companyId && !deal.COMPANY_ID) {
