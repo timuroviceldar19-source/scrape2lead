@@ -138,15 +138,19 @@ async function main(): Promise<void> {
     const chunk = chunks[i]!;
     const res = await callBitrixBatch(webhook, chunk);
     for (const cmd of chunk) {
-      if (res.errors.has(cmd.key)) {
+      const err = res.get(cmd.key)?.error;
+      if (err) {
         failed += 1;
-        console.warn(`[fail] ${cmd.key}: ${res.errors.get(cmd.key)}`);
+        console.warn(`[fail] ${cmd.key}: ${err.error} ${err.error_description ?? ""}`);
       } else {
         ok += 1;
       }
     }
-    if ((i + 1) % 10 === 0 || i + 1 === chunks.length) {
+    if ((i + 1) % 5 === 0 || i + 1 === chunks.length) {
       console.log(`Progress: batch ${i + 1}/${chunks.length} (ok=${ok}, failed=${failed})`);
+    }
+    if (i + 1 < chunks.length) {
+      await new Promise((r) => setTimeout(r, 300));
     }
   }
   console.log(`DONE: updated=${ok}, failed=${failed}`);
