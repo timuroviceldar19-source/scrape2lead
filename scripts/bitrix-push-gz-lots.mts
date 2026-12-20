@@ -5,6 +5,7 @@ import { gzPortalLaunchOptions } from "../src/kz/gzPortalTls.js";
 import { parseAnnounceCustomer, type AnnounceCustomer } from "../src/kz/goszakupAnnounceCustomer.js";
 import { fetchLotBidWindow, type LotBidWindow } from "../src/kz/goszakupLotWindow.js";
 import { bidWindowComment, bidWindowFields, isBidWindowClosed, isPlaceholderWindow } from "../src/bitrix/gzLotDates.js";
+import { BitrixClient as CoreBitrixClient } from "../src/bitrix/client.js";
 import {
   buildLotTitle,
   LOT_CONTEST_NUMBER_FIELD,
@@ -17,10 +18,15 @@ import {
   LOT_TENDER_URL_FIELD
 } from "../src/bitrix/gzLotFields.js";
 import {
+  DEFAULT_GZ_OUTCOMES_CONFIG_PATH,
   LOT_EXISTING_DEAL_FIELDS,
   evaluateLotDealUpdate,
   hasBidWindowInComment,
+  isPlanLotLinkEnabled,
+  loadGzItemFamilies,
   syncOpenLotDeals,
+  syncPlanLotLinks,
+  withPlanLotLinkLock,
   type ExistingLotDeal
 } from "../src/bitrix/gzLotSync.js";
 import {
@@ -57,6 +63,7 @@ interface CliArgs {
   enrichCompany: boolean;
   delayMs: number;
   syncOpen: boolean;
+  linkPlans: boolean;
   quantityRulesPath: string;
 }
 
@@ -92,6 +99,7 @@ function parseArgs(argv: string[]): CliArgs {
     enrichCompany: true,
     delayMs: DEFAULT_DELAY_MS,
     syncOpen: false,
+    linkPlans: false,
     quantityRulesPath: DEFAULT_GZ_QUANTITY_RULES_PATH
   };
 
@@ -107,6 +115,7 @@ function parseArgs(argv: string[]): CliArgs {
     else if (arg === "--no-company") args.enrichCompany = false;
     else if (arg === "--delay-ms") args.delayMs = Number(argv[++i]);
     else if (arg === "--sync-open") args.syncOpen = true;
+    else if (arg === "--link-plans") args.linkPlans = true;
     else if (arg === "--quantity-rules") args.quantityRulesPath = argv[++i] ?? DEFAULT_GZ_QUANTITY_RULES_PATH;
   }
 
@@ -129,6 +138,8 @@ async function main(): Promise<void> {
 
   const resolver = args.enrichCompany ? new CustomerResolver(args.delayMs) : null;
   const stats = { created: 0, updated: 0, companyLinked: 0, existing: 0, skipped: 0, filtered: 0, failed: 0, binMissing: 0 };
+  const newlyCreatedDealIds = new Set<string>();
+  const touchedLotDealIds = new Set<string>();
 
   // Batch the existing-deal lookups (1 crm.deal.list per row → 50 per request)
   // before the sequential enrichment loop. Company/browser enrichment and the
@@ -168,6 +179,7 @@ async function main(): Promise<void> {
         const companyId = customer ? await resolveCompanyId(client, customer, args, args.execute) : null;
 
         if (existingDeal) {
+          touchedLotDealIds.add(existingDeal.ID);
           const evalInitial = evaluateLotDealUpdate(existingDeal, row, null, companyId);
           let bidWindow: LotBidWindow | null = null;
           if (
@@ -219,6 +231,8 @@ async function main(): Promise<void> {
 
         const dealId = await client.addDeal(buildDealFields(row, args, companyId, bidWindow));
         stats.created += 1;
+        newlyCreatedDealIds.add(dealId);
+        touchedLotDealIds.add(dealId);
         if (companyId) stats.companyLinked += 1;
         console.log(`[created] ${dealOriginId} -> deal ${dealId}${companyId ? ` company ${companyId}` : ""}`);
       } catch (error) {
@@ -241,6 +255,35 @@ async function main(): Promise<void> {
       knownLotNumbers
     });
     stats.updated += syncStats.updated;
+  }
+
+  // Incremental Plan↔Lot linking (single-writer guarded, does NOT skip closeDay > todayAlmaty).
+  if (args.execute && isPlanLotLinkEnabled(process.env, args.linkPlans) && touchedLotDealIds.size > 0) {
+    try {
+      const linkClient = new CoreBitrixClient(args.webhookUrl, { requestDelayMs: 450 });
+      const itemFamilies = loadGzItemFamilies(DEFAULT_GZ_OUTCOMES_CONFIG_PATH);
+      const linkReport = await withPlanLotLinkLock(() =>
+        syncPlanLotLinks(linkClient, {
+          execute: true,
+          withComments: newlyCreatedDealIds.size > 0,
+          commentOnlyForLotIds: newlyCreatedDealIds,
+          targetLotIds: touchedLotDealIds,
+          token: goszakupToken,
+          itemFamilies,
+          requireEnabledEnv: true,
+          explicitEnableFlag: args.linkPlans,
+          onLog: (message) => console.log(message)
+        })
+      );
+      const t = linkReport.totals;
+      console.log(
+        `[plan-lot] incremental lots=${t.lotsUpdated}/${t.lotsToUpdate} plans=${t.plansUpdated}/${t.plansToUpdate} comments=${t.commentsPosted} errors=${t.errors}`
+      );
+      if (t.errors > 0 || t.verifyFailed > 0) process.exitCode = 1;
+    } catch (error) {
+      console.error(`[plan-lot] failed: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
+    }
   }
 
   console.log(

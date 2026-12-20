@@ -2,13 +2,62 @@
 (function () {
   "use strict";
 
+  const NB = "\u00a0";
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const nf0 = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });
   const nf1 = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const fmt = (n) => nf0.format(Math.round(n || 0));
   const mln = (n) => nf1.format((n || 0) / 1e6);
-  const money = (n) => `${mln(n)} млн ₸`;
-  const link = (url, text) => url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(text)}</a>` : esc(text);
+  const money = (n) => `${mln(n)}${NB}млн${NB}₸`;
+  const safeHttps = (url) => {
+    try {
+      const u = new URL(String(url || ""));
+      return u.protocol === "https:" && !u.username && !u.password ? u.href : "";
+    } catch {
+      return "";
+    }
+  };
+  const link = (url, text) => {
+    const safe = safeHttps(url);
+    return safe ? `<a href="${esc(safe)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>` : esc(text);
+  };
+  const dealUrlForId = (id) => {
+    if (!id) return "";
+    const portal = typeof PAYLOAD !== "undefined" && PAYLOAD && PAYLOAD.portal ? String(PAYLOAD.portal).replace(/\/+$/, "") : "";
+    return portal ? `${portal}/crm/deal/details/${encodeURIComponent(id)}/` : "";
+  };
+  const planWord = (n) => {
+    const a = Math.abs(n) % 100, b = a % 10;
+    return a > 10 && a < 20 ? "планов" : b === 1 ? "план" : b > 1 && b < 5 ? "плана" : "планов";
+  };
+  const renderPlanOrigin = (card, groupKey) => {
+    const linked = Array.isArray(card.linkedPlans) ? card.linkedPlans : [];
+    const foreignCount = Number(card.foreignPlanCount) || 0;
+    if (!linked.length && !foreignCount) return "";
+    const renderItem = (p, prefix) => {
+      const num = String(p.planNumber || "").trim();
+      const href = `#plans-${groupKey}?q=${encodeURIComponent(num || p.id || "")}`;
+      const planLink = num ? `<a href="${esc(href)}" data-pult-deeplink="plans">${prefix}№${esc(num)}</a>` : "";
+      const mgr = p.managerName ? `<span>${esc(p.managerName)}</span>` : "";
+      const dealHref = safeHttps(p.dealUrl) || (p.id ? dealUrlForId(p.id) : "");
+      const crm = dealHref ? link(dealHref, "Сделка плана ↗") : "";
+      return [planLink, mgr, crm].filter(Boolean).join(" · ");
+    };
+    const isSingle = !card.isConsolidated && linked.length === 1 && foreignCount === 0;
+    if (isSingle) {
+      return `<div class="radar-plan-origin">${renderItem(linked[0], `Из${NB}плана${NB}`)}</div>`;
+    }
+    const totalCount = foreignCount > 0
+      ? linked.length + foreignCount
+      : Math.max(linked.length, Number(card.linkedPlanCount) || 0);
+    const summary = foreignCount > 0
+      ? `Сводный: ${fmt(totalCount)}${NB}${planWord(totalCount)} (ваших:${NB}${fmt(linked.length)})`
+      : `Сводный: ${fmt(totalCount)}${NB}${planWord(totalCount)}`;
+    if (!linked.length) {
+      return `<div class="radar-plan-origin"><span>${summary}</span></div>`;
+    }
+    return `<div class="radar-plan-origin"><details><summary>${summary}</summary><ul class="radar-plan-origin-list">${linked.map((p) => `<li>${renderItem(p, `План${NB}`)}</li>`).join("")}</ul></details></div>`;
+  };
 
   function shortCustomerName(name) {
     if (!name) return "";
@@ -36,6 +85,7 @@
         method: "",
         timeFilter: "all",
         searchQuery: "",
+        pendingHighlight: "",
         missedOpen: false,
         expandedCol: { submitToday: false, discussion: false, secondChance: false }
       };
@@ -114,19 +164,20 @@
     document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshLiveBadges(); });
   }
 
-  function renderCard(card, hintsFor) {
+  function renderCard(card, hintsFor, groupKey) {
     const hints = hintsFor?.(card, card.qty > 0 ? card.sum / card.qty : 0);
 
     const dealLabel = `Сделка #${card.id} ↗`;
     const lotLink = card.lotUrl || card.announceUrl;
     const lotLabel = card.sourceType === "plan" ? "План ЭГЗ ↗" : "Лот ЭГЗ ↗";
     const end = liveEnd(card);
+    const searchKeys = [card.lotNumber, card.planNumber, ...(card.linkedPlans || []).map((p) => p.planNumber)].filter(Boolean).join(" ");
 
     return `
-      <div class="radar-card" data-deal-id="${esc(card.id)}"${end ? ` data-end="${esc(end)}"` : ""}>
+      <div class="radar-card" data-deal-id="${esc(card.id)}" data-search-keys="${esc(searchKeys)}"${end ? ` data-end="${esc(end)}"` : ""}>
         <div class="radar-card-head">
           <div class="radar-card-item">
-            <strong>${esc(card.itemName)}</strong>${card.qty ? ` <span class="dim">· ${fmt(card.qty)} шт.</span>` : ""}
+            <strong>${esc(card.itemName)}</strong>${card.qty ? ` <span class="dim">· ${fmt(card.qty)}${NB}шт.</span>` : ""}
             <div class="radar-card-meta"><span class="tag method">${esc(card.method)}</span>${card.kind ? ` <span class="dim">${esc(card.kind)}</span>` : ""}</div>
           </div>
           <div class="radar-card-right">
@@ -141,11 +192,12 @@
           ${card.customerBin ? `<span class="dim sub">${esc(card.customerBin)}</span>` : ""}
           ${hints?.customerHtml || ""}
         </div>
+        ${renderPlanOrigin(card, groupKey)}
         <div class="radar-card-foot">
           <span class="radar-mgr">${esc(card.managerName)}</span>
           <div class="radar-links">
             ${card.dealUrl ? link(card.dealUrl, dealLabel) : ""}
-            ${lotLink ? ` · ${link(lotLink, lotLabel)}` : ""}
+            ${lotLink ? `${card.dealUrl ? " · " : ""}${link(lotLink, lotLabel)}` : ""}
           </div>
         </div>
       </div>
@@ -161,7 +213,7 @@
     return a > 10 && a < 20 ? "закупок" : b === 1 ? "закупка" : b > 1 && b < 5 ? "закупки" : "закупок";
   };
 
-  function renderColumn(colKey, title, idx, cards, state, hintsFor) {
+  function renderColumn(colKey, title, idx, cards, state, hintsFor, groupKey) {
     const limit = state.expandedCol[colKey] ? cards.length : 6;
     const visibleCards = cards.slice(0, limit);
     const sum = cards.reduce((acc, c) => acc + (c.sum || 0), 0);
@@ -171,11 +223,11 @@
       <div class="radar-col" data-col="${colKey}">
         <div class="radar-col-head">
           <h3><span class="idx">${idx}</span>${title}</h3>
-          <span class="radar-col-meta">${fmt(cards.length)} ${countLabel} · <span class="num">${money(sum)}</span></span>
+          <span class="radar-col-meta">${fmt(cards.length)}${NB}${countLabel} · <span class="num">${money(sum)}</span></span>
         </div>
         <div class="radar-card-list">
           ${visibleCards.length > 0
-            ? visibleCards.map(c => renderCard(c, hintsFor)).join("")
+            ? visibleCards.map(c => renderCard(c, hintsFor, groupKey)).join("")
             : `<p class="muted">Нет закупок</p>`}
         </div>
         ${cards.length > 6 && !state.expandedCol[colKey]
@@ -194,13 +246,14 @@
     return /\d{2}:\d{2}/.test(String(endAt).slice(10)) ? `${day} ${iso.slice(11, 16)}` : day;
   }
 
-  function renderMissedRow(card) {
+  function renderMissedRow(card, groupKey) {
     const lotLink = card.lotUrl || card.announceUrl;
     const closedAt = formatClosedAt(card.endAt);
+    const searchKeys = [card.lotNumber, card.planNumber, ...(card.linkedPlans || []).map((p) => p.planNumber)].filter(Boolean).join(" ");
     return `
-      <li class="radar-missed-row" data-deal-id="${esc(card.id)}">
+      <li class="radar-missed-row" data-deal-id="${esc(card.id)}" data-search-keys="${esc(searchKeys)}">
         <div class="radar-missed-main">
-          <strong>${esc(card.itemName)}</strong>${card.qty ? ` <span class="dim">· ${fmt(card.qty)} шт.</span>` : ""}
+          <strong>${esc(card.itemName)}</strong>${card.qty ? ` <span class="dim">· ${fmt(card.qty)}${NB}шт.</span>` : ""}
           <span class="radar-missed-cust" title="${esc(card.customerName)}">${esc(shortCustomerName(card.customerName))}</span>
         </div>
         <div class="radar-missed-sum num">${money(card.sum)}</div>
@@ -209,27 +262,64 @@
           <span class="radar-mgr">${esc(card.managerName)}</span>
           <span class="radar-links">${card.dealUrl ? link(card.dealUrl, `Сделка #${card.id} ↗`) : ""}${lotLink ? `${card.dealUrl ? " · " : ""}${link(lotLink, "Лот ЭГЗ ↗")}` : ""}</span>
         </div>
+        ${renderPlanOrigin(card, groupKey)}
       </li>
     `;
   }
 
   // Пропущенные сроки за 7 дней: срок подачи прошёл, а сделка так и стоит в «Новой». Без таких лотов блока нет.
-  function renderMissed(baseCount, cards, open) {
+  function renderMissed(baseCount, cards, open, groupKey) {
     if (!baseCount) return "";
     const sum = cards.reduce((acc, c) => acc + (c.sum || 0), 0);
     return `
       <details class="radar-missed"${open ? " open" : ""}>
         <summary>
           <span class="radar-missed-title">Пропущенные сроки за 7 дней</span>
-          <span class="radar-missed-meta">${fmt(cards.length)} ${lotWord(cards.length)} · <span class="num">${money(sum)}</span></span>
+          <span class="radar-missed-meta">${fmt(cards.length)}${NB}${lotWord(cards.length)} · <span class="num">${money(sum)}</span></span>
         </summary>
         <p class="radar-missed-note">Приём заявок закончился, а сделка осталась в стадии «Новая». Свежие сверху.</p>
         ${cards.length
-          ? `<ul class="radar-missed-list" role="list">${cards.map(renderMissedRow).join("")}</ul>`
+          ? `<ul class="radar-missed-list" role="list">${cards.map((c) => renderMissedRow(c, groupKey)).join("")}</ul>`
           : `<p class="muted">Нет закупок</p>`}
       </details>
     `;
   }
+
+  function applyHighlight(el) {
+    if (!el) return;
+    el.classList.remove("pult-highlight");
+    void el.offsetWidth;
+    el.classList.add("pult-highlight");
+    setTimeout(() => el.classList.remove("pult-highlight"), 2600);
+    if (typeof el.scrollIntoView === "function") {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }
+
+  window.__applyRadarDeepLink = function (tab, query) {
+    const state = getState(tab);
+    const payload = typeof PAYLOAD === "undefined" ? null : PAYLOAD;
+    const viewer = payload && payload.viewer && payload.viewer.kind === "manager" ? payload.viewer : null;
+    state.timeFilter = "all";
+    state.method = "";
+    if (!viewer) {
+      let me = "";
+      try { me = localStorage.getItem("pult-me") || ""; } catch (e) {}
+      state.lastSyncedMe = me;
+      state.manualFilter = true;
+      state.managerId = "";
+    }
+    state.searchQuery = String(query || "");
+    state.pendingHighlight = String(query || "").trim().toLowerCase();
+    state.expandedCol = { submitToday: true, discussion: true, secondChance: true };
+    state.missedOpen = false;
+    const groupKey = tab === "radar-kt" ? "kt" : "ip";
+    const missed = payload?.radar?.[groupKey]?.missed || [];
+    const q = state.pendingHighlight;
+    if (q && missed.some((c) => `${c.lotNumber || ""} ${c.planNumber || ""} ${c.id || ""} ${(c.linkedPlans || []).map((p) => p.planNumber || "").join(" ")} ${c.customerName || ""} ${c.itemName || ""}`.toLowerCase().includes(q))) {
+      state.missedOpen = true;
+    }
+  };
 
   window.__renderRadarTab = function (tab, radarView, container) {
     if (!container) return;
@@ -290,7 +380,8 @@
     const matchesSearch = (card) => {
       const q = (state.searchQuery || "").trim().toLowerCase();
       if (!q) return true;
-      const text = `${card.itemName} ${card.lotNumber || ""} ${card.planNumber || ""} ${card.customerName} ${card.customerBin} ${card.method} ${card.managerName}`.toLowerCase();
+      const linkedNums = (card.linkedPlans || []).map((p) => p.planNumber || "").join(" ");
+      const text = `${card.itemName} ${card.lotNumber || ""} ${card.planNumber || ""} ${linkedNums} ${card.id || ""} ${card.customerName} ${card.customerBin} ${card.method} ${card.managerName}`.toLowerCase();
       return text.includes(q);
     };
 
@@ -344,45 +435,45 @@
     const renderKpisHtml = (d) => `
       <div class="tile">
         <span class="label">В работе на радаре</span>
-        <div class="v">${fmt(d.totalCount)} <small>${lotWord(d.totalCount)}</small></div>
-        <div class="sub">${mln(d.totalSum)} млн ₸</div>
+        <div class="v">${fmt(d.totalCount)}${NB}<small>${lotWord(d.totalCount)}</small></div>
+        <div class="sub">${money(d.totalSum)}</div>
       </div>
       <div class="tile tile-submit-counters">
         <span class="label">Сроки подачи</span>
         <div class="radar-deadline-counters">
           <div class="radar-deadline-item" data-radar-counter="today">
             <div class="radar-deadline-title">До конца дня</div>
-            <div class="v bad">${fmt(d.todayCount)} <small>${lotWord(d.todayCount)}</small></div>
-            <div class="sub">${mln(d.todaySum)} млн ₸</div>
+            <div class="v bad">${fmt(d.todayCount)}${NB}<small>${lotWord(d.todayCount)}</small></div>
+            <div class="sub">${money(d.todaySum)}</div>
           </div>
           <div class="radar-deadline-item" data-radar-counter="48h">
             <div class="radar-deadline-title">До 48 часов <span class="radar-deadline-note">(включая сегодня)</span></div>
-            <div class="v warn">${fmt(d.within48hCount)} <small>${lotWord(d.within48hCount)}</small></div>
-            <div class="sub">${mln(d.within48hSum)} млн ₸</div>
+            <div class="v warn">${fmt(d.within48hCount)}${NB}<small>${lotWord(d.within48hCount)}</small></div>
+            <div class="sub">${money(d.within48hSum)}</div>
           </div>
         </div>
       </div>
       <div class="tile">
         <span class="label">Обсуждение КД</span>
-        <div class="v">${fmt(d.discCount)} <small>${lotWord(d.discCount)}</small></div>
-        <div class="sub">${mln(d.discSum)} млн ₸</div>
+        <div class="v">${fmt(d.discCount)}${NB}<small>${lotWord(d.discCount)}</small></div>
+        <div class="sub">${money(d.discSum)}</div>
       </div>
       <div class="tile">
         <span class="label">Второй шанс (ИОИ)</span>
-        <div class="v good">${fmt(d.secondCount)} <small>${dealWord(d.secondCount)}</small></div>
-        <div class="sub">${mln(d.secondSum)} млн ₸</div>
+        <div class="v good">${fmt(d.secondCount)}${NB}<small>${dealWord(d.secondCount)}</small></div>
+        <div class="sub">${money(d.secondSum)}</div>
       </div>
       <div class="tile tile-missed${d.missedCount > 0 ? " is-bad" : ""}" data-radar-counter="missed">
         <span class="label">Пропущенные сроки</span>
-        <div class="v${d.missedCount > 0 ? " bad" : ""}">${fmt(d.missedCount)} <small>${lotWord(d.missedCount)}</small></div>
-        <div class="sub">${mln(d.missedSum)} млн ₸ · за 7 дней</div>
+        <div class="v${d.missedCount > 0 ? " bad" : ""}">${fmt(d.missedCount)}${NB}<small>${lotWord(d.missedCount)}</small></div>
+        <div class="sub">${money(d.missedSum)} · за 7 дней</div>
       </div>
     `;
 
     const renderGridHtml = (d) => `
-      ${renderColumn("submitToday", d.submitColTitle, "01", d.submitCards, state, state.hintsFor)}
-      ${renderColumn("discussion", "Успеть с замечанием", "02", d.discCards, state, state.hintsFor)}
-      ${renderColumn("secondChance", "Второй шанс", "03", d.secondCards, state, state.hintsFor)}
+      ${renderColumn("submitToday", d.submitColTitle, "01", d.submitCards, state, state.hintsFor, groupKey)}
+      ${renderColumn("discussion", "Успеть с замечанием", "02", d.discCards, state, state.hintsFor, groupKey)}
+      ${renderColumn("secondChance", "Второй шанс", "03", d.secondCards, state, state.hintsFor, groupKey)}
     `;
 
     const prevInput = container.querySelector(".radar-search-input");
@@ -456,12 +547,19 @@
     // toggle не всплывает: слушаем каждый новый <details>, чтобы раскрытый список пережил фильтры и поиск.
     const renderMissedBlock = (d) => {
       if (!missedEl) return;
-      missedEl.innerHTML = renderMissed(d.missedCount, d.missedCards, state.missedOpen);
+      missedEl.innerHTML = renderMissed(d.missedCount, d.missedCards, state.missedOpen, groupKey);
       const details = missedEl.querySelector("details.radar-missed");
       if (details) details.addEventListener("toggle", () => { state.missedOpen = details.open; });
     };
     renderMissedBlock(initialData);
     ensureLiveTimer();
+    if (state.pendingHighlight) {
+      const q = state.pendingHighlight;
+      state.pendingHighlight = "";
+      const cards = [...container.querySelectorAll(".radar-card, .radar-missed-row")];
+      const match = cards.find((el) => (el.dataset.searchKeys || "").toLowerCase().includes(q) || (el.dataset.dealId || "").toLowerCase() === q) || cards[0];
+      if (match) requestAnimationFrame(() => applyHighlight(match));
+    }
 
     const updateDynamicContent = () => {
       const d = computeViewData();

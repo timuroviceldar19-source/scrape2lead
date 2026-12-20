@@ -457,7 +457,7 @@ describe("wave 2 freshness: Playwright (1440 и 375 px)", () => {
         expect(fText).toContain("28.10 17:45 (UTC+5)");
 
         // Суммы сохраняются
-        expect(await page.locator("#month .month-tiles").innerText()).toContain("600 ₸");
+        expect(await page.locator("#month .month-tiles").innerText()).toContain("600\u00a0₸");
 
         // Шапка #liveText показывает сборку Пульта (не дату среза реестра)
         const liveInitial = await page.locator("#liveText").innerText();
@@ -539,7 +539,7 @@ describe("wave 2 freshness: Playwright (1440 и 375 px)", () => {
         const viewerFreshness = await page.locator("#monthFreshness").innerText();
         expect(viewerFreshness).toContain("сборка Пульта 29.10 14:30 (UTC+5)");
         expect(viewerFreshness).toContain("28.10 17:45 (UTC+5)");
-        expect(await page.locator("#month .month-tiles").innerText()).toContain("600 ₸");
+        expect(await page.locator("#month .month-tiles").innerText()).toContain("600\u00a0₸");
         expect(await page.locator("body").innerText()).not.toContain("Борис");
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 

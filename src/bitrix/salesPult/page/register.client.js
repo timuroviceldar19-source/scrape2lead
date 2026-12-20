@@ -6,14 +6,15 @@
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const nf0 = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });
   const nf1 = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const NB = "\u00a0";
   const fmt = (n) => nf0.format(Math.round(n || 0));
   const mln = (n) => nf1.format((n || 0) / 1e6);
-  const money = (n) => `${mln(n)} млн ₸`;
+  const money = (n) => `${mln(n)}${NB}млн${NB}₸`;
   const pct = (x) => `${Math.round((x || 0) * 100)}%`;
   const plural = (n, f) => {
     const a = Math.abs(n) % 100, b = a % 10;
     const w = a > 10 && a < 20 ? f[2] : b === 1 ? f[0] : b > 1 && b < 5 ? f[1] : f[2];
-    return `${fmt(n)} ${w}`;
+    return `${fmt(n)}${NB}${w}`;
   };
   const ddmm = (d) => `${d.slice(8, 10)}.${d.slice(5, 7)}`;
   const initials = (n) => n.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
@@ -64,7 +65,7 @@
     return { ...view, history: R.history, historyError: R.historyError };
   };
 
-  const tenge = (amount) => `${fmt(amount)} ₸`;
+  const tenge = (amount) => `${fmt(amount)}${NB}₸`;
   const egzUrl = (c) => {
     const id = String(c.id ?? "").trim();
     return id ? `https://procurement.gov.kz/ru/egzcontract/cpublic/show/${encodeURIComponent(id)}` : "";
@@ -195,11 +196,11 @@
     <div class="hero"><div>
       <span class="label">Продано с 1 ${["января","февраля","марта","апреля","мая","июня","июля","августа","сентября","октября","ноября","декабря"][M - 1]}</span>
       <div class="hero-num"><span class="big">${mln(T.sale).split(",")[0]}</span><span class="of">/ ${mln(T.plan).split(",")[0]}</span></div>
-      <div class="hero-amt">млн ₸ · ${pct(planPct)} плана <span class="muted">· ${plural(T.contracts, ["договор", "договора", "договоров"])}</span></div>
+      <div class="hero-amt">млн${NB}₸ · ${pct(planPct)} плана <span class="muted">· ${plural(T.contracts, ["договор", "договора", "договоров"])}</span></div>
       <div class="readout">
-        <div><span class="label">Вал</span><div class="v">${T.hasVal && T.val !== null ? `${mln(T.val)}<small> млн · ${pct(T.sale ? T.val / T.sale : 0)}</small>` : `<span class="dim">нет в файле</span>`}</div></div>
-        <div><span class="label">Бонус МОП</span><div class="v">${mln(T.bonusMop)}<small> млн</small></div></div>
-        ${VIEWER ? "" : `<div><span class="label">Бонус РОП</span><div class="v">${nf0.format(Math.round(T.bonusRop / 1000))}<small> тыс</small></div></div>`}
+        <div><span class="label">Вал</span><div class="v">${T.hasVal && T.val !== null ? `${mln(T.val)}<small>${NB}млн · ${pct(T.sale ? T.val / T.sale : 0)}</small>` : `<span class="dim">нет в файле</span>`}</div></div>
+        <div><span class="label">Бонус МОП</span><div class="v">${mln(T.bonusMop)}<small>${NB}млн</small></div></div>
+        ${VIEWER ? "" : `<div><span class="label">Бонус РОП</span><div class="v">${nf0.format(Math.round(T.bonusRop / 1000))}<small>${NB}тыс</small></div></div>`}
       </div>
       <p class="verdict">${VIEWER
         ? (over >= 0 ? `Ваш план перевыполнен на <b>${money(over)}</b>.` : `До вашего плана <b>${money(-over)}</b>.`)
@@ -292,7 +293,7 @@
   if (hasReconciliationSection) {
     const dealLink = (d) => `<a href="${esc(dealUrl(d))}" target="_blank" rel="noopener">${esc(d.title)}</a>`;
     const rows = [
-      ...closedDeals.map(d => `<div class="mismatch-row"><div class="info">${dealLink(d)} · ${esc(d.manager)}</div><div class="meta">${esc(fmt(d.amount) + " ₸")} · ${esc(ddmm(d.date))}</div></div>`),
+      ...closedDeals.map(d => `<div class="mismatch-row"><div class="info">${dealLink(d)} · ${esc(d.manager)}</div><div class="meta">${esc(fmt(d.amount) + NB + "₸")} · ${esc(ddmm(d.date))}</div></div>`),
       ...duplicates.map(d => `<div class="mismatch-row"><div class="info">${dealLink(d)} · ${esc(d.manager)}</div><div class="meta">Возможен дубль · в реестре у ${esc(d.registerManager)}</div></div>`)
     ];
     reconciliationHtml = `<div id="r-reconciliation"><h3>В CRM «Выигран», в реестре нет</h3><div class="reconciliation mismatches-list">${rows.length ? rows.join("") : "расхождений нет"}</div>
@@ -441,7 +442,7 @@
             <span data-l="Дата" class="num">${ddmm(c.signDate)}</span>
             <span data-l="Поставщик" class="nm">${esc(c.supplier)}</span>
             <span data-l="Заказчик" class="cust" title="${esc(c.customer)}">${esc(c.customer)}</span>
-            <span data-l="Сумма с НДС" class="num">${fmt(c.amountWithVat)} ₸</span>
+            <span data-l="Сумма с НДС" class="num">${fmt(c.amountWithVat)}${NB}₸</span>
             <span data-l="Способ закупки" class="dim" style="font-size:12px;">${esc(c.method)}</span>
             <span data-l="Договор" class="reg-contract-number">${egzUrl(c)
               ? `<a href="${esc(egzUrl(c))}" target="_blank" rel="noopener noreferrer">${esc(c.contractNumber || c.id)}</a>`
@@ -506,8 +507,8 @@
     if (disc.salesBelowCost.length > 0) {
       s += `<div style="margin-bottom:18px;">
         <span class="label" style="display:block; margin-bottom:8px;">Сделки с продажей ниже себестоимости:</span>
-        <div class="rows">
-          <div class="r head" style="grid-template-columns: 56px 110px minmax(0, 2fr) minmax(0, 2fr) 100px 100px 90px;">
+        <div class="table-scroll"><div class="rows reg-below-cost">
+          <div class="r head">
             <span class="label" data-l="Дата">Дата</span>
             <span class="label" data-l="Менеджер">Менеджер</span>
             <span class="label" data-l="Заказчик">Заказчик</span>
@@ -517,25 +518,25 @@
             <span class="label" data-l="Убыток">Убыток</span>
           </div>
           ${disc.salesBelowCost.map((r) => `
-            <div class="r" style="grid-template-columns: 56px 110px minmax(0, 2fr) minmax(0, 2fr) 100px 100px 90px; font-size:13px; padding:8px 0;">
+            <div class="r reg-below-cost-row">
               <span data-l="Дата" class="num">${ddmm(r.date)}</span>
               <span data-l="Менеджер" class="nm">${esc(r.manager)}</span>
               <span data-l="Заказчик" class="cust" title="${esc(r.customer)}">${esc(r.customer)}</span>
               <span data-l="Товар">${esc(r.product)}</span>
-              <span data-l="Продажа" class="num">${fmt(r.sale)} ₸</span>
-              <span data-l="Себестоимость" class="num">${fmt(r.cost)} ₸</span>
-              <span data-l="Убыток" class="num" style="color:var(--bad); font-weight:500;">−${fmt(Math.abs(r.cost - r.sale))} ₸</span>
+              <span data-l="Продажа" class="num">${fmt(r.sale)}${NB}₸</span>
+              <span data-l="Себестоимость" class="num">${fmt(r.cost)}${NB}₸</span>
+              <span data-l="Убыток" class="num reg-loss">−${fmt(Math.abs(r.cost - r.sale))}${NB}₸</span>
             </div>
           `).join("")}
-        </div>
+        </div></div>
       </div>`;
     }
 
     if (disc.retroChanges.length > 0) {
       s += `<div style="margin-bottom:18px;">
         <span class="label" style="display:block; margin-bottom:8px;">Правки и удаления задним числом:</span>
-        <div id="retro-changes-list" class="retro-list rows ${disc.retroChanges.length > 25 ? 'collapsed' : ''}">
-          <div class="r head" style="grid-template-columns: 56px 110px minmax(0, 2fr) minmax(0, 2fr) 90px 80px minmax(0, 2fr);">
+        <div class="table-scroll"><div id="retro-changes-list" class="retro-list rows reg-retro ${disc.retroChanges.length > 25 ? 'collapsed' : ''}">
+          <div class="r head">
             <span class="label" data-l="Дата">Дата</span>
             <span class="label" data-l="Менеджер">Менеджер</span>
             <span class="label" data-l="Заказчик">Заказчик</span>
@@ -551,23 +552,23 @@
             let changeDesc = esc(fileNote ? fileNote[0] : note);
             if (rc.diff) {
               const parts = [];
-              if (rc.diff.sale) parts.push(`Сумма: ${fmt(rc.diff.sale.before)} → ${fmt(rc.diff.sale.after)} ₸`);
-              if (rc.diff.cost) parts.push(`Закуп: ${fmt(rc.diff.cost.before)} → ${fmt(rc.diff.cost.after)} ₸`);
+              if (rc.diff.sale) parts.push(`Сумма: ${fmt(rc.diff.sale.before)} → ${fmt(rc.diff.sale.after)}${NB}₸`);
+              if (rc.diff.cost) parts.push(`Закуп: ${fmt(rc.diff.cost.before)} → ${fmt(rc.diff.cost.after)}${NB}₸`);
               if (rc.diff.manager) parts.push(`Менеджер: ${esc(rc.diff.manager.before)} → ${esc(rc.diff.manager.after)}`);
               if (rc.diff.date) parts.push(`Дата: ${ddmm(rc.diff.date.before)} → ${ddmm(rc.diff.date.after)}`);
               changeDesc = [...parts, changeDesc].filter(Boolean).join("<br>");
             }
-            return `<div class="r" style="grid-template-columns: 56px 110px minmax(0, 2fr) minmax(0, 2fr) 90px 80px minmax(0, 2fr); font-size:13px; padding:8px 0;">
+            return `<div class="r reg-retro-row">
               <span data-l="Дата" class="num">${ddmm(rc.date)}</span>
               <span data-l="Менеджер" class="nm">${esc(rc.manager)}</span>
               <span data-l="Заказчик" class="cust" title="${esc(rc.customer)}">${esc(rc.customer)}</span>
               <span data-l="Товар">${esc(rc.product)}</span>
-              <span data-l="Сумма" class="num">${fmt(rc.sale)} ₸</span>
+              <span data-l="Сумма" class="num">${fmt(rc.sale)}${NB}₸</span>
               <span data-l="Тип"><span class="pill ${rc.type === "deleted" ? "bad" : "warn"}">${rc.type === "deleted" ? "удалено" : "изменено"}</span></span>
-              <span data-l="Что изменилось" class="dim" style="font-size:12px;">${changeDesc}</span>
+              <span data-l="Что изменилось" class="dim reg-change-desc">${changeDesc}</span>
             </div>`;
           }).join("")}
-        </div>`;
+        </div></div>`;
       if (disc.retroChanges.length > 25) {
         s += `<div style="margin-top:12px;">
           <button type="button" class="btn-toggle-portal" onclick="

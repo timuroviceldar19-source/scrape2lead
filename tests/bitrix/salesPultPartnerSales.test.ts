@@ -156,7 +156,7 @@ describe("партнёрские продажи: страницы", () => {
       const errors: string[] = []; page.on("pageerror", (e) => errors.push(e.message));
       try {
         await page.setContent(renderRegisterHtml(reg));
-        expect(await page.locator("#r-month .hero-amt").textContent()).toContain("2 договора");
+        expect(await page.locator("#r-month .hero-amt").textContent()).toContain("2\u00a0договора");
         expect(await page.locator("#r-month .verdict").textContent()).toContain("Партнёрские продажи");
         const block = page.locator("#r-partner");
         expect(await block.locator("h2").textContent()).toContain("Партнёрские продажи");
@@ -197,7 +197,7 @@ describe("партнёрские продажи: страницы", () => {
     try {
       await page.setContent(renderPultHtml(f.payload));
       const tile = page.locator(".month-tiles > .month-tile").nth(1);
-      expect(await tile.locator(".tile-note").textContent()).toContain("партнёрские 2,0 млн отдельно");
+      expect(await tile.locator(".tile-note").textContent()).toContain("партнёрские 2,0\u00a0млн отдельно");
       expect(await page.locator(".month-tiles > .month-tile").first().locator(".tile-value").textContent()).toMatch(/^4\s/);
       expect(await page.locator(".partner-note").textContent()).toContain("в выручку не входят, в договорах учтены");
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

@@ -121,11 +121,14 @@
 }
 .fr-tile .v {
   font-weight: 300;
-  font-size: 30px;
+  font-size: clamp(18px, 2.1vw, 32px);
   letter-spacing: -0.04em;
   line-height: 1.15;
   margin-top: 6px;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: break-word;
+  white-space: normal;
+  font-variant-numeric: tabular-nums;
 }
 .fr-tile .v small {
   font: 400 12px var(--mono);
@@ -408,9 +411,8 @@
   font: 400 13px var(--mono);
 }
 
-@media (max-width: 1000px) {
+@media (max-width: 1100px) {
   .fr-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .fr-tile .v { font-size: 26px; }
 }
 @media (max-width: 760px) {
   .fr-company-title { font-size: 22px; }
@@ -422,8 +424,11 @@
   .fr-lvl3 td:first-child { padding-left: 52px; }
   .fr-bd-bar td { padding-left: 18px; }
 }
-@media (max-width: 480px) {
+@media (max-width: 640px) {
   .fr-tiles { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 480px) {
   .fr-tile { padding: 12px 14px; }
-  .fr-tile .v { font-size: 24px; }
+  .fr-table thead th:first-child,
+  .fr-table tbody td:first-child { min-width: 136px; max-width: 165px; }
 }

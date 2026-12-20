@@ -2,14 +2,20 @@ import { enrichManagerNames } from "../managerNames.js";
 import { toCurrentPortalUrl } from "../../../kz/goszakupOrigin.js";
 import { ReadOnlyBitrixClient } from "../../reporting/readOnlyClient.js";
 import { loadMarketConfig } from "../../../kz/market/config.js";
+import { LINKED_LOTS_FIELD, comparePlanPriority, parseCrmDealRef } from "../../gzPlanLotLink.js";
 import { buildPlansMonitorView } from "./aggregate.js";
 import { attachLostWinners, loadOutcomePartnerBins } from "./lostTo.js";
 import type { NormalizedPlanDeal, PlanOutcome, PlansMonitorView } from "./types.js";
 
+export type CollectedPlanDeal = NormalizedPlanDeal & {
+  linkedLotIds?: string[];
+  pointId?: string;
+};
+
 export const PLAN_DEAL_SELECT_FIELDS = [
   "ID", "TITLE", "CATEGORY_ID", "STAGE_ID", "STAGE_SEMANTIC_ID", "CLOSED",
   "ASSIGNED_BY_ID", "DATE_CREATE", "OPPORTUNITY", "ORIGINATOR_ID", "ORIGIN_ID",
-  "UF_CRM_PLAN_ID", "UF_CRM_1782386293000_IU_XLS",
+  "UF_CRM_PLAN_ID", "UF_CRM_1782386293000_IU_XLS", "UF_CRM_6A436D5A3614C",
   "UF_CRM_PLAN_LINK", "UF_CRM_1782386571874_IU_XLS",
   "UF_CRM_PLAN_STATUS", "UF_CRM_6627AEBD85B4D", "UF_CRM_1713874909541",
   "UF_CRM_S2L_GZ_OUTCOME",
@@ -21,7 +27,8 @@ export const PLAN_DEAL_SELECT_FIELDS = [
   "UF_CRM_1715597423325",
   "UF_CRM_6627AEBD67FFF", "UF_CRM_COUNT", "UF_CRM_1713874871715",
   "UF_CRM_6627AEBD5E68B", "UF_CRM_PRICE_PER_UNIT", "UF_CRM_1713874858791",
-  "UF_CRM_6627AEBD4503E", "UF_CRM_1713874828510"
+  "UF_CRM_6627AEBD4503E", "UF_CRM_1713874828510",
+  LINKED_LOTS_FIELD
 ] as const;
 
 const MONTHS = ["январ", "феврал", "март", "апрел", "май", "июн", "июл", "август", "сентябр", "октябр", "ноябр", "декабр"];
@@ -103,10 +110,13 @@ function isPlanDeal(d: Record<string, unknown>): boolean {
   if (![9, 41, 29].includes(category) || originator === "scrape2lead-gz-lots" || origin.startsWith("gz-lot:")) return false;
   return originator === "scrape2lead-gz-plans" || Boolean(field(d, "UF_CRM_PLAN_ID", "UF_CRM_1782386293000_IU_XLS") || /\[GZ (\d+)\]/.exec(title) || origin.startsWith("gz-plan:"));
 }
-export function normalizePlanDeal(d: Record<string, unknown>, options: NormalizePlanOptions): NormalizedPlanDeal | null {
+export function normalizePlanDeal(d: Record<string, unknown>, options: NormalizePlanOptions): CollectedPlanDeal | null {
   if (!isPlanDeal(d)) return null;
   const title = text(d.TITLE);
   const planNumber = field(d, "UF_CRM_PLAN_ID", "UF_CRM_1782386293000_IU_XLS") || /\[GZ (\d+)\]/.exec(title)?.[1] || "";
+  const origin = text(d.ORIGIN_ID);
+  const pointId = field(d, "UF_CRM_6A436D5A3614C") || (origin.startsWith("gz-plan:") ? origin.slice("gz-plan:".length).trim() : "");
+  const linkedLotIds = parseCrmDealRef(d.UF_CRM_S2L_LINKED_LOTS);
   const itemName = field(d, "UF_CRM_6627AEBD54B8D", "UF_CRM_ENSTRU_NAME", "UF_CRM_1713874845756") || title.split("—")[0].replace(/\[GZ \d+\]/, "").trim();
   const truCode = field(d, "UF_CRM_6A436D5A19612", "UF_CRM_REF_ENSTRU_CODE", "UF_CRM_S2L_GZ_TRU");
   const group = productGroup(truCode, itemName);
@@ -123,7 +133,7 @@ export function normalizePlanDeal(d: Record<string, unknown>, options: Normalize
   else if (/^(published|contract-draft):/.test(outcomeKey) || /опубликован|проект договора|договор/.test(status)) outcomeCategory = "published";
   const id = text(d.ID), managerId = text(d.ASSIGNED_BY_ID);
   const customerBin = field(d, "UF_CRM_6627AEBD7C2D2", "UF_CRM_1713874902207");
-  return {
+  const deal: CollectedPlanDeal = {
     id, group, managerId, managerName: options.managerNames?.get(managerId) || `ID ${managerId || "—"}`,
     dealUrl: https(`${(options.portal || "").replace(/\/+$/, "")}/crm/deal/details/${encodeURIComponent(id)}/`),
     // В старых сделках ссылка на goszakup.gov.kz: домен не открывается, показываем новый.
@@ -136,23 +146,21 @@ export function normalizePlanDeal(d: Record<string, unknown>, options: Normalize
     method: field(d, "UF_CRM_6627AEBD4503E", "UF_CRM_1713874828510") || "Не указан",
     portalStatus, outcomeKey, outcomeCategory, isOpen, isNewStage: isOpen && (stage === "NEW" || stage.endsWith(":NEW")), isWonCrm: semantic === "S", isLostCrm: semantic === "F"
   };
+  if (linkedLotIds.length > 0) deal.linkedLotIds = linkedLotIds;
+  if (pointId) deal.pointId = pointId;
+  return deal;
 }
 /** Один rootrecordId — один пункт, независимо от товарной группы и ORIGIN_ID. */
-export function dedupePlanDeals(deals: readonly NormalizedPlanDeal[]): NormalizedPlanDeal[] {
-  const result: NormalizedPlanDeal[] = [];
+export function dedupePlanDeals<T extends NormalizedPlanDeal>(deals: readonly T[]): T[] {
+  const result: T[] = [];
   const positions = new Map<string, number>();
-  const compare = (a: NormalizedPlanDeal, b: NormalizedPlanDeal): number =>
-    Number(a.outcomeCategory === "won") - Number(b.outcomeCategory === "won") ||
-    Number(a.isOpen) - Number(b.isOpen) ||
-    Number(Boolean(a.truCode.trim())) - Number(Boolean(b.truCode.trim())) ||
-    a.id.localeCompare(b.id, "en", { numeric: true });
   for (const deal of deals) {
     const key = deal.planNumber.trim();
     const position = key ? positions.get(key) : undefined;
     if (position === undefined) {
       if (key) positions.set(key, result.length);
       result.push(deal);
-    } else if (compare(deal, result[position]) > 0) result[position] = deal;
+    } else if (comparePlanPriority(deal, result[position]) > 0) result[position] = deal;
   }
   return result;
 }
@@ -165,7 +173,14 @@ export interface CollectPlansOptions extends NormalizePlanOptions {
   formerManagerIds?: Iterable<string>;
   onDeals?: (deals: NormalizedPlanDeal[]) => void;
 }
-export async function collectPlansMonitor(options: CollectPlansOptions): Promise<PlansMonitorView> {
+export interface CollectPlanDealsResult {
+  deals: CollectedPlanDeal[];
+  formerManagerIds: Set<string>;
+  startedMs: number;
+  error?: string;
+}
+
+export async function collectPlanDeals(options: CollectPlansOptions): Promise<CollectPlanDealsResult> {
   const started = performance.now();
   try {
     const rows = await options.reader.listAllBatched<Record<string, unknown>>("crm.deal.list", {
@@ -179,7 +194,7 @@ export async function collectPlansMonitor(options: CollectPlansOptions): Promise
     // Отдельный шаг: принадлежность к планам не зависит от стадии CRM.
     const withoutDuplicateStages = planRows.filter(d => !/DUPLICATE|DOUBLE/i.test(text(d.STAGE_ID)));
     console.log(`[Планы] на стадии «Дубль»: ${planRows.length - withoutDuplicateStages.length}`);
-    const normalized = withoutDuplicateStages.map(d => normalizePlanDeal(d, { ...options, managerNames: names })).filter((d): d is NormalizedPlanDeal => d !== null);
+    const normalized = withoutDuplicateStages.map(d => normalizePlanDeal(d, { ...options, managerNames: names })).filter((d): d is CollectedPlanDeal => d !== null);
     console.log(`[Планы] вне групп: ${withoutDuplicateStages.length - normalized.length}`);
     const deals = dedupePlanDeals(normalized);
     console.log(`[Планы] повторов: ${normalized.length - deals.length}`);
@@ -194,14 +209,27 @@ export async function collectPlansMonitor(options: CollectPlansOptions): Promise
     }
     for (const d of deals) d.managerName = names.get(d.managerId) || `ID ${d.managerId || "—"}`;
     await attachLostWinners(options.reader, deals, loadOutcomePartnerBins());
-    options.onDeals?.(deals);
-    const view = buildPlansMonitorView(deals, { asOfDate: options.asOfDate, formerManagerIds: former });
-    const hidden = [...former].filter(id => deals.some(d => d.managerId === id));
-    if (hidden.length) console.log(`[Планы] ушедшие сотрудники вне таблицы менеджеров: ${hidden.length}`);
-    console.log(`[Планы] сделок: ${deals.length}, ИП: ${view.ip!.total.count}, КТ: ${view.kt!.total.count} (${Math.round(performance.now() - started)} мс)`);
-    return view;
+    return { deals, formerManagerIds: former, startedMs: started };
   } catch {
     // Ошибки транспорта могут содержать URL вебхука: не передаём их в публичный payload.
-    return { asOf: options.asOfDate, error: "Не удалось загрузить планы из Битрикс24. Повторим при следующем обновлении." };
+    return {
+      deals: [],
+      formerManagerIds: new Set(),
+      startedMs: started,
+      error: "Не удалось загрузить планы из Битрикс24. Повторим при следующем обновлении."
+    };
   }
+}
+
+export async function collectPlansMonitor(options: CollectPlansOptions): Promise<PlansMonitorView> {
+  const result = await collectPlanDeals(options);
+  if (result.error) {
+    return { asOf: options.asOfDate, error: result.error };
+  }
+  options.onDeals?.(result.deals);
+  const view = buildPlansMonitorView(result.deals, { asOfDate: options.asOfDate, formerManagerIds: result.formerManagerIds });
+  const hidden = [...result.formerManagerIds].filter(id => result.deals.some(d => d.managerId === id));
+  if (hidden.length) console.log(`[Планы] ушедшие сотрудники вне таблицы менеджеров: ${hidden.length}`);
+  console.log(`[Планы] сделок: ${result.deals.length}, ИП: ${view.ip!.total.count}, КТ: ${view.kt!.total.count} (${Math.round(performance.now() - result.startedMs)} мс)`);
+  return view;
 }

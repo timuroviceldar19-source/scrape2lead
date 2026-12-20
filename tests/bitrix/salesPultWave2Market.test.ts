@@ -623,7 +623,7 @@ describe("волна 2: Playwright UI для «Все договоры за ме
 
       const summaryText = await page.locator("#tab-ip .market-all-summary").textContent();
       expect(summaryText).toContain("Показано 50 из 65");
-      expect(summaryText).toContain("65 договоров");
+      expect(summaryText).toContain("65\u00a0договоров");
       expect(summaryText).toContain("совпадает со сводкой");
 
       // Пагинация с клавиатуры («Показать ещё» -> 65 строк, фокус переходит на «Свернуть список»)

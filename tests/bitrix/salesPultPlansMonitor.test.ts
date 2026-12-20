@@ -278,7 +278,7 @@ describe("монитор планов: Chromium", () => {
       await check("plans-ip", "2026-10", 1);
       expect(await page.locator("#tab-plans-ip").textContent()).not.toContain("Ноябрь");
       for (const selector of [".share", ".plans-breakdown", ".plans-open", ".plans-customers"]) {
-        expect(await page.locator(`#tab-plans-ip ${selector}`).textContent()).toContain("2 млн");
+        expect(await page.locator(`#tab-plans-ip ${selector}`).textContent()).toContain("2\u00a0млн");
       }
       await page.locator('#tab-plans-ip .months .col[data-m="2026-11"]').click();
       await check("plans-ip", "2026-11", 4);

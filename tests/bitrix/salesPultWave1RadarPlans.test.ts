@@ -260,9 +260,9 @@ describe("Wave 1 Browser UI: Radar & Plans", () => {
         expect(await col1Head.innerText()).toContain("Все в приёме");
         expect(await col1Cards.count()).toBe(4);
         expect(await todayCounter.innerText()).toContain("1");
-        expect(await todayCounter.innerText()).toContain("4,0 млн ₸");
+        expect(await todayCounter.innerText()).toContain("4,0\u00a0млн\u00a0₸");
         expect(await h48Counter.innerText()).toContain("3");
-        expect(await h48Counter.innerText()).toContain("12,0 млн ₸");
+        expect(await h48Counter.innerText()).toContain("12,0\u00a0млн\u00a0₸");
 
         // Switch timeFilter -> "До 48 ч"
         await radarTab.locator('button[data-radar-time="48h"]').click();
@@ -290,18 +290,18 @@ describe("Wave 1 Browser UI: Radar & Plans", () => {
         // submitToday for s: 6101 (today, 4M), 6102 (48h boundary, 3M) -> today=1 (4,0M), 48h=2 (7,0M)
         await radarTab.locator('button[data-radar-mgr="s"]').click();
         expect(await todayCounter.innerText()).toContain("1");
-        expect(await todayCounter.innerText()).toContain("4,0 млн ₸");
+        expect(await todayCounter.innerText()).toContain("4,0\u00a0млн\u00a0₸");
         expect(await h48Counter.innerText()).toContain("2");
-        expect(await h48Counter.innerText()).toContain("7,0 млн ₸");
+        expect(await h48Counter.innerText()).toContain("7,0\u00a0млн\u00a0₸");
         expect(await col1Cards.count()).toBe(2);
 
         // Filter by method "Конкурс" while manager "s" is active:
         // submitToday for s + Конкурс: only 6102 (48h boundary, 3M) -> today=0 (0,0M), 48h=1 (3,0M)
         await radarTab.locator('button[data-radar-method="Конкурс"]').click();
         expect(await todayCounter.innerText()).toContain("0");
-        expect(await todayCounter.innerText()).toContain("0,0 млн ₸");
+        expect(await todayCounter.innerText()).toContain("0,0\u00a0млн\u00a0₸");
         expect(await h48Counter.innerText()).toContain("1");
-        expect(await h48Counter.innerText()).toContain("3,0 млн ₸");
+        expect(await h48Counter.innerText()).toContain("3,0\u00a0млн\u00a0₸");
         expect(await col1Cards.count()).toBe(1);
         expect(await col1Cards.first().getAttribute("data-deal-id")).toBe("6102");
 
@@ -372,7 +372,7 @@ describe("Wave 1 Browser UI: Radar & Plans", () => {
         await page.locator("#meSelect").selectOption("t");
         expect(await todayCounter.innerText()).toContain("0");
         expect(await h48Counter.innerText()).toContain("1");
-        expect(await h48Counter.innerText()).toContain("5,0 млн ₸");
+        expect(await h48Counter.innerText()).toContain("5,0\u00a0млн\u00a0₸");
         await page.locator("#meSelect").selectOption("");
 
         // 2. PLANS: "Найти открытый план" keyboard jump, focus & sticky header clearance

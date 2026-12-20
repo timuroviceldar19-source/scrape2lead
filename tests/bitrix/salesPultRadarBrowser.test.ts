@@ -296,7 +296,7 @@ describe("Sales Pult Radar Browser UI", () => {
       // Check card contents: item name, sum, customer, links
       const firstCard = col1Cards.first();
       expect(await firstCard.innerText()).toContain("Интерактивная панель 75");
-      expect(await firstCard.innerText()).toContain("6,5 млн ₸");
+      expect(await firstCard.innerText()).toContain("6,5\u00a0млн\u00a0₸");
       expect(await firstCard.innerText()).toContain("Сделка #4301");
       expect(await firstCard.innerText()).toContain("Школа-лицей №1");
 

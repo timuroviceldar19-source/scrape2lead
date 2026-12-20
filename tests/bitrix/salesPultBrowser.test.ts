@@ -923,7 +923,7 @@ describe('OP contracts in the pult browser', () => {
       await page.setContent(renderPultHtml(f.payload));
       await page.locator('.month-more > summary').click();
       await page.waitForFunction(()=>document.querySelector('#month .big')?.textContent==='3');
-      expect(await page.locator('#month').innerText()).toContain('600 ₸');
+      expect(await page.locator('#month').innerText()).toContain('600\u00a0₸');
       expect((await page.locator('#month .awaiting-register').innerText()).replace(/\s+/g,' ')).toContain('ещё 1 сделка');
       expect(await page.locator('#sales').innerText()).toContain('по Битриксу, предварительно');
       expect(await page.locator('#sales .trow.body.tender').innerText()).toContain('по Битриксу, предварительно');

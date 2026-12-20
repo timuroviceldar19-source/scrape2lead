@@ -67,9 +67,9 @@ it.each([1440, 375])("доля побед менеджеров и итога, с
       expect(await beta.locator(".plan-win-share .hbar").count()).toBe(0);
       expect(await gamma.locator(".plan-win-share").textContent()).toBe("0%");
       expect(await gamma.locator(".hbar > span").getAttribute("style")).toContain("width:0%");
-      expect(await alpha.locator(".plan-win-counts .plan-win-desktop").textContent()).toBe("9 / 22");
+      expect(await alpha.locator(".plan-win-counts .plan-win-desktop").textContent()).toBe("9\u00a0/\u00a022");
       expect(await managers.locator(".r.head > span").allTextContents()).toEqual([
-        "Место", "Менеджер", "Доля побед", "Выиграл / Проиграл", "Сумма", "Шт. / В работе / Новых"
+        "№", "Менеджер", "Доля побед", "Выиграл / Проиграл", "Сумма", "Шт. / В работе / Новых"
       ]);
       expect(await managers.textContent()).toContain("Доля побед — выигранные (F3 и партнёр) из закупок с известным итогом; показывается от 10 итогов");
       // Sorting and expansion remain intact.
@@ -79,13 +79,13 @@ it.each([1440, 375])("доля побед менеджеров и итога, с
       const tile = pane.locator(".plans-outcomes .plan-win-total");
       expect(await tile.locator(".v").textContent()).toBe("24%по сумме 14% · из 42 с итогом");
       expect(await pane.locator(".plans-outcomes > div > .label").allTextContents()).toEqual([
-        "Забрали мы (F3 + партнёр)", "Ушло конкурентам", "Доля побед", "Отменено / изменено", "Новые за 7 дней"
+        "Забрали мы (F3 + партнёр)", "Ушло конкурентам", "Доля побед", "Отменено / изменено", "Новые за 7 дней", "Вышли в лот"
       ]);
       expect(await pane.locator(".readout:not(.plans-outcomes) .label").allTextContents()).toEqual([
         "В работе", "Ждут разбора (стадия «Новая»)", "Опубликовано / Договор"
       ]);
       if (width === 1440) {
-        expect(await alpha.locator(".plan-win-counts").innerText()).toBe("9 / 22");
+        expect(await alpha.locator(".plan-win-counts").innerText()).toBe("9\u00a0/\u00a022");
         const boxes = await pane.locator(".plans-outcomes > div").evaluateAll(els => els.map(el => ({ top: el.getBoundingClientRect().top, left: el.getBoundingClientRect().left })));
         expect(boxes[0].top).toBe(boxes[2].top);
         expect(boxes[3].top).toBeGreaterThan(boxes[0].top);

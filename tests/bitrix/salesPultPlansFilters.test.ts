@@ -247,7 +247,7 @@ it("13 месяцев на 390×664: таблица и выбранные кно
   try {
     await page.goto(pathToFileURL(file).href + "#plans-ip/2026-10");
     const pane = page.locator("#tab-plans-ip");
-    expect(await page.locator("#planMonths button").count()).toBe(14);
+    expect(await page.locator("#planMonths button").count()).toBe(16);
     expect(await pane.locator(".plan-filters").getAttribute("role")).toBe("group");
     await pane.locator('[data-plan-filter="managerId"][data-value="30"]').click();
     const bounds = await pane.locator(".plans-table").evaluate(el => ({ top: el.getBoundingClientRect().top, stickyBottom: document.querySelector(".dateline")!.getBoundingClientRect().bottom }));

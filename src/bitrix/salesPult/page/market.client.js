@@ -7,15 +7,16 @@
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const nf0 = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });
   const nf1 = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const NB = "\u00a0";
   const fmt = (n) => nf0.format(Math.round(n || 0));
   const mln = (n) => nf1.format((n || 0) / 1e6);
-  const money = (n) => `${mln(n)} млн ₸`;
+  const money = (n) => `${mln(n)}${NB}млн${NB}₸`;
   const pct = (x) => `${Math.round((x || 0) * 100)}%`;
   const pct1 = (x) => `${nf1.format((x || 0) * 100)}%`;
   const plural = (n, f) => {
     const a = Math.abs(n) % 100, b = a % 10;
     const w = a > 10 && a < 20 ? f[2] : b === 1 ? f[0] : b > 1 && b < 5 ? f[1] : f[2];
-    return `${fmt(n)} ${w}`;
+    return `${fmt(n)}${NB}${w}`;
   };
   const ddmm = (d) => `${d.slice(8, 10)}.${d.slice(5, 7)}`;
   // Из комплектов и мультимедийных систем на рынок идёт только стоимость панелей: подписи говорят об этом прямо.
@@ -125,7 +126,7 @@
       return contractRow(
         url,
         c.us ? "us" : "",
-        `<span class="num">${ddmm(c.date)}</span><span class="market-all-cust" title="${esc(c.customer)}">${esc(short(c.customer, 70))}</span><span class="market-all-supp" title="${esc(c.supplier)}">${esc(tooShort(c.supplier, 34))}</span><span>${esc(kindLabel(c.kind))}</span><span class="num">${fmt(c.qty)}</span><span class="num">${mln(c.sum)} млн</span><span class="dim">${esc(c.method)}</span>`
+        `<span class="num">${ddmm(c.date)}</span><span class="market-all-cust" title="${esc(c.customer)}">${esc(short(c.customer, 70))}</span><span class="market-all-supp" title="${esc(c.supplier)}">${esc(tooShort(c.supplier, 34))}</span><span>${esc(kindLabel(c.kind))}</span><span class="num">${fmt(c.qty)}</span><span class="num">${mln(c.sum)}${NB}млн</span><span class="dim">${esc(c.method)}</span>`
       );
     }).join("");
 
@@ -388,19 +389,19 @@
 
     const kitsSum = (V.kinds || []).filter(k => k.kind in PANEL_SHARE_KINDS).reduce((sum, k) => sum + k.sum, 0);
     const scopeHtml = isIp && !V.legacySummary
-      ? `<p class="market-scope">Отдельные панели и доски: <b>${mln(V.total.sum - kitsSum)} млн ₸</b><br>Панели внутри учебных комплектов и мультимедийных систем: <b>${mln(kitsSum)} млн ₸</b> (только стоимость панелей, не весь договор)</p>`
+      ? `<p class="market-scope">Отдельные панели и доски: <b>${mln(V.total.sum - kitsSum)}${NB}млн${NB}₸</b><br>Панели внутри учебных комплектов и мультимедийных систем: <b>${mln(kitsSum)}${NB}млн${NB}₸</b> (только стоимость панелей, не весь договор)</p>`
       : "";
     const pending = isIp ? MK?.educationPending?.[V.month] : null;
     const pendingHtml = pending?.contracts > 0
-      ? `<details class="education-pending"><summary>На проверке: ${plural(pending.contracts, ["договор", "договора", "договоров"])} на ${mln(pending.sum)} млн ₸, в суммы не входят</summary><ul>${pending.ids.map(id => `<li><a href="https://procurement.gov.kz/ru/egzcontract/cpublic/show/${esc(id)}" target="_blank" rel="noopener noreferrer">Договор ${esc(id)}</a></li>`).join("")}</ul></details>`
+      ? `<details class="education-pending"><summary>На проверке: ${plural(pending.contracts, ["договор", "договора", "договоров"])} на ${mln(pending.sum)}${NB}млн${NB}₸, в суммы не входят</summary><ul>${pending.ids.map(id => `<li><a href="https://procurement.gov.kz/ru/egzcontract/cpublic/show/${esc(id)}" target="_blank" rel="noopener noreferrer">Договор ${esc(id)}</a></li>`).join("")}</ul></details>`
       : "";
     const ytdHtml = V.ytd
       ? `<div class="ytd-box" style="margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--rule-2);">
           <span class="label" style="display:block;margin-bottom:8px;">С января по ${MONTHS[M - 1]} ${V.month.slice(0, 4)} года</span>
           <div class="readout" style="border:0;padding:0;">
-            <div><span class="label">Доля F3 и партнёров</span><div class="v">${pct1(V.ytd.share)}<small> · ${mln(V.ytd.sum)} млн</small></div></div>
+            <div><span class="label">Доля F3 и партнёров</span><div class="v">${pct1(V.ytd.share)}<small> · ${mln(V.ytd.sum)}${NB}млн</small></div></div>
             <div><span class="label">Место F3 и партнёров</span><div class="v">${V.ytd.rank || "—"}<small> из ${V.ytd.totalSuppliers}</small></div></div>
-            <div><span class="label">Договоры компаний с начала года</span><div class="v" style="font-size:12px;line-height:1.4;margin-top:4px;">${V.ytd.companies.map((c) => `<div><b>${esc(c.name)}:</b> договоры на ${mln(c.sum)} млн ₸ <span class="dim">— ${pct1(c.share)} всего рынка</span></div>`).join("")}</div></div>
+            <div><span class="label">Договоры компаний с начала года</span><div class="v" style="font-size:12px;line-height:1.4;margin-top:4px;">${V.ytd.companies.map((c) => `<div><b>${esc(c.name)}:</b> договоры на ${mln(c.sum)}${NB}млн${NB}₸ <span class="dim">— ${pct1(c.share)} всего рынка</span></div>`).join("")}</div></div>
           </div>
         </div>`
       : "";
@@ -411,10 +412,10 @@
     };
 
     // A supplier row opens the supplier's contracts: whom it sold to; the F3 row also shows which of our companies signed.
-    const supplierCells = (x, i) => `<span class="rk">${i + 1}</span><span class="nm" title="${esc(x.name + (x.details ? ` (${x.details})` : ""))}"><span>${esc(tooShort(x.name, 44))}</span>${x.details ? `<span class="dim" style="display:block;font-size:10px;line-height:1.2;margin-top:2px;">${esc(x.details)}</span>` : ""}</span>${bar(V.suppliers[0]?.sum ? x.sum / V.suppliers[0].sum * 100 : 0, x.us ? "ink" : "")}<span class="num">${mln(x.sum)} млн</span><span class="num">${x.contracts}</span>`;
+    const supplierCells = (x, i) => `<span class="rk">${i + 1}</span><span class="nm" title="${esc(x.name + (x.details ? ` (${x.details})` : ""))}"><span>${esc(tooShort(x.name, 44))}</span>${x.details ? `<span class="dim" style="display:block;font-size:10px;line-height:1.2;margin-top:2px;">${esc(x.details)}</span>` : ""}</span>${bar(V.suppliers[0]?.sum ? x.sum / V.suppliers[0].sum * 100 : 0, x.us ? "ink" : "")}<span class="num">${mln(x.sum)}${NB}млн</span><span class="num">${x.contracts}</span>`;
     const supplierContracts = (x) => {
       const list = x.contractList || [];
-      return `<div class="cust-list rows">${list.map((c) => contractRow(c.url, c.us ? "us" : "", `<span class="num">${ddmm(c.date)}</span><span class="cust" title="${esc(c.customer)}">${esc(short(c.customer, 90))}<span class="dim sub">${esc(x.us ? `${tooShort(c.supplier, 30)} · ${kindLabel(c.kind)}` : kindLabel(c.kind))}</span></span><span class="num">${fmt(c.qty)} шт</span><span class="num">${mln(c.sum)} млн</span>`)).join("")}${moreContracts(x, list)}</div>`;
+      return `<div class="cust-list rows">${list.map((c) => contractRow(c.url, c.us ? "us" : "", `<span class="num">${ddmm(c.date)}</span><span class="cust" title="${esc(c.customer)}">${esc(short(c.customer, 90))}<span class="dim sub">${esc(x.us ? `${tooShort(c.supplier, 30)} · ${kindLabel(c.kind)}` : kindLabel(c.kind))}</span></span><span class="num">${fmt(c.qty)}${NB}шт</span><span class="num">${mln(c.sum)}${NB}млн</span>`)).join("")}${moreContracts(x, list)}</div>`;
     };
     const supplierRow = (x, i) => (x.contractList || []).length
       ? `<details class="cust-d"><summary class="r${x.us ? " us" : ""}">${supplierCells(x, i)}</summary>${supplierContracts(x)}</details>`
@@ -423,12 +424,12 @@
     let s = `${freshnessHtml}${V.legacySummary ? `<p class="note-warn">Доступна сводка месяца. Детальная разбивка появится после обновления кэша.</p>` : ""}<section class="block reveal">${head("01", `Рынок ${title} · ${MONTHS[M - 1]}`, "госзакупки, все каналы · без НДС · нажмите на поставщика, чтобы увидеть договоры")}
     <div class="hero"><div>
       <span class="label">Объём рынка</span>
-      <div class="hero-num"><span class="big">${fmt(V.total.sum / 1e6)}</span><span class="of">млн ₸</span></div>
+      <div class="hero-num"><span class="big">${fmt(V.total.sum / 1e6)}</span><span class="of">млн${NB}₸</span></div>
       <div class="hero-amt">${plural(V.total.contracts, ["договор", "договора", "договоров"])} <span class="muted">· ${plural(V.total.suppliers, ["поставщик", "поставщика", "поставщиков"])}</span></div>
       ${scopeHtml}
       ${pendingHtml}
       <div class="readout">
-        <div><span class="label">Доля F3 и партнёров</span><div class="v">${pct1(V.us.share)}<small> · ${mln(V.us.sum)} млн</small></div></div>
+        <div><span class="label">Доля F3 и партнёров</span><div class="v">${pct1(V.us.share)}<small> · ${mln(V.us.sum)}${NB}млн</small></div></div>
         <div><span class="label">Место F3 и партнёров</span><div class="v">${V.us.rank || "—"}<small> из ${V.total.suppliers}</small></div></div>
         <div><span class="label">К 1–${Number(V.prev.toDay)} ${MONTHS_S[M >= 2 ? M - 2 : 11]}</span><div class="v ${deltaCls}">${deltaText}<small> рынок</small></div></div>
       </div>
@@ -436,7 +437,7 @@
       ${ytdHtml}
     </div><div><div class="share rows"><div class="r head"><span></span><span class="label">Поставщик</span><span class="label">Доля рынка</span><span class="label">Сумма</span><span class="label">Дог.</span></div>
       ${V.suppliers.slice(0, 10).map(supplierRow).join("")}
-      <div class="r"><span></span><span class="dim">Остальные ${Math.max(0, V.total.suppliers - 10)}</span><span></span><span class="num">${mln(V.othersSum + V.suppliers.slice(10).reduce((a, x) => a + x.sum, 0))} млн</span><span></span></div>
+      <div class="r"><span></span><span class="dim">Остальные ${Math.max(0, V.total.suppliers - 10)}</span><span></span><span class="num">${mln(V.othersSum + V.suppliers.slice(10).reduce((a, x) => a + x.sum, 0))}${NB}млн</span><span></span></div>
     </div></div></div></section>`;
 
     // 02 По месяцам
@@ -454,7 +455,7 @@
       : "";
 
     const ourCompanies = V.ourCompanies || [];
-    const unitLabel = isIp ? "млн ₸" : '<span class="desktop">млн ₸</span><span class="mobile">млрд ₸</span>';
+    const unitLabel = isIp ? `млн${NB}₸` : `<span class="desktop">млн${NB}₸</span><span class="mobile">млрд${NB}₸</span>`;
     const darkLabel = ourCompanies.length > 1
       ? `${ourCompanies.map((c) => esc(c.name)).join(" и ")} тёмным`
       : "наша часть тёмным";
@@ -503,26 +504,26 @@
 
     s += `<section class="block reveal">${head("03", "Каналы и цены", `${MONTHS[M - 1]}`)}<p class="lead">${chLead}</p><div class="two">
     <div><div class="sub-h"><h3>Как покупают</h3><span class="label">рынок · наша доля</span></div><div class="meth rows">
-      ${V.methods.map((x) => `<div class="r"><span>${esc(x.name)} <span class="dim">${x.contracts}</span></span>${bar(V.methods[0]?.sum ? x.sum / V.methods[0].sum * 100 : 0, "", null)}<span class="num">${mln(x.sum)} млн</span><span class="num">${pct(x.sum ? x.us / x.sum : 0)}</span></div>`).join("")}</div></div>
+      ${V.methods.map((x) => `<div class="r"><span>${esc(x.name)} <span class="dim">${x.contracts}</span></span>${bar(V.methods[0]?.sum ? x.sum / V.methods[0].sum * 100 : 0, "", null)}<span class="num">${mln(x.sum)}${NB}млн</span><span class="num">${pct(x.sum ? x.us / x.sum : 0)}</span></div>`).join("")}</div></div>
     <div><div class="sub-h"><h3>Цена за штуку</h3><span class="label">полоса — средние 50% рынка, ● — наша</span></div><div class="price rows">
       ${V.kinds.map((k) => {
         const hi = Math.max(k.p75, k.usMed || 0) * 1.15 || 1;
         const X = (v) => (v / hi * 100).toFixed(1);
-        return `<div class="r"><span>${esc(kindLabel(k.kind, true))} <span class="dim">${plural(Math.round(k.qty), ["шт", "шт", "шт"])}</span></span><div class="range"><span class="ax"></span><span class="iqr" style="left:${X(k.p25)}%;width:${(Number(X(k.p75)) - Number(X(k.p25))).toFixed(1)}%"></span><span class="med" style="left:${X(k.med)}%"></span>${k.usMed ? `<span class="usm" style="left:${X(k.usMed)}%"></span>` : ""}</div><span class="num">${fmt(k.med)} <span class="dim">₸ рынок</span></span><span class="num">${k.usMed ? fmt(k.usMed) : "—"} <span class="dim">₸ мы</span></span></div>`;
+        return `<div class="r"><span>${esc(kindLabel(k.kind, true))} <span class="dim">${plural(Math.round(k.qty), ["шт", "шт", "шт"])}</span></span><div class="range"><span class="ax"></span><span class="iqr" style="left:${X(k.p25)}%;width:${(Number(X(k.p75)) - Number(X(k.p25))).toFixed(1)}%"></span><span class="med" style="left:${X(k.med)}%"></span>${k.usMed ? `<span class="usm" style="left:${X(k.usMed)}%"></span>` : ""}</div><span class="num">${fmt(k.med)}${NB}<span class="dim">₸${NB}рынок</span></span><span class="num">${k.usMed ? fmt(k.usMed) : "—"}${NB}<span class="dim">₸${NB}мы</span></span></div>`;
       }).join("")}</div></div>
   </div></section>`;
 
     // 04 Крупные договоры не у нас
     s += `<section class="block reveal">${head("04", "Крупные договоры не у нас", `${MONTHS[M - 1]} · топ-10 по сумме · строка открывает договор`)}<div class="lost rows">
     <div class="r head"><span class="label">Дата</span><span class="label">Заказчик</span><span class="label">Поставщик</span><span class="label">Товар</span><span class="label">Шт</span><span class="label">Сумма</span><span class="label">Канал</span></div>
-    ${V.lost.map((x) => contractRow(x.url, "", `<span class="num">${ddmm(x.date)}</span><span class="cust" title="${esc(x.customer)}">${esc(short(x.customer, 70))}</span><span class="cust" title="${esc(x.supplier)}">${esc(tooShort(x.supplier, 34))}</span><span>${esc(kindLabel(x.kind))}</span><span class="num">${fmt(x.qty)}</span><span class="num">${mln(x.sum)} млн</span><span class="dim">${esc(x.method)}</span>`)).join("")}</div></section>`;
+    ${V.lost.map((x) => contractRow(x.url, "", `<span class="num">${ddmm(x.date)}</span><span class="cust" title="${esc(x.customer)}">${esc(short(x.customer, 70))}</span><span class="cust" title="${esc(x.supplier)}">${esc(tooShort(x.supplier, 34))}</span><span>${esc(kindLabel(x.kind))}</span><span class="num">${fmt(x.qty)}</span><span class="num">${mln(x.sum)}${NB}млн</span><span class="dim">${esc(x.method)}</span>`)).join("")}</div></section>`;
 
     // 05 Крупнейшие заказчики
     // A customer row opens the list of the customer's contracts; each one links to the portal.
-    const customerCells = (x) => `<span class="cust" title="${esc(x.name)}">${esc(short(x.name, 100))}</span><span class="num">${mln(x.sum)} млн</span><span class="num">${x.contracts}</span><div>${bar(x.sum ? x.us / x.sum * 100 : 0, "ink")}<span class="dim">${x.us ? money(x.us) : "ничего"}</span></div>`;
+    const customerCells = (x) => `<span class="cust" title="${esc(x.name)}">${esc(short(x.name, 100))}</span><span class="num">${mln(x.sum)}${NB}млн</span><span class="num">${x.contracts}</span><div>${bar(x.sum ? x.us / x.sum * 100 : 0, "ink")}<span class="dim">${x.us ? money(x.us) : "ничего"}</span></div>`;
     const customerContracts = (x) => {
       const list = x.contractList || [];
-      return `<div class="cust-list rows">${list.map((c) => contractRow(c.url, c.us ? "us" : "", `<span class="num">${ddmm(c.date)}</span><span class="cust" title="${esc(c.supplier)}">${esc(tooShort(c.supplier, 60))}</span><span>${esc(kindLabel(c.kind))}</span><span class="num">${fmt(c.qty)} шт</span><span class="num">${mln(c.sum)} млн</span>`)).join("")}${moreContracts(x, list)}</div>`;
+      return `<div class="cust-list rows">${list.map((c) => contractRow(c.url, c.us ? "us" : "", `<span class="num">${ddmm(c.date)}</span><span class="cust" title="${esc(c.supplier)}">${esc(tooShort(c.supplier, 60))}</span><span>${esc(kindLabel(c.kind))}</span><span class="num">${fmt(c.qty)}${NB}шт</span><span class="num">${mln(c.sum)}${NB}млн</span>`)).join("")}${moreContracts(x, list)}</div>`;
     };
     s += `<section class="block reveal">${head("05", "Крупнейшие заказчики", `${MONTHS[M - 1]} · наша доля у каждого · нажмите, чтобы увидеть договоры`)}<div class="cust rows">
     <div class="r head"><span class="label">Заказчик</span><span class="label">Купил</span><span class="label">Дог.</span><span class="label">У нас</span></div>

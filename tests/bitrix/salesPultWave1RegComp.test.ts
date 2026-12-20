@@ -463,7 +463,7 @@ describe("Wave 1: «Выручка» и «Конкуренты» в браузе
         await page.setContent(renderRegisterHtml(variant!.reg));
         expect(await page.locator('#r-month a[href="#r-missing"]').count()).toBe(1);
         expect(await page.locator('#r-month a[href="#r-reconciliation"]').count()).toBe(1);
-        expect(await page.locator('#r-month a[href="#r-reconciliation"]').innerText()).toContain("1 сделка");
+        expect(await page.locator('#r-month a[href="#r-reconciliation"]').innerText()).toContain("1\u00a0сделка");
         expect(await page.locator(".mgr .r.body").count()).toBe(1);
         expect(await page.locator("#r-reconciliation").innerText()).toContain("Тестовая сделка 1");
         expect(await page.locator("#r-reconciliation").innerText()).not.toContain("Тестовый дубль 2");

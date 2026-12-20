@@ -158,7 +158,7 @@ it.each([375, 1440])("подсказки, фильтры, поиск и копи
     await page.getByRole("button", { name: "Скопировать выборку для чата" }).click();
     const copied = await page.locator("body").getAttribute("data-copied");
     expect(copied).toContain(deal.dealUrl);
-    expect(copied).toMatch(/240\s000 ₸/);
+    expect(copied).toMatch(/240\s000\u00a0₸/);
     expect(copied).not.toContain(otherDeal.dealUrl);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     if (width === 375) {

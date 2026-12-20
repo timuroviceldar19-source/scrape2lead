@@ -100,18 +100,47 @@
   const liveText = document.getElementById("liveText");
   if (liveText && P.generatedAt) liveText.textContent = P.generatedAt;
 
-  function moveInd() {
-    const secInd = document.querySelector(".sections .ind");
-    const activeLink = document.querySelector(".sections a[aria-current='page']");
-    if (secInd && activeLink) {
-      const linkStyle = getComputedStyle(activeLink);
-      const left = parseFloat(linkStyle.paddingLeft);
-      const right = parseFloat(linkStyle.paddingRight);
-      secInd.style.left = activeLink.offsetLeft + left + "px";
-      secInd.style.width = activeLink.offsetWidth - left - right + "px";
+  function syncNavOverflow(nav, activeLink) {
+    if (!nav) return;
+    const overflowing = nav.scrollWidth > nav.clientWidth + 2;
+    nav.classList.toggle("is-overflowing", overflowing);
+    if (!overflowing) {
+      delete nav.dataset.indScrolled;
+      return;
+    }
+    if (activeLink && !nav.dataset.indScrolled) {
+      const left = activeLink.offsetLeft;
+      const right = left + activeLink.offsetWidth;
+      if (left < nav.scrollLeft || right > nav.scrollLeft + nav.clientWidth) {
+        nav.scrollLeft = Math.max(0, left - (nav.clientWidth - activeLink.offsetWidth) / 2);
+      }
+      nav.dataset.indScrolled = "1";
     }
   }
 
+  function moveInd() {
+    const nav = document.querySelector(".sections");
+    const secInd = document.querySelector(".sections .ind");
+    const activeLink = document.querySelector(".sections a[aria-current='page']");
+    syncNavOverflow(nav, activeLink);
+    if (!secInd || !activeLink) return;
+    const linkStyle = getComputedStyle(activeLink);
+    const left = parseFloat(linkStyle.paddingLeft) || 0;
+    const right = parseFloat(linkStyle.paddingRight) || 0;
+    secInd.style.left = activeLink.offsetLeft + left + "px";
+    secInd.style.width = Math.max(0, activeLink.offsetWidth - left - right) + "px";
+  }
+
+  if (typeof ResizeObserver !== "undefined") {
+    const headerBar = document.querySelector(".bar");
+    const headerNav = document.querySelector(".sections");
+    const headerObserver = new ResizeObserver(() => {
+      moveInd();
+      syncStickyHeights();
+    });
+    if (headerBar) headerObserver.observe(headerBar);
+    if (headerNav) headerObserver.observe(headerNav);
+  }
   addEventListener("resize", () => {
     resizeChart?.();
     moveInd();

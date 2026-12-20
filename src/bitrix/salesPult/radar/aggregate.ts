@@ -3,13 +3,20 @@ import type {
   RadarColumnKey,
   RadarGroupView,
   RadarKpis,
+  RadarPlanOrigin,
   RadarView
 } from "./types.js";
-export type { RadarCard, RadarColumnKey, RadarGroupView, RadarKpis, RadarView };
+export type { RadarCard, RadarColumnKey, RadarGroupView, RadarKpis, RadarPlanOrigin, RadarView };
 import type { NormalizedPlanDeal } from "../plans/types.js";
 import { loadMarketConfig } from "../../../kz/market/config.js";
 import { toCurrentPortalUrl } from "../../../kz/goszakupOrigin.js";
 import { isPlaceholderWindow } from "../../gzLotDates.js";
+import {
+  extractLotPlanPrefix,
+  isConsolidatedLotNumber,
+  parseCrmDealRef,
+  type PultLinkLotInput
+} from "../../gzPlanLotLink.js";
 
 /** Сколько часов после конца приёма заявок лот ещё показывается в «Пропущенных сроках». */
 export const RADAR_MISSED_WINDOW_HOURS = 7 * 24;
@@ -28,6 +35,9 @@ export interface RadarRawDeal {
   OPPORTUNITY?: string | number | null;
   ORIGIN_ID?: string | null;
   COMMENTS?: string | null;
+  UF_CRM_PLAN_ID?: string | number | null;
+  UF_CRM_PLAN_LINK?: string | null;
+  UF_CRM_S2L_LINKED_PLANS?: unknown;
   UF_CRM_6627AEBD4503E?: string | null; // method
   UF_CRM_6627AEBD54B8D?: string | null; // itemName
   UF_CRM_6627AEBD67FFF?: string | number | null; // quantity
@@ -123,15 +133,92 @@ function parseAlmatyTimestamp(str: string | null | undefined): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
-export function parseRadarLotDeal(raw: RadarRawDeal, options: ParseRadarDealOptions): RadarCard | null {
+export interface RadarLotMetadata {
+  id: string;
+  lotNumber: string;
+  planNumber: string;
+  status: string;
+  lotUrl: string;
+  startAt: string | null;
+  endAt: string | null;
+  hasExplicitWindowEnd: boolean;
+  isOpen: boolean;
+  isConsolidated: boolean;
+}
+
+export function extractRadarLotMetadata(raw: RadarRawDeal): RadarLotMetadata {
   const id = cleanText(raw.ID);
+  const origin = cleanText(raw.ORIGIN_ID);
+  const comments = cleanText(raw.COMMENTS);
+  const lotNumber = origin.startsWith("gz-lot:")
+    ? origin.slice(7)
+    : /GZ лот:\s*([^\s()]+)/i.exec(comments)?.[1] || "";
+  const isConsolidated = isConsolidatedLotNumber(lotNumber);
+  const planNumber = extractLotPlanPrefix(lotNumber) || (isConsolidated ? "" : cleanText(raw.UF_CRM_PLAN_ID));
+  const status = cleanText(raw.UF_CRM_6627AEBD85B4D) || /Статус:\s*([^\n\r]+)/i.exec(comments)?.[1]?.trim() || "Опубликован";
+  const lotUrl = httpsUrl(/Лот:\s*(https?:\/\/[^\s\n\r]+)/i.exec(comments)?.[1]);
+  const windowMatch = /Приём заявок:\s*(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?|-)\s*—\s*(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?|-)/i.exec(comments);
+  let startAt: string | null = null;
+  let endAt: string | null = null;
+  if (windowMatch) {
+    if (windowMatch[1] && windowMatch[1] !== "-") startAt = windowMatch[1].trim();
+    if (windowMatch[2] && windowMatch[2] !== "-") endAt = windowMatch[2].trim();
+  }
+  if (!startAt && raw.BEGINDATE) startAt = cleanText(raw.BEGINDATE).slice(0, 10);
+  if (!endAt && raw.CLOSEDATE) endAt = cleanText(raw.CLOSEDATE).slice(0, 10);
+  const semantic = cleanText(raw.STAGE_SEMANTIC_ID);
+  const closed = cleanText(raw.CLOSED);
+  const isOpen = semantic !== "S" && semantic !== "F" && closed !== "Y";
+  return {
+    id,
+    lotNumber,
+    planNumber,
+    status,
+    lotUrl,
+    startAt,
+    endAt,
+    hasExplicitWindowEnd: Boolean(windowMatch?.[2] && windowMatch[2] !== "-"),
+    isOpen,
+    isConsolidated
+  };
+}
+
+/** Converts a raw Bitrix lot deal into an input for `attachPlanLotLinksForPult` (reusing radar metadata parsing). */
+export function toPultLinkLotInput(
+  raw: RadarRawDeal,
+  options: { managerNames?: ReadonlyMap<string, string>; portal?: string } = {}
+): PultLinkLotInput {
+  const meta = extractRadarLotMetadata(raw);
+  const managerId = cleanText(raw.ASSIGNED_BY_ID);
+  const portal = (options.portal || "").replace(/\/+$/, "");
+  const linkedPlanIds = parseCrmDealRef(raw.UF_CRM_S2L_LINKED_PLANS);
+  return {
+    id: meta.id,
+    lotNumber: meta.lotNumber,
+    lotUrl: meta.lotUrl,
+    dealUrl: portal && meta.id ? `${portal}/crm/deal/details/${encodeURIComponent(meta.id)}/` : "",
+    status: meta.status,
+    endAt: meta.endAt,
+    dateCreate: raw.DATE_CREATE ?? null,
+    isOpen: meta.isOpen,
+    closed: raw.CLOSED ?? null,
+    stageSemanticId: raw.STAGE_SEMANTIC_ID ?? null,
+    stageId: cleanText(raw.STAGE_ID) || undefined,
+    managerId: managerId || undefined,
+    managerName: options.managerNames?.get(managerId) || (managerId ? `ID ${managerId}` : undefined),
+    sum: parseNumber(raw.OPPORTUNITY),
+    linkedPlanIds: linkedPlanIds.length > 0 ? linkedPlanIds : undefined,
+    UF_CRM_PLAN_ID: raw.UF_CRM_PLAN_ID ?? null,
+    UF_CRM_S2L_LINKED_PLANS: raw.UF_CRM_S2L_LINKED_PLANS
+  };
+}
+
+export function parseRadarLotDeal(raw: RadarRawDeal, options: ParseRadarDealOptions): RadarCard | null {
+  const meta = extractRadarLotMetadata(raw);
+  const { id, lotNumber, planNumber, status, lotUrl, startAt, endAt, isOpen, isConsolidated } = meta;
   if (!id) return null;
 
   const title = cleanText(raw.TITLE);
-  const origin = cleanText(raw.ORIGIN_ID);
-  const lotNumber = origin.startsWith("gz-lot:") ? origin.slice(7) : /GZ лот:\s*([^\s()]+)/i.exec(cleanText(raw.COMMENTS))?.[1] || "";
-  const planNumber = (/^(\d+)/.exec(lotNumber)?.[1]) || "";
-
   const itemName = cleanText(raw.UF_CRM_6627AEBD54B8D) || title.split("—")[1]?.trim() || title;
   const group = classifyProductGroup("", itemName);
   if (!group) return null;
@@ -141,24 +228,10 @@ export function parseRadarLotDeal(raw: RadarRawDeal, options: ParseRadarDealOpti
   const method = cleanText(raw.UF_CRM_6627AEBD4503E) || /Способ закупки:\s*([^\n\r]+)/i.exec(comments)?.[1]?.trim() || "Не указан";
   const customerName = cleanText(raw.UF_CRM_6627AEBD72587) || /Заказчик:\s*([^\n\r]+)/i.exec(comments)?.[1]?.trim() || "Заказчик не указан";
   const customerBin = (/БИН\s*:?\s*(\d{12})/i.exec(customerName)?.[1]) || (/БИН\s*:?\s*(\d{12})/i.exec(comments)?.[1]) || "";
-  const status = cleanText(raw.UF_CRM_6627AEBD85B4D) || /Статус:\s*([^\n\r]+)/i.exec(comments)?.[1]?.trim() || "Опубликован";
 
-  const lotUrl = httpsUrl(/Лот:\s*(https?:\/\/[^\s\n\r]+)/i.exec(comments)?.[1]);
   const announceUrl = httpsUrl(/Объявление:\s*(https?:\/\/[^\s\n\r]+)/i.exec(comments)?.[1]);
   const announceNumber = /Объявление:\s*(\d+)/i.exec(comments)?.[1] || "";
   const announceName = /Объявление:\s*\d+\s*—\s*([^\n\r]+)/i.exec(comments)?.[1]?.trim() || "";
-
-  // Bid window parsing from comments
-  const windowMatch = /Приём заявок:\s*(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?|-)\s*—\s*(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?|-)/i.exec(comments);
-  let startAt: string | null = null;
-  let endAt: string | null = null;
-
-  if (windowMatch) {
-    if (windowMatch[1] && windowMatch[1] !== "-") startAt = windowMatch[1].trim();
-    if (windowMatch[2] && windowMatch[2] !== "-") endAt = windowMatch[2].trim();
-  }
-  if (!startAt && raw.BEGINDATE) startAt = cleanText(raw.BEGINDATE).slice(0, 10);
-  if (!endAt && raw.CLOSEDATE) endAt = cleanText(raw.CLOSEDATE).slice(0, 10);
 
   const managerId = cleanText(raw.ASSIGNED_BY_ID);
   const managerName = options.managerNames?.get(managerId) || (managerId ? `ID ${managerId}` : "Не назначен");
@@ -189,9 +262,6 @@ export function parseRadarLotDeal(raw: RadarRawDeal, options: ParseRadarDealOpti
     }
   }
 
-  const semantic = cleanText(raw.STAGE_SEMANTIC_ID);
-  const closed = cleanText(raw.CLOSED);
-  const isOpen = semantic !== "S" && semantic !== "F" && closed !== "Y";
   const stage = cleanText(raw.STAGE_ID);
   const isNewStage = isOpen && (stage === "NEW" || stage.endsWith(":NEW"));
 
@@ -206,7 +276,7 @@ export function parseRadarLotDeal(raw: RadarRawDeal, options: ParseRadarDealOpti
     // Приём заявок закончился. Пропущенный срок — только если сделку так и не взяли в работу («Новая»),
     // окно закрылось не раньше 7 дней назад и срок настоящий: из строки «Приём заявок» или дата, которую
     // поставил импорт, а не заглушка Битрикса «день создания + 7 дней». Остальные истёкшие лоты не показываем.
-    const realDeadline = Boolean(windowMatch?.[2] && windowMatch[2] !== "-") || !isPlaceholderWindow(raw);
+    const realDeadline = meta.hasExplicitWindowEnd || !isPlaceholderWindow(raw);
     if (!isNewStage || !realDeadline || hoursLeft < -RADAR_MISSED_WINDOW_HOURS) return null;
     column = "missed";
   } else if (/прием заявок|прием ценовых|дополнение заявок|ожидание проведения аукциона/i.test(statusLower)) {
@@ -247,7 +317,8 @@ export function parseRadarLotDeal(raw: RadarRawDeal, options: ParseRadarDealOpti
     isToday,
     isWithin48h,
     column,
-    isNewStage
+    isNewStage,
+    ...(isConsolidated ? { isConsolidated: true } : {})
   };
 }
 
@@ -287,6 +358,8 @@ export function parseRadarPlanDeal(plan: NormalizedPlanDeal, options: ParseRadar
 export interface BuildRadarViewOptions extends ParseRadarDealOptions {
   lotDeals: RadarRawDeal[];
   planDeals?: NormalizedPlanDeal[];
+  lotLinkedPlansById?: ReadonlyMap<string, readonly RadarPlanOrigin[]>;
+  lotLinkedPlansByNumber?: ReadonlyMap<string, readonly RadarPlanOrigin[]>;
 }
 
 export type RadarColumns = Pick<RadarGroupView, RadarColumnKey>;
@@ -322,10 +395,27 @@ export function emptyRadarGroup(group: "ИП" | "КТ"): RadarGroupView {
   return { group, kpis: computeRadarKpis(columns), ...columns };
 }
 
+function attachLotPlanOrigins(
+  card: RadarCard,
+  options: BuildRadarViewOptions
+): RadarCard {
+  const rawOrigins = options.lotLinkedPlansById?.get(card.id)
+    ?? (card.lotNumber ? options.lotLinkedPlansByNumber?.get(card.lotNumber) : undefined);
+  if (!rawOrigins || rawOrigins.length === 0) return card;
+  const linkedPlans = rawOrigins.map((origin) => ({ ...origin }));
+  return {
+    ...card,
+    linkedPlans,
+    linkedPlanCount: linkedPlans.length,
+    isConsolidated: card.isConsolidated || isConsolidatedLotNumber(card.lotNumber || "") || linkedPlans.length > 1
+  };
+}
+
 export function buildRadarView(options: BuildRadarViewOptions): RadarView {
   const parsedLots = options.lotDeals
     .map(d => parseRadarLotDeal(d, options))
-    .filter((c): c is RadarCard => c !== null);
+    .filter((c): c is RadarCard => c !== null)
+    .map(c => attachLotPlanOrigins(c, options));
 
   const parsedPlans = (options.planDeals || [])
     .map(p => parseRadarPlanDeal(p, options))
@@ -340,13 +430,16 @@ export function buildRadarView(options: BuildRadarViewOptions): RadarView {
     const secondChanceLots = groupLots.filter(c => c.column === "secondChance");
     const missed = groupLots.filter(c => c.column === "missed");
 
-    // Deduplicate secondChance lots and plans by planNumber
+    // Deduplicate secondChance lots and plans by planNumber and all linkedPlans[].planNumber
     const seenPlanNumbers = new Set<string>();
     const secondChance: RadarCard[] = [];
 
     // Add lots first
     for (const card of secondChanceLots) {
       if (card.planNumber) seenPlanNumbers.add(card.planNumber);
+      for (const origin of card.linkedPlans ?? []) {
+        if (origin.planNumber) seenPlanNumbers.add(origin.planNumber);
+      }
       secondChance.push(card);
     }
     // Add plans if planNumber not already covered

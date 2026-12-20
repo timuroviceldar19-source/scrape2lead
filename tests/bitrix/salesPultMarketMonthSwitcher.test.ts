@@ -123,7 +123,7 @@ describe("переключатель месяцев рынка в браузер
     expect(await pane.locator(".lost").textContent()).toContain(`Заказчик ${group} ${month}-1`);
     expect(await pane.locator(".cust.rows").textContent()).toContain(`Заказчик ${group} ${month}-1`);
     const ytd = months.slice(0, n).reduce((s, m, i) => s + (m.startsWith("2026") ? i + 1 : 0), 0);
-    expect(await pane.locator(".ytd-box").textContent()).toContain(`${ytd},0 млн`);
+    expect(await pane.locator(".ytd-box").textContent()).toContain(`${ytd},0\u00a0млн`);
     expect(await page.locator('#marketMonths [aria-pressed="true"]').getAttribute("data-month")).toBe(month);
     expect(await pane.locator('.months .col[aria-current="true"]').getAttribute("data-m")).toBe(month);
     expect(await pane.locator(".months .col").count()).toBe(months.length);

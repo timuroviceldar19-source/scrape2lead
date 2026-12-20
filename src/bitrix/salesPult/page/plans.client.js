@@ -1,31 +1,210 @@
 (function () {
   "use strict";
+  const NB = "\u00a0";
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fmt = n => new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 }).format(n || 0);
   const mln = n => new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 }).format((n || 0) / 1e6);
-  const money = n => `${mln(n)} млн ₸`;
+  const money = n => `${mln(n)}${NB}млн${NB}₸`;
   const plural = (n, f) => {
     const a = Math.abs(n) % 100, b = a % 10;
-    return `${fmt(n)} ${a > 10 && a < 20 ? f[2] : b === 1 ? f[0] : b > 1 && b < 5 ? f[1] : f[2]}`;
+    return `${fmt(n)}${NB}${a > 10 && a < 20 ? f[2] : b === 1 ? f[0] : b > 1 && b < 5 ? f[1] : f[2]}`;
   };
   const WIN_SHARE_MIN_DECIDED = 10;
   const winShare = (won, lost) => won + lost > 0 ? Math.round(won / (won + lost) * 100) : 0;
   const validMonth = m => typeof m === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(m);
-  const monthName = m => m === "all" ? "все месяцы" : new Intl.DateTimeFormat("ru-RU", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${m}-01T00:00:00Z`));
+  const validYearAll = m => typeof m === "string" && /^\d{4}-all$/.test(m);
+  const monthName = m => m === "all" ? "все месяцы" : validYearAll(m) ? `${m.slice(0, 4)} год` : new Intl.DateTimeFormat("ru-RU", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${m}-01T00:00:00Z`));
+  const safeHttps = url => {
+    try { const u = new URL(String(url || "")); return u.protocol === "https:" && !u.username && !u.password ? u.href : ""; }
+    catch { return ""; }
+  };
+  const dealUrlForId = id => {
+    if (!id) return "";
+    const portal = typeof PAYLOAD !== "undefined" && PAYLOAD && PAYLOAD.portal ? String(PAYLOAD.portal).replace(/\/+$/, "") : "";
+    return portal ? `${portal}/crm/deal/details/${encodeURIComponent(id)}/` : "";
+  };
+  const fmtShortDate = value => {
+    const s = String(value || "").trim();
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
+    if (m) return `${m[3]}.${m[2]}`;
+    const ms = Date.parse(s);
+    if (!Number.isFinite(ms)) return "";
+    const iso = new Date(ms + 5 * 3_600_000).toISOString();
+    return `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
+  };
   window.__planMonths = group => group ? ["all", ...[...new Set((group.months || []).map(m => m.m).filter(validMonth))].sort()] : [];
+  window.__planYears = group => group ? [...new Set((group.months || []).map(m => m.m).filter(validMonth).map(m => m.slice(0, 4)))].sort() : [];
+  window.__planMonthMatch = (dealMonth, active) => {
+    if (active === "all") return true;
+    if (validYearAll(active)) return String(dealMonth || "").startsWith(`${active.slice(0, 4)}-`);
+    return dealMonth === active;
+  };
+  function aggregateYearSlice(group, year) {
+    const prefix = `${year}-`;
+    const yearMonthKeys = [...new Set((group.months || []).map(m => m.m).filter(m => validMonth(m) && m.startsWith(prefix)))].sort();
+    const slices = yearMonthKeys.map(k => group.monthViews?.[k]).filter(Boolean);
+    const total = {
+      sum: 0, count: 0, qty: 0, customers: 0,
+      openSum: 0, openCount: 0, newSum: 0, newCount: 0,
+      publishedSum: 0, publishedCount: 0, createdLast7dCount: 0, createdLast7dSum: 0,
+      wonSum: 0, wonCount: 0, lostSum: 0, lostCount: 0, cancelledSum: 0, cancelledCount: 0,
+      withLotCount: 0, withLotSum: 0, publishedWithoutLotCount: 0, publishedWithoutLotSum: 0
+    };
+    const mgrs = new Map(), methods = new Map(), kinds = new Map(), statuses = new Map(), customers = new Map(), comps = new Map(), seenLostIds = new Set();
+    let former = null, lostCount = 0, unknownCount = 0;
+    const customerKeys = new Set();
+    const mergePlans = (target, incoming) => {
+      const seen = new Set(target.map(p => p.id));
+      const merged = [...target];
+      for (const p of incoming || []) {
+        if (!seen.has(p.id)) { seen.add(p.id); merged.push(p); }
+      }
+      return merged.sort((a, b) => (b.sum || 0) - (a.sum || 0)).slice(0, 20);
+    };
+    for (const s of slices) {
+      for (const k of Object.keys(total)) total[k] += s.total?.[k] || 0;
+      if (s.formerManagers) {
+        former = former
+          ? { people: Math.max(former.people, s.formerManagers.people || 0), count: former.count + (s.formerManagers.count || 0), sum: former.sum + (s.formerManagers.sum || 0), openCount: former.openCount + (s.formerManagers.openCount || 0), openSum: former.openSum + (s.formerManagers.openSum || 0) }
+          : { ...s.formerManagers };
+      }
+      for (const m of s.managers || []) {
+        const prev = mgrs.get(m.id);
+        mgrs.set(m.id, prev ? {
+          ...prev, sum: prev.sum + m.sum, count: prev.count + m.count, openCount: prev.openCount + m.openCount,
+          openSum: prev.openSum + m.openSum, newCount: prev.newCount + m.newCount, wonCount: prev.wonCount + m.wonCount,
+          wonSum: prev.wonSum + m.wonSum, lostCount: prev.lostCount + m.lostCount, planList: mergePlans(prev.planList, m.planList)
+        } : { ...m, planList: [...(m.planList || [])] });
+      }
+      for (const m of s.methods || []) {
+        const prev = methods.get(m.name);
+        methods.set(m.name, prev ? { ...prev, sum: prev.sum + m.sum, count: prev.count + m.count, openCount: prev.openCount + m.openCount } : { ...m });
+      }
+      for (const k of s.kinds || []) {
+        const prev = kinds.get(k.kind);
+        const qty = (prev?.qty || 0) + (k.qty || 0);
+        const sumVal = (prev?.sum || 0) + (k.sum || 0);
+        kinds.set(k.kind, { kind: k.kind, sum: sumVal, count: (prev?.count || 0) + (k.count || 0), qty, avgPrice: qty > 0 ? Math.round(sumVal / qty) : 0 });
+      }
+      for (const st of s.statuses || []) {
+        const prev = statuses.get(st.status);
+        statuses.set(st.status, prev ? { ...prev, sum: prev.sum + st.sum, count: prev.count + st.count } : { ...st });
+      }
+      for (const c of s.customers || []) {
+        const ck = c.bin || c.name;
+        customerKeys.add(ck);
+        const prev = customers.get(ck);
+        customers.set(ck, prev ? { ...prev, sum: prev.sum + c.sum, count: prev.count + c.count, openSum: prev.openSum + c.openSum, openCount: prev.openCount + c.openCount, planList: mergePlans(prev.planList, c.planList) } : { ...c, planList: [...(c.planList || [])] });
+      }
+      if (s.lostTo) {
+        lostCount += s.lostTo.lostCount || 0;
+        unknownCount += s.lostTo.unknownCount || 0;
+        for (const c of s.lostTo.competitors || []) {
+          const prev = comps.get(c.bin);
+          const deals = [...(prev?.deals || [])];
+          for (const d of c.deals || []) {
+            if (!seenLostIds.has(d.id)) { seenLostIds.add(d.id); deals.push(d); }
+          }
+          deals.sort((a, b) => (b.planSum || 0) - (a.planSum || 0));
+          comps.set(c.bin, prev ? {
+            ...prev, count: prev.count + c.count, planSum: prev.planSum + c.planSum, contractSum: prev.contractSum + c.contractSum,
+            knownSumCount: prev.knownSumCount + c.knownSumCount, cheaperCount: prev.cheaperCount + c.cheaperCount, deals: deals.slice(0, 20)
+          } : { ...c, deals: deals.slice(0, 20) });
+        }
+      }
+    }
+    if (customerKeys.size > 0) total.customers = Math.max(customerKeys.size, slices.length === 1 ? total.customers : customerKeys.size);
+    const bySum = arr => arr.sort((a, b) => (b.sum || 0) - (a.sum || 0));
+    const competitors = [...comps.values()].sort((a, b) => b.count - a.count || b.planSum - a.planSum).slice(0, 15);
+    return {
+      total,
+      managers: bySum([...mgrs.values()]),
+      ...(former ? { formerManagers: former } : {}),
+      methods: bySum([...methods.values()]),
+      kinds: bySum([...kinds.values()]),
+      statuses: bySum([...statuses.values()]),
+      customers: bySum([...customers.values()]).slice(0, 15),
+      lostTo: { lostCount, companies: comps.size, unknownCount, competitors }
+    };
+  }
   window.__planViewForMonth = function (group, month) {
     if (!group) return null;
-    const key = month === "all" || validMonth(month) ? month : "all";
-    if (group.monthViews && Object.prototype.hasOwnProperty.call(group.monthViews, key)) return group.monthViews[key];
+    if (month === "all" || validMonth(month)) {
+      if (group.monthViews && Object.prototype.hasOwnProperty.call(group.monthViews, month)) return group.monthViews[month];
+      return group.monthViews && Object.prototype.hasOwnProperty.call(group.monthViews, "all") ? group.monthViews.all : group;
+    }
+    if (validYearAll(month)) {
+      if (group.monthViews && Object.prototype.hasOwnProperty.call(group.monthViews, month)) return group.monthViews[month];
+      const year = month.slice(0, 4);
+      if (window.__planYears(group).includes(year)) return aggregateYearSlice(group, year);
+    }
     return group.monthViews && Object.prototype.hasOwnProperty.call(group.monthViews, "all") ? group.monthViews.all : group;
   };
   const head = (i, title, meta = "") => `<div class="block-head"><h2><span class="idx">${i}</span>${title}</h2><span class="meta">${meta}</span></div>`;
   const bar = (value, max, cls = "") => `<div class="hbar"><span class="${cls}" style="width:${max > 0 ? Math.max(0, Math.min(100, value / max * 100)) : 0}%"></span></div>`;
   const link = (url, label) => {
-    let valid = false;
-    try { const u = new URL(url); valid = u.protocol === "https:" && !u.username && !u.password; } catch {}
-    return valid ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>` : esc(label);
+    const valid = safeHttps(url);
+    return valid ? `<a href="${esc(valid)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>` : esc(label);
   };
+  const lifecycleLabels = {
+    plan: [["План", "is-active"], ["Лот", "is-idle"], ["Итог", "is-idle"]],
+    "published-no-lot": [["План", "is-done"], ["Лот?", "is-idle"], ["Итог", "is-idle"]],
+    "lot-active": [["План", "is-done"], ["Лот", "is-active"], ["Итог", "is-idle"]],
+    "lot-expired": [["План", "is-done"], ["Лот", "is-active"], ["Итог", "is-idle"]],
+    "lot-closed": [["План", "is-done"], ["Лот", "is-done"], ["Итог", "is-idle"]],
+    won: [["План", "is-done"], ["Лот", "is-done"], ["Выигран", "is-done"]],
+    lost: [["План", "is-done"], ["Лот", "is-done"], ["Проигран", "is-active"]],
+    cancelled: [["План", "is-done"], ["Лот", "is-idle"], ["Отменён", "is-idle"]]
+  };
+  function renderLifecycle(stage) {
+    const steps = lifecycleLabels[stage];
+    if (!steps) return "";
+    return `<div class="plan-lifecycle" aria-label="Стадия: ${esc(steps.map(s => s[0]).join(" → "))}">${steps.map(([label, cls], i) => `${i ? '<span class="lc-arrow" aria-hidden="true">→</span>' : ""}<span class="lc-step ${cls}">${label}</span>`).join("")}</div>`;
+  }
+  function renderLotBadge(lot, groupKey, compact) {
+    if (!lot || !lot.lotNumber) return "";
+    const endShort = fmtShortDate(lot.endAt);
+    let cls = "is-closed";
+    let text = `Лот${NB}${lot.lotNumber}`;
+    if (lot.isActive === true) {
+      cls = "is-active";
+      text = `Лот${NB}${lot.lotNumber}${endShort ? `${NB}·${NB}до${NB}${endShort}` : ""}`;
+    } else if (lot.isExpired === true) {
+      cls = "is-stale";
+      text = compact
+        ? `${lot.lotNumber}${NB}·${NB}истёк${endShort ? `${NB}${endShort}` : ""}`
+        : `CRM: ${lot.status || "Опубликован"}${NB}·${NB}приём истёк${endShort ? `${NB}${endShort}` : ""}`;
+    } else if (lot.status && !compact) {
+      text = `Лот${NB}${lot.lotNumber}${NB}·${NB}${lot.status}`;
+    }
+    const ol = lot.isConsolidated ? `<span class="plan-lot-ol" title="Сводный лот">ОЛ</span>` : "";
+    const extUrl = safeHttps(lot.lotUrl);
+    const badge = lot.inRadar === true
+      ? `<a class="plan-lot-badge ${cls}" href="#radar-${groupKey}?q=${encodeURIComponent(lot.lotNumber)}" title="Открыть лот ${esc(lot.lotNumber)} в Радаре">${esc(text)}${ol}</a>`
+      : extUrl
+        ? `<a class="plan-lot-badge ${cls}" href="${esc(extUrl)}" target="_blank" rel="noopener noreferrer" title="Открыть лот ${esc(lot.lotNumber)} на портале">${esc(text)}${ol}${NB}↗</a>`
+        : `<span class="plan-lot-badge ${cls}">${esc(text)}${ol}</span>`;
+    const crmUrl = lot.id ? dealUrlForId(lot.id) : "";
+    const crmLink = crmUrl ? `<a class="plan-lot-crm" href="${esc(crmUrl)}" target="_blank" rel="noopener noreferrer" title="Открыть сделку лота в Bitrix24">CRM${NB}↗</a>` : "";
+    return `${badge}${crmLink ? ` ${crmLink}` : ""}`;
+  }
+  function renderLotWidgets(deal, lotIndex, groupKey) {
+    const refs = Array.isArray(deal.lotRefs) ? deal.lotRefs.filter(r => lotIndex && Object.prototype.hasOwnProperty.call(lotIndex, r)) : [];
+    if (!refs.length) return "";
+    const primary = lotIndex[refs[0]];
+    const primaryHtml = `<div class="plan-lot-row">${renderLotBadge(primary, groupKey, false)}</div>`;
+    if (refs.length === 1) return primaryHtml;
+    const chainHtml = `<details class="plan-lot-chain"><summary>+${fmt(refs.length - 1)}${NB}переобъявл.</summary><ul class="plan-lot-chain-list">${refs.map(ref => `<li>${renderLotBadge(lotIndex[ref], groupKey, true)}</li>`).join("")}</ul></details>`;
+    return primaryHtml + chainHtml;
+  }
+  function applyHighlight(el) {
+    if (!el) return;
+    el.classList.remove("pult-highlight");
+    void el.offsetWidth;
+    el.classList.add("pult-highlight");
+    setTimeout(() => el.classList.remove("pult-highlight"), 2600);
+    if (typeof el.scrollIntoView === "function") el.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
   const pct = (part, whole) => whole > 0 ? Math.round((part / whole - 1) * 100) : null;
   const signedPct = p => p === null ? "" : p === 0 ? "как в плане" : `${p > 0 ? "+" : "−"}${fmt(Math.abs(p))}%`;
   const lostList = deals => `<div class="cust-list rows">${deals.map(d => {
@@ -35,12 +214,15 @@
   const lostToBlock = (L, idx) => {
     const rows = L.competitors.map((c, i) => `<details class="cust-d lost-d"><summary class="r"><span class="rk">${fmt(i + 1)}</span><span class="cust">${esc(c.name)}<span class="dim sub">БИН ${esc(c.bin)}</span></span><span data-l="закупок">${fmt(c.count)}</span><span class="num" data-l="по плану">${money(c.planSum)}</span><span class="num" data-l="по договорам">${c.knownSumCount ? money(c.contractSum) : "—"}</span><span data-l="дешевле плана">${c.knownSumCount ? `${fmt(c.cheaperCount)} из ${fmt(c.knownSumCount)}` : "—"}</span></summary>${lostList(c.deals)}${c.count > c.deals.length ? `<p class="muted lost-more">и ещё ${fmt(c.count - c.deals.length)} помельче</p>` : ""}</details>`).join("");
     const shown = L.competitors.length < L.companies ? ` · показаны ${fmt(L.competitors.length)} с наибольшим числом` : "";
-    return `${head(idx, "Кому проиграли", L.lostCount ? `${fmt(L.lostCount)} закупок · ${fmt(L.companies)} компаний${shown}` : "")}
-      ${L.lostCount ? `<div class="lost-to rows"><div class="r head"><span>Место</span><span>Победитель</span><span>Закупок</span><span>По плану</span><span>По договорам</span><span>Дешевле плана</span></div>${rows}</div>
+    return `${head(idx, "Кому проиграли", L.lostCount ? `${fmt(L.lostCount)}${NB}закупок · ${fmt(L.companies)}${NB}компаний${shown}` : "")}
+      ${L.lostCount ? `<div class="table-scroll"><div class="lost-to rows"><div class="r head"><span>Место</span><span>Победитель</span><span>Закупок</span><span>По плану</span><span>По договорам</span><span>Дешевле плана</span></div>${rows}</div></div>
       ${L.unknownCount ? `<p class="muted lost-unknown">ещё ${fmt(L.unknownCount)} без данных о победителе</p>` : ""}
       <p class="note-src">Победитель и сумма договора — из комментария робота «Итог закупки» в сделке. «Дешевле плана» — договор меньше суммы плана больше чем на 0,5%. Если договор закрыл только часть количества, процент по сделке занижен.</p>` : `<p class="muted">Проигранных закупок нет</p>`}`;
   };
-  const list = plans => `<div class="cust-list rows">${plans.map(d => `<div class="r plan-list-row"><span>${esc(d.month)}</span><span>${link(d.dealUrl, d.planNumber || d.id)} · ${esc(d.customerName)}<span class="dim sub">${esc(d.itemName)}</span></span><span>${fmt(d.qty)} шт.</span><span class="num">${money(d.sum)} · ${link(d.planUrl, "План ↗")}</span></div>`).join("")}</div>`;
+  const list = (plans, lotIndex, groupKey) => `<div class="cust-list rows">${plans.map(d => {
+    const lotHint = d.lotRefs?.length && lotIndex?.[d.lotRefs[0]] ? `<span class="plan-lot-row">${renderLotBadge(lotIndex[d.lotRefs[0]], groupKey, true)}</span>` : "";
+    return `<div class="r plan-list-row"><span>${esc(d.month)}</span><span>${link(d.dealUrl, d.planNumber || d.id)} · ${esc(d.customerName)}<span class="dim sub">${esc(d.itemName)}</span>${lotHint}</span><span>${fmt(d.qty)}${NB}шт.</span><span class="num">${money(d.sum)} · ${link(d.planUrl, "План ↗")}</span></div>`;
+  }).join("")}</div>`;
 
   // Общая прокрутка выбранной кнопки для месяцев и строк фильтров.
   window.__scrollPlanSelection = row => {
@@ -285,11 +467,37 @@
   }
   const quickLabels = {
     all: "Все", new: "Новая · ждёт разбора", former: "Ушедшие — переназначить",
-    due: "Месяц наступил/прошёл", risk: "Риск ТС / конкурента"
+    due: "Месяц наступил/прошёл", risk: "Риск ТС / конкурента",
+    hasLot: "Есть лот", publishedNoLot: "Опубликован без лота"
+  };
+
+  window.__applyPlanDeepLink = function (tab, query) {
+    const stateKey = tab === "plans-kt" ? "plans-kt" : "plans-ip";
+    if (!tableStates.has(stateKey)) tableStates.set(stateKey, readTableState(`sales-pult:plans:${stateKey}`));
+    const state = tableStates.get(stateKey);
+    const payload = typeof PAYLOAD === "undefined" ? null : PAYLOAD;
+    const viewer = payload && payload.viewer && payload.viewer.kind === "manager" ? payload.viewer : null;
+    state.quick = "all";
+    state.filters.method = "";
+    state.filters.kind = "";
+    state.filters.portalStatus = "";
+    if (!viewer) {
+      let me = "";
+      try { me = localStorage.getItem("pult-me") || ""; } catch {}
+      state.lastSyncedMe = me;
+      state.manualFilter = true;
+      state.filters.managerId = "";
+    }
+    state.searchQuery = String(query || "");
+    state.limit = 50;
+    state.pendingHighlight = String(query || "").trim().toLowerCase();
+    saveTableState(state);
   };
 
   function renderOpenPlans(base, el, active, state, asOfMonth) {
     const source = base.openPlans || [];
+    const lotIndex = base.lotIndex || {};
+    const groupKey = base.group === "КТ" ? "kt" : "ip";
     let me = "";
     try { me = localStorage.getItem("pult-me") || ""; } catch {}
     if (state.lastSyncedMe !== me) {
@@ -310,7 +518,9 @@
       new: d => d.isNewStage,
       former: d => d.isFormerManager,
       due: d => validMonth(d.month) && d.month <= asOfMonth,
-      risk: d => hintsFor(d).risk
+      risk: d => hintsFor(d).risk,
+      hasLot: d => Array.isArray(d.lotRefs) && d.lotRefs.length > 0,
+      publishedNoLot: d => d.lifecycleStage === "published-no-lot"
     };
     const sortHead = (key, label) => `<span role="columnheader" aria-sort="none"><button type="button" data-plan-sort="${key}" data-label="${label}">${label}</button></span>`;
     const open = el.querySelector(".plans-open");
@@ -321,16 +531,16 @@
     const quickHtml = Object.keys(quickLabels).map(key => `<button type="button" data-plan-quick="${key}">${quickLabels[key]}</button>`).join("");
     open.innerHTML = `${head("05", "Открытые планы")}
       <div class="plan-search-wrap">
-        <input type="search" class="plan-search-input" aria-label="Поиск по открытым планам" placeholder="Поиск по заказчику, БИН, номеру плана или товару…" value="${esc(state.searchQuery)}">
+        <input type="search" class="plan-search-input" aria-label="Поиск по открытым планам" placeholder="Поиск по заказчику, БИН, номеру плана, лота или товару…" value="${esc(state.searchQuery)}">
         <button type="button" class="btn" data-plan-copy>Скопировать выборку для чата</button>
         <span class="plan-copy-status" aria-live="polite"></span>
       </div>
       <div class="plan-quick-filters chips" role="group" aria-label="Быстрые фильтры действий">${quickHtml}</div>
       <div class="plan-filters" role="group" aria-label="Фильтры открытых планов">${filterHtml}</div>
-      <div class="rows plans-table" role="table" aria-label="Открытые планы">
+      <div class="table-scroll"><div class="rows plans-table" role="table" aria-label="Открытые планы">
         <div class="r head" role="row">${sortHead("month", "Месяц")}<span role="columnheader">Заказчик</span><span role="columnheader">Товар / вид</span>${sortHead("qty", "Кол-во")}${sortHead("sum", "Сумма")}<span role="columnheader">Статус портала</span><span role="columnheader">Менеджер</span></div>
         <div role="rowgroup"></div>
-      </div>
+      </div></div>
       <p class="muted" role="status" data-plan-empty hidden></p>
       <button type="button" class="btn plans-more" data-plan-more hidden>Показать ещё</button>`;
 
@@ -358,16 +568,17 @@
     function updateResults() {
       const q = state.searchQuery.trim().toLowerCase();
       const eligible = source.filter(d => {
-        if (active !== "all" && d.month !== active) return false;
+        if (!window.__planMonthMatch(d.month, active)) return false;
         for (const key of Object.keys(filterLabels)) {
           if (state.filters[key] && String(d[key] ?? "") !== state.filters[key]) return false;
         }
-        return !q || `${d.customerName || ""} ${d.customerBin || ""} ${d.planNumber || ""} ${d.id || ""} ${d.itemName || ""} ${d.truCode || ""} ${d.managerName || ""}`.toLowerCase().includes(q);
+        const lotNums = Array.isArray(d.lotRefs) ? d.lotRefs.join(" ") : "";
+        return !q || `${d.customerName || ""} ${d.customerBin || ""} ${d.planNumber || ""} ${d.id || ""} ${lotNums} ${d.itemName || ""} ${d.truCode || ""} ${d.managerName || ""}`.toLowerCase().includes(q);
       });
       for (const button of quickButtons) {
         const key = button.dataset.planQuick;
         const count = key === "all" ? eligible.length : eligible.filter(quickChecks[key]).length;
-        button.hidden = (key === "former" || key === "risk") && !count && state.quick !== key;
+        button.hidden = (key === "former" || key === "risk" || key === "hasLot" || key === "publishedNoLot") && !count && state.quick !== key;
         button.textContent = key === "all" ? quickLabels[key] : `${quickLabels[key]} (${fmt(count)})`;
         button.setAttribute("aria-pressed", String(state.quick === key));
       }
@@ -378,13 +589,14 @@
       });
       rows.innerHTML = matches.slice(0, state.limit).map(d => {
         const hints = hintsFor(d);
-        return `<div class="r" role="row" data-plan-id="${esc(d.id)}">
+        const searchKeys = [d.planNumber, d.id, ...(d.lotRefs || [])].filter(Boolean).join(" ");
+        return `<div class="r" role="row" data-plan-id="${esc(d.id)}" data-search-keys="${esc(searchKeys)}">
           <span role="cell">${esc(d.month)}<span class="sub">${link(d.dealUrl, `Сделка ${d.id} ↗`)} · ${link(d.planUrl, `План ${d.planNumber} ↗`)}</span></span>
           <span role="cell">${esc(d.customerName)}<span class="dim sub">${esc(d.customerBin)}</span>${hints.customerHtml}</span>
           <span role="cell">${esc(d.itemName)}<span class="dim sub">${[d.truCode, d.kind].filter(Boolean).map(esc).join(" · ")}</span>${window.__stockHint ? window.__stockHint(d) : ""}</span>
-          <span role="cell" data-label="Количество">${fmt(d.qty)} шт.</span>
+          <span role="cell" data-label="Количество">${fmt(d.qty)}${NB}шт.</span>
           <span role="cell" class="num" data-label="Сумма">${money(d.sum)}${hints.priceHtml}</span>
-          <span role="cell" data-label="Статус портала">${esc(d.portalStatus)}</span>
+          <span role="cell" data-label="Статус портала">${esc(d.portalStatus)}${renderLifecycle(d.lifecycleStage)}${renderLotWidgets(d, lotIndex, groupKey)}</span>
           <span role="cell" data-label="Менеджер">${esc(d.managerName)}${d.isNewStage ? '<span class="bad sub">Новая · ждёт разбора</span>' : ""}${d.isFormerManager ? '<span class="bad sub">Ушедший · переназначить</span>' : ""}</span>
         </div>`;
       }).join("");
@@ -405,7 +617,7 @@
     });
     copy.addEventListener("click", async () => {
       const selection = matches.slice(0, 15);
-      const text = selection.map(d => `${d.customerName} · ${d.itemName} · ${fmt(d.sum)} ₸${d.dealUrl ? ` · ${d.dealUrl}` : ""}`).join("\n");
+      const text = selection.map(d => `${d.customerName} · ${d.itemName} · ${fmt(d.sum)}${NB}₸${d.dealUrl ? ` · ${d.dealUrl}` : ""}`).join("\n");
       let copied = false;
       if (navigator.clipboard?.writeText) {
         try {
@@ -458,6 +670,14 @@
     updateControls();
     updateResults();
     open.querySelectorAll(".plan-filter-group .chips").forEach(window.__scrollPlanSelection);
+    if (state.pendingHighlight) {
+      const q = state.pendingHighlight;
+      state.pendingHighlight = "";
+      const rowEls = [...rows.querySelectorAll("[data-plan-id]")];
+      const match = rowEls.find(r => (r.dataset.searchKeys || "").toLowerCase().includes(q) || (r.dataset.planId || "").toLowerCase() === q) || rowEls[0];
+      if (match) requestAnimationFrame(() => applyHighlight(match));
+      else requestAnimationFrame(() => applyHighlight(open.querySelector(".plan-search-input")));
+    }
   }
 
   window.__renderPlansTab = function (key, PLANS, el, selectedMonth) {
@@ -465,54 +685,78 @@
     const base = key === "plans-ip" || key === "ИП" ? PLANS?.ip : PLANS?.kt;
     const V = window.__planViewForMonth(base, selectedMonth);
     if (!V) { el.innerHTML = `<section class="block"><p class="lead">${esc(PLANS?.error || "Данные планов ещё собираются.")}</p></section>`; return; }
-    const active = window.__planMonths(base).includes(selectedMonth) ? selectedMonth : "all";
+    const years = window.__planYears(base);
+    const isValidSelection = selectedMonth === "all"
+      || window.__planMonths(base).includes(selectedMonth)
+      || (validYearAll(selectedMonth) && years.includes(selectedMonth.slice(0, 4)));
+    const active = isValidSelection ? selectedMonth : "all";
     const total = V.total;
+    const groupKey = base.group === "КТ" ? "kt" : "ip";
+    const lotIndex = base.lotIndex || {};
     const title = key === "plans-ip" || key === "ИП" ? "интерактивных панелей" : "компьютерной техники";
-    const metric = (label, amount, count, cls = "") => `<div class="${cls}"><span class="label">${label}</span><div class="v">${money(amount)}<small> · ${fmt(count)} шт.</small></div></div>`;
+    const metric = (label, amount, count, cls = "") => `<div class="${cls}"><span class="label">${label}</span><div class="v">${money(amount)}<small>${NB}·${NB}${fmt(count)}${NB}шт.</small></div></div>`;
+    const withLotCount = total.withLotCount || 0;
+    const withLotSum = total.withLotSum || 0;
+    const pubNoLotCount = total.publishedWithoutLotCount || 0;
+    const pubDenom = withLotCount + pubNoLotCount;
+    const lotSubParts = [];
+    if (pubDenom > 0) lotSubParts.push(`${fmt(Math.round(withLotCount / pubDenom * 100))}% от опубл.`);
+    if (pubNoLotCount > 0) lotSubParts.push(`без лота: ${fmt(pubNoLotCount)}${NB}публ.`);
+    const lotOutcomeTile = `<div class="plan-lot-total"><span class="label">Вышли в лот</span><div class="v">${money(withLotSum)}<small>${NB}·${NB}${fmt(withLotCount)}${NB}шт.</small></div>${lotSubParts.length ? `<span class="dim sub">${lotSubParts.join(" · ")}</span>` : ""}</div>`;
     const decided = total.wonCount + total.lostCount;
     const totalWinShare = `<div class="plan-win-total"><span class="label">Доля побед</span><div class="v">${decided < WIN_SHARE_MIN_DECIDED ? "мало итогов" : `${fmt(winShare(total.wonCount, total.lostCount))}%`}<small>${decided < WIN_SHARE_MIN_DECIDED || total.wonSum + total.lostSum === 0 ? "" : `по сумме ${fmt(winShare(total.wonSum, total.lostSum))}% · `}из ${fmt(decided)} с итогом</small></div></div>`;
     const managerCells = (m, i) => {
       const share = winShare(m.wonCount, m.lostCount);
-      return `<span class="rk">${fmt(i + 1)}</span><span class="nm"><span>${esc(m.name)}</span></span><span class="plan-win-share" data-l="доля побед">${m.wonCount + m.lostCount < WIN_SHARE_MIN_DECIDED ? "мало итогов" : `<span class="hbar"><span style="width:${esc(share)}%"></span></span><span>${fmt(share)}%</span>`}</span><span class="plan-win-counts" data-l="Выиграл / Проиграл"><span class="plan-win-desktop">${fmt(m.wonCount)} / ${fmt(m.lostCount)}</span><span class="plan-win-mobile">выиграл ${fmt(m.wonCount)} · проиграл ${fmt(m.lostCount)}</span></span><span class="num" data-l="Сумма">${money(m.sum)}</span><span class="num" data-l="Шт. / В работе / Новых">${fmt(m.count)} / ${fmt(m.openCount)} / <b class="${m.newCount ? "bad" : ""}">${fmt(m.newCount)}</b></span>`;
+      return `<span class="rk">${fmt(i + 1)}</span><span class="nm" title="${esc(m.name)}"><span>${esc(m.name)}</span></span><span class="plan-win-share" data-l="доля побед">${m.wonCount + m.lostCount < WIN_SHARE_MIN_DECIDED ? "мало итогов" : `<span class="hbar"><span style="width:${esc(share)}%"></span></span><span>${fmt(share)}%</span>`}</span><span class="plan-win-counts" data-l="Выиграл / Проиграл"><span class="plan-win-desktop">${fmt(m.wonCount)}${NB}/${NB}${fmt(m.lostCount)}</span><span class="plan-win-mobile">выиграл ${fmt(m.wonCount)} · проиграл ${fmt(m.lostCount)}</span></span><span class="num" data-l="Сумма">${money(m.sum)}</span><span class="num" data-l="Шт. / В работе / Новых">${fmt(m.count)}${NB}/${NB}${fmt(m.openCount)}${NB}/${NB}<b class="${m.newCount ? "bad" : ""}">${fmt(m.newCount)}</b></span>`;
     };
     // Закупки ушедших сотрудников остаются в итогах, но своей строки в таблице не получают.
     const F = V.formerManagers;
-    const formerNote = F ? `<p class="note-src plan-former">Ушедшие сотрудники в таблице не показаны (${fmt(F.people)} чел.): ${plural(F.count, ["закупка", "закупки", "закупок"])} на ${money(F.sum)}, из них ${F.openCount ? `<b class="bad">в работе ${fmt(F.openCount)}</b> на ${money(F.openSum)}` : "в работе нет"}. В итогах страницы они учтены.</p>` : "";
-    const maxMonth = Math.max(1, ...base.months.map(m => m.sum));
+    const formerNote = F ? `<p class="note-src plan-former">Ушедшие сотрудники в таблице не показаны (${fmt(F.people)}${NB}чел.): ${plural(F.count, ["закупка", "закупки", "закупок"])} на ${money(F.sum)}, из них ${F.openCount ? `<b class="bad">в работе ${fmt(F.openCount)}</b> на ${money(F.openSum)}` : "в работе нет"}. В итогах страницы они учтены.</p>` : "";
+    let chartMonths = base.months || [];
+    let chartNote = "";
+    if (validYearAll(active) || (validMonth(active) && years.length > 1)) {
+      const targetYear = active.slice(0, 4);
+      chartMonths = chartMonths.filter(m => String(m.m || "").startsWith(`${targetYear}-`));
+    } else if (active === "all" && chartMonths.length > 12) {
+      const totalMonths = chartMonths.length;
+      chartMonths = chartMonths.slice(-12);
+      chartNote = ` · Показаны последние 12${NB}мес. из ${fmt(totalMonths)}`;
+    }
+    const maxMonth = Math.max(1, ...chartMonths.map(m => m.sum));
     const monthAttrs = m => `data-m="${esc(m.m)}" role="button" tabindex="0" aria-label="${esc(monthName(m.m))}" aria-current="${m.m === active}"`;
     el.innerHTML = `
       <section class="block plans-summary" data-slice="${active}">
         ${head("01", `Планы ${title} · ${esc(monthName(active))}`)}
         <div class="hero"><div>
           <span class="label">Общая сумма собранных планов</span>
-          <div class="hero-num"><span class="big">${mln(total.sum)}</span><span class="of">млн ₸</span></div>
+          <div class="hero-num"><span class="big">${mln(total.sum)}</span><span class="of">млн${NB}₸</span></div>
           <p data-plan-count="${total.count}">${fmt(total.count)} пунктов · ${fmt(total.customers)} заказчиков</p>
           <p class="plans-summary-actions"><button type="button" class="btn plans-find-open" data-plan-find-open>Найти открытый план</button></p>
           <div class="readout">${metric("В работе", total.openSum, total.openCount)}${metric('Ждут разбора (стадия «Новая»)', total.newSum, total.newCount, total.newCount ? "bad" : "")}${metric("Опубликовано / Договор", total.publishedSum, total.publishedCount)}</div>
-          <div class="readout plans-outcomes">${metric("Забрали мы (F3 + партнёр)", total.wonSum, total.wonCount)}${metric("Ушло конкурентам", total.lostSum, total.lostCount)}${totalWinShare}${metric("Отменено / изменено", total.cancelledSum, total.cancelledCount)}${metric("Новые за 7 дней", total.createdLast7dSum, total.createdLast7dCount)}</div>
-        </div><div class="share rows"><h3>По менеджерам</h3>
-          <div class="r head"><span>Место</span><span>Менеджер</span><span>Доля побед</span><span>Выиграл / Проиграл</span><span>Сумма</span><span>Шт. / В работе / Новых</span></div>
-          ${V.managers.map((m, i) => m.planList.length ? `<details class="cust-d"><summary class="r">${managerCells(m, i)}</summary>${list(m.planList)}</details>` : `<div class="r">${managerCells(m, i)}</div>`).join("") || '<p class="muted">Планов нет</p>'}
+          <div class="readout plans-outcomes">${metric("Забрали мы (F3 + партнёр)", total.wonSum, total.wonCount)}${metric("Ушло конкурентам", total.lostSum, total.lostCount)}${totalWinShare}${metric("Отменено / изменено", total.cancelledSum, total.cancelledCount)}${metric("Новые за 7 дней", total.createdLast7dSum, total.createdLast7dCount)}${lotOutcomeTile}</div>
+        </div><div class="table-scroll"><div class="share rows"><h3>По менеджерам</h3>
+          <div class="r head"><span>№</span><span>Менеджер</span><span>Доля побед</span><span>Выиграл / Проиграл</span><span>Сумма</span><span>Шт. / В работе / Новых</span></div>
+          ${V.managers.map((m, i) => m.planList.length ? `<details class="cust-d"><summary class="r">${managerCells(m, i)}</summary>${list(m.planList, lotIndex, groupKey)}</details>` : `<div class="r">${managerCells(m, i)}</div>`).join("") || '<p class="muted">Планов нет</p>'}
           ${formerNote}<p class="note-src">Доля побед — выигранные (F3 и партнёр) из закупок с известным итогом; показывается от 10 итогов</p>
-        </div></div>
+        </div></div></div>
       </section>
-      <section class="block plans-months">${head("02", "По планируемым месяцам", "Тёмная часть: в работе + выигранные нами")}
-        <div class="months">${base.months.map(m => `<div class="col" ${monthAttrs(m)} title="${esc(monthName(m.m))}: ${money(m.sum)}, ${fmt(m.count)} планов"><div class="tot" style="height:${Math.max(0, m.sum / maxMonth * 100)}%"><span class="lab">${mln(m.sum)}</span><div class="our" style="height:${m.sum > 0 ? Math.max(0, Math.min(100, m.activeSum / m.sum * 100)) : 0}%"></div></div></div>`).join("")}</div>
-        <div class="mlabels">${base.months.map(m => `<span ${monthAttrs(m)}>${esc(m.m)}</span>`).join("")}</div>
+      <section class="block plans-months">${head("02", "По планируемым месяцам", `Тёмная часть: в работе + выигранные нами${chartNote}`)}
+        <div class="months">${chartMonths.map(m => `<div class="col" ${monthAttrs(m)} title="${esc(monthName(m.m))}: ${money(m.sum)}, ${fmt(m.count)}${NB}планов"><div class="tot" style="height:${Math.max(0, m.sum / maxMonth * 100)}%"><span class="lab">${mln(m.sum)}</span><div class="our" style="height:${m.sum > 0 ? Math.max(0, Math.min(100, m.activeSum / m.sum * 100)) : 0}%"></div></div></div>`).join("")}</div>
+        <div class="mlabels">${chartMonths.map(m => `<span ${monthAttrs(m)}>${esc(m.m)}</span>`).join("")}</div>
       </section>
       <section class="block plans-breakdown" data-slice="${active}">${head("03", "Способы закупки и товары")}
         <div class="two"><div class="meth rows"><h3>Способы закупки</h3><div class="r head"><span>Способ</span><span>Планов</span><span>Объём</span><span>Сумма</span><span>В работе</span></div>
           ${V.methods.map(m => `<div class="r"><span>${esc(m.name)}</span><span data-l="Планов">${fmt(m.count)}</span><div data-l="Объём">${bar(m.sum, total.sum)}</div><span class="num" data-l="Сумма">${money(m.sum)}</span><span data-l="В работе">${fmt(m.openCount)}</span></div>`).join("")}
         </div><div><h3>Виды товаров</h3><div class="rows plans-kinds"><div class="r head"><span>Вид</span><span>Шт.</span><span>Средняя цена</span><span>Сумма</span></div>
-          ${V.kinds.map(k => `<div class="r"><span>${esc(k.kind)}</span><span data-l="Шт.">${fmt(k.qty)}</span><span data-l="Средняя цена">${fmt(k.avgPrice)} ₸</span><span class="num" data-l="Сумма">${money(k.sum)}</span></div>`).join("")}</div>
-          <h3>Статусы на портале</h3><div class="rows plans-statuses">${V.statuses.map(s => `<div class="r"><span>${esc(s.status)}</span><span data-l="Планов">${fmt(s.count)} шт.</span><span class="num" data-l="Сумма">${money(s.sum)}</span></div>`).join("")}</div>
+          ${V.kinds.map(k => `<div class="r"><span>${esc(k.kind)}</span><span data-l="Шт.">${fmt(k.qty)}</span><span data-l="Средняя цена">${fmt(k.avgPrice)}${NB}₸</span><span class="num" data-l="Сумма">${money(k.sum)}</span></div>`).join("")}</div>
+          <h3>Статусы на портале</h3><div class="rows plans-statuses">${V.statuses.map(s => `<div class="r"><span>${esc(s.status)}</span><span data-l="Планов">${fmt(s.count)}${NB}шт.</span><span class="num" data-l="Сумма">${money(s.sum)}</span></div>`).join("")}</div>
         </div></div>
       </section>
       <section class="block plans-lost" data-slice="${active}">${V.lostTo ? lostToBlock(V.lostTo, "04") : ""}</section>
       <section class="block plans-open" data-slice="${active}"></section>
       <section class="block plans-customers" data-slice="${active}">${head("06", "Крупнейшие заказчики по планам", "Топ-15")}
         <div class="cust rows"><div class="r head"><span>Заказчик / БИН</span><span>Сумма планов</span><span>Пунктов</span><span>В работе</span></div>
-          ${V.customers.map(c => `<details class="cust-d"><summary class="r"><span class="cust">${esc(c.name)}<span class="dim sub">${esc(c.bin)}</span></span><span class="num">${money(c.sum)}</span><span>${fmt(c.count)}</span><span>${money(c.openSum)} · ${fmt(c.openCount)} шт.${bar(c.openSum, c.sum, "ink")}</span></summary>${list(c.planList)}</details>`).join("")}
+          ${V.customers.map(c => `<details class="cust-d"><summary class="r"><span class="cust">${esc(c.name)}<span class="dim sub">${esc(c.bin)}</span></span><span class="num">${money(c.sum)}</span><span>${fmt(c.count)}</span><span>${money(c.openSum)} · ${fmt(c.openCount)}${NB}шт.${bar(c.openSum, c.sum, "ink")}</span></summary>${list(c.planList, lotIndex, groupKey)}</details>`).join("")}
         </div>
       </section>`;
     const stateKey = base.group === "ИП" ? "plans-ip" : "plans-kt";

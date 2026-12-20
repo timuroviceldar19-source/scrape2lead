@@ -52,6 +52,8 @@
     "bitrix:correct-gz-plan-number": "tsx scripts/bitrix-correct-gz-plan-number.mts",
     "bitrix:gz-duplicate-hygiene": "tsx scripts/bitrix-gz-duplicate-hygiene.mts",
     "bitrix:migrate-gz-categories": "tsx scripts/bitrix-migrate-gz-categories.mts",
+    "bitrix:ensure-plan-lot-fields": "tsx scripts/bitrix-ensure-plan-lot-fields.mts",
+    "bitrix:link-gz-plan-lots": "tsx scripts/bitrix-link-gz-plan-lots.mts",
     "kz:bitrix-push-gz-deals": "tsx scripts/bitrix-push-gz-deals.mts",
     "kz:bitrix-push-gz-lots": "tsx scripts/bitrix-push-gz-lots.mts",
     "kz:check-gz-deals-published": "tsx scripts/check-gz-deals-published.mts",

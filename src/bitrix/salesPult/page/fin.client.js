@@ -1254,21 +1254,41 @@
     }
   });
 
+  function syncNavOverflow(nav, link) {
+    if (!nav) return;
+    const overflowing = nav.scrollWidth > nav.clientWidth + 2;
+    nav.classList.toggle("is-overflowing", overflowing);
+    if (!overflowing) {
+      delete nav.dataset.indScrolled;
+      return;
+    }
+    if (link && !nav.dataset.indScrolled) {
+      const left = link.offsetLeft;
+      const right = left + link.offsetWidth;
+      if (left < nav.scrollLeft || right > nav.scrollLeft + nav.clientWidth) {
+        nav.scrollLeft = Math.max(0, left - (nav.clientWidth - link.offsetWidth) / 2);
+      }
+      nav.dataset.indScrolled = "1";
+    }
+  }
+
   function moveInd() {
+    const nav = document.querySelector(".sections");
     const ind = document.querySelector(".sections .ind");
     const link = document.querySelector(".sections a[aria-current='page']");
-    if (ind && link) {
-      const css = getComputedStyle(link);
-      const left = parseFloat(css.paddingLeft);
-      const right = parseFloat(css.paddingRight);
-      ind.style.left = link.offsetLeft + left + "px";
-      ind.style.width = link.offsetWidth - left - right + "px";
-    }
+    syncNavOverflow(nav, link);
+    if (!ind || !link) return;
+    const css = getComputedStyle(link);
+    const left = parseFloat(css.paddingLeft) || 0;
+    const right = parseFloat(css.paddingRight) || 0;
+    ind.style.left = link.offsetLeft + left + "px";
+    ind.style.width = Math.max(0, link.offsetWidth - left - right) + "px";
   }
 
   setLabels();
   render();
   const bar = document.querySelector(".bar");
+  const nav = document.querySelector(".sections");
   const dateline = document.querySelector(".dateline");
   function measureHeader() {
     if (bar) document.documentElement.style.setProperty("--bar-height", bar.getBoundingClientRect().height + "px");
@@ -1279,6 +1299,7 @@
   if (typeof ResizeObserver !== "undefined") {
     const headerObserver = new ResizeObserver(measureHeader);
     if (bar) headerObserver.observe(bar);
+    if (nav) headerObserver.observe(nav);
     if (dateline) headerObserver.observe(dateline);
   }
   addEventListener("resize", moveInd);

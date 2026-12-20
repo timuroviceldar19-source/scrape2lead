@@ -124,14 +124,14 @@ describe("Радар: живые таймеры и пропущенные сро
         const tile = tab.locator('[data-radar-counter="missed"]');
         expect(await tile.textContent()).toContain("Пропущенные сроки");
         expect(await tile.innerText()).toMatch(/3\s+лота/);
-        expect(await tile.innerText()).toContain("13,0 млн ₸");
+        expect(await tile.innerText()).toContain("13,0\u00a0млн\u00a0₸");
         expect(await tile.getAttribute("class")).toContain("is-bad");
 
         const details = tab.locator("details.radar-missed");
         const summary = details.locator("summary");
         expect(await details.evaluate((d: HTMLDetailsElement) => d.open)).toBe(false);
         expect(await summary.innerText()).toContain("Пропущенные сроки за 7 дней");
-        expect(await summary.innerText()).toMatch(/3\s+лота · 13,0 млн ₸/);
+        expect(await summary.innerText()).toMatch(/3\s+лота · 13,0\u00a0млн\u00a0₸/);
         await summary.focus();
         expect(await summary.evaluate((el) => document.activeElement === el)).toBe(true);
         await page.keyboard.press("Enter");
@@ -142,12 +142,12 @@ describe("Радар: живые таймеры и пропущенные сро
         const first = await rows.first().innerText();
         expect(first).toContain("Панель Чужая-дорогая");
         expect(first).toContain("Школа-пример 8108");
-        expect(first).toContain("6,0 млн ₸");
+        expect(first).toContain("6,0\u00a0млн\u00a0₸");
         expect(first).toContain("приём закрыт 20.11 18:00");
         expect(first).toContain("Борис Тестовый");
         expect(await rows.first().locator('a[href$="/crm/deal/details/8108/"]').count()).toBe(1);
         expect(await rows.first().locator('a[href*="/registry/lots/8108"]').count()).toBe(1);
-        expect(await rows.first().locator("a").first().getAttribute("rel")).toBe("noopener");
+        expect(await rows.first().locator("a").first().getAttribute("rel")).toBe("noopener noreferrer");
         // Пропущенные не карточки активных колонок.
         expect(await tab.locator('.radar-card[data-deal-id="8108"]').count()).toBe(0);
         expect(await noOverflow(page)).toBe(true);
@@ -156,7 +156,7 @@ describe("Радар: живые таймеры и пропущенные сро
         await tab.locator('button[data-radar-mgr="s"]').click();
         expect(await details.evaluate((d: HTMLDetailsElement) => d.open)).toBe(true);
         expect(await rows.evaluateAll((els) => els.map((e) => e.getAttribute("data-deal-id")))).toEqual(["8103"]);
-        expect(await tile.innerText()).toContain("2,0 млн ₸");
+        expect(await tile.innerText()).toContain("2,0\u00a0млн\u00a0₸");
         // Поиск по заказчику тоже режет список.
         await tab.locator(".radar-search-input").fill("ничего-такого-нет");
         expect(await rows.count()).toBe(0);
@@ -204,7 +204,7 @@ describe("Радар: живые таймеры и пропущенные сро
         expect(await noOverflow(page)).toBe(true);
 
         await page.locator('#productSwitch button[data-product="kt"]').click();
-        expect(await page.locator("#tab-radar-kt .radar-missed summary").innerText()).toMatch(/1\s+лот · 2,5 млн ₸/);
+        expect(await page.locator("#tab-radar-kt .radar-missed summary").innerText()).toMatch(/1\s+лот · 2,5\u00a0млн\u00a0₸/);
         expect(await noOverflow(page)).toBe(true);
 
         // «Выручка» менеджера ведёт на его «Радар», «Финансов» и «Конкурентов» нет.

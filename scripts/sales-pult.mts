@@ -64,8 +64,12 @@ import type { MarketConfig } from "../src/kz/market/types.js";
 import type { CompetitorsView } from "../src/kz/competitors/types.js";
 import { backfillCompetitors } from "../src/kz/competitors/collector.js";
 import { updateCompetitorsWindow, loadCompetitorsView, resolveBackfillBudgetMs } from "../src/kz/competitors/load.js";
-import { collectPlansMonitor } from "../src/bitrix/salesPult/plans/collect.js";
-import { collectRadarView } from "../src/bitrix/salesPult/radar/collect.js";
+import { collectPlanDeals, type CollectedPlanDeal } from "../src/bitrix/salesPult/plans/collect.js";
+import { buildPlansMonitorView, resolvePlanLifecycleStage } from "../src/bitrix/salesPult/plans/aggregate.js";
+import type { NormalizedPlanDeal, PlansMonitorView } from "../src/bitrix/salesPult/plans/types.js";
+import { collectRadarLotRows, collectRadarView } from "../src/bitrix/salesPult/radar/collect.js";
+import { buildRadarView, emptyRadarGroup, toPultLinkLotInput } from "../src/bitrix/salesPult/radar/aggregate.js";
+import { attachPlanLotLinksForPult } from "../src/bitrix/gzPlanLotLink.js";
 import { buildMorningPulse, lossPulseItems, pulseForPayload, selectHotLots, stockDemandPulseItems, type PulseItem, type PulseView } from "../src/bitrix/salesPult/pulse.js";
 import { summarizeRecentCheaperRejections } from "../src/kz/competitors/losses.js";
 import type { RadarView } from "../src/bitrix/salesPult/radar/types.js";
@@ -801,25 +805,113 @@ export async function runSalesPult(args: string[], options?: SalesPultRunOptions
       todayAlmaty
     });
 
-    let planDealsForRadar: import("../src/bitrix/salesPult/plans/types.js").NormalizedPlanDeal[] = [];
-    const plansView = await collectPlansMonitor({
+    // 0 лишних API-запросов: сначала забираем сырые планы и лоты, затем связываем их в памяти.
+    const planResult = await collectPlanDeals({
       reader,
       asOfDate: todayAlmaty,
       portal: config.portal,
       userProfiles: collected.userProfiles,
       groups: config.groups,
-      formerManagerIds: config.formerManagers?.map((m) => m.id),
-      onDeals: (deals) => { planDealsForRadar = deals; }
+      formerManagerIds: config.formerManagers?.map((m) => m.id)
     });
-    const radarView = await collectRadarView({
-      reader,
-      asOfDate: todayAlmaty,
-      asOfTime: nowIso,
-      portal: config.portal,
-      userProfiles: collected.userProfiles,
-      groups: config.groups,
-      planDeals: planDealsForRadar
-    });
+
+    const radarStarted = performance.now();
+    let radarRowsResult: Awaited<ReturnType<typeof collectRadarLotRows>> | null = null;
+    try {
+      radarRowsResult = await collectRadarLotRows({
+        reader,
+        userProfiles: collected.userProfiles,
+        groups: config.groups
+      });
+    } catch (err) {
+      console.warn(`[Радар] ошибка сбора (${formatSafeErrorStatus(err)})`);
+    }
+
+    const asOfMs = Date.parse(nowIso);
+    const planLotLinks = (!planResult.error && radarRowsResult)
+      ? attachPlanLotLinksForPult(
+          planResult.deals.map((d: CollectedPlanDeal) => ({
+            id: d.id,
+            dealUrl: d.dealUrl,
+            planNumber: d.planNumber,
+            planUrl: d.planUrl,
+            pointId: d.pointId,
+            managerId: d.managerId,
+            managerName: d.managerName,
+            sum: d.sum,
+            itemName: d.itemName,
+            linkedLotIds: d.linkedLotIds
+          })),
+          radarRowsResult.lotRows.map((raw) =>
+            toPultLinkLotInput(raw, { managerNames: radarRowsResult!.managerNames, portal: config.portal })
+          ),
+          Number.isFinite(asOfMs) ? asOfMs : Date.now()
+        )
+      : null;
+
+    const radarView: RadarView = radarRowsResult
+      ? buildRadarView({
+          lotDeals: radarRowsResult.lotRows,
+          planDeals: planResult.deals,
+          asOfDate: todayAlmaty,
+          asOfTime: nowIso,
+          portal: config.portal,
+          managerNames: radarRowsResult.managerNames,
+          lotLinkedPlansById: planLotLinks?.lotLinkedPlansById,
+          lotLinkedPlansByNumber: planLotLinks?.lotLinkedPlansByNumber
+        })
+      : {
+          asOf: todayAlmaty,
+          error: "Не удалось загрузить данные Радара из Битрикс24.",
+          ip: emptyRadarGroup("ИП"),
+          kt: emptyRadarGroup("КТ")
+        };
+
+    if (radarRowsResult) {
+      console.log(
+        `[Радар] лотов воронки 43: ${radarRowsResult.lotRows.length}, ИП (подать: ${radarView.ip.submitToday.length}, обсуждение: ${radarView.ip.discussion.length}, 2й шанс: ${radarView.ip.secondChance.length}, пропущено: ${radarView.ip.missed.length}), КТ (подать: ${radarView.kt.submitToday.length}, пропущено: ${radarView.kt.missed.length}) (${Math.round(performance.now() - radarStarted)} мс)`
+      );
+    }
+
+    const inRadarLotNumbers = new Set<string>();
+    for (const group of [radarView.ip, radarView.kt]) {
+      for (const col of [group.submitToday, group.discussion, group.secondChance, group.missed]) {
+        for (const card of col) {
+          if (card.sourceType === "lot" && card.lotNumber) inRadarLotNumbers.add(card.lotNumber);
+        }
+      }
+    }
+
+    let plansView: PlansMonitorView;
+    let planDealsForRadar: NormalizedPlanDeal[] = [];
+    if (planResult.error) {
+      plansView = { asOf: todayAlmaty, error: planResult.error };
+    } else {
+      const lotIndexForStage = planLotLinks
+        ? Object.fromEntries(
+            Object.entries(planLotLinks.lotIndex).map(([k, v]) => [k, { ...v, inRadar: inRadarLotNumbers.has(v.lotNumber) }])
+          )
+        : undefined;
+      planDealsForRadar = planResult.deals.map(({ linkedLotIds: _l, pointId: _p, ...deal }) => {
+        const refs = planLotLinks?.planLotRefsById.get(deal.id);
+        const next: NormalizedPlanDeal = refs && refs.length > 0 ? { ...deal, lotRefs: [...refs] } : { ...deal };
+        next.lifecycleStage = resolvePlanLifecycleStage(next, lotIndexForStage);
+        return next;
+      });
+      plansView = buildPlansMonitorView(planDealsForRadar, {
+        asOfDate: todayAlmaty,
+        formerManagerIds: planResult.formerManagerIds,
+        lotIndex: planLotLinks?.lotIndex,
+        planLotRefsById: planLotLinks?.planLotRefsById,
+        inRadarLotNumbers
+      });
+      const hidden = [...planResult.formerManagerIds].filter((id) => planDealsForRadar.some((d) => d.managerId === id));
+      if (hidden.length) console.log(`[Планы] ушедшие сотрудники вне таблицы менеджеров: ${hidden.length}`);
+      if (planLotLinks) {
+        console.log(`[Связи план↔лот] explicit: ${planLotLinks.stats.explicitLinks}, prefix: ${planLotLinks.stats.prefixLinks}, планов: ${planLotLinks.stats.linkedPlans}, лотов: ${planLotLinks.stats.linkedLots}`);
+      }
+      console.log(`[Планы] сделок: ${planDealsForRadar.length}, ИП: ${plansView.ip!.total.count}, КТ: ${plansView.kt!.total.count} (${Math.round(performance.now() - planResult.startedMs)} мс)`);
+    }
 
     const payload: SalesPultPayload = {
       asOfDate: todayAlmaty,

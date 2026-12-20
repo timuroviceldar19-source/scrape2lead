@@ -19,8 +19,10 @@ import { matchRegisterManager, type ContractReconciliation, type PultContractSou
 import { buildRegisterView } from "../register/buildView.js";
 import { buildPlansMonitorView } from "../plans/aggregate.js";
 import { buildManagerPulse } from "../pulse.js";
-import type { NormalizedPlanDeal, PlansMonitorView } from "../plans/types.js";
+import type { NormalizedPlanDeal, PlanLotSummary, PlansMonitorView } from "../plans/types.js";
+import { computeRadarKpis, parseRadarPlanDeal, type RadarColumns } from "../radar/aggregate.js";
 import { filterRadarForManager } from "../radar/filter.js";
+import type { RadarCard, RadarGroupView, RadarView } from "../radar/types.js";
 import { stockForViewer } from "../stock/availability.js";
 import type {
   RegisterContract, RegisterDisciplineView, RegisterHistoryPayload, RegisterMonthSummary,
@@ -108,11 +110,99 @@ function filterPultView(view: PultView, filtered: SalesPultPayload, full: SalesP
   };
 }
 
+function sanitizeLotSummaryForManager(summary: PlanLotSummary, viewerId: string): PlanLotSummary {
+  const safe: PlanLotSummary = {
+    lotNumber: summary.lotNumber,
+    lotUrl: summary.lotUrl,
+    status: summary.status,
+    endAt: summary.endAt,
+    isConsolidated: summary.isConsolidated,
+    inRadar: summary.inRadar
+  };
+  if (summary.isActive !== undefined) safe.isActive = summary.isActive;
+  if (summary.isExpired !== undefined) safe.isExpired = summary.isExpired;
+  const isOwnLot = Boolean(viewerId) && String(summary.managerId ?? "") === viewerId;
+  if (isOwnLot && summary.id !== undefined) {
+    safe.id = summary.id;
+  }
+  return safe;
+}
+
+function buildManagerGroupLotIndex(
+  sourceLotIndex: Readonly<Record<string, PlanLotSummary>> | undefined,
+  ownGroupDeals: readonly NormalizedPlanDeal[],
+  viewerId: string
+): Record<string, PlanLotSummary> {
+  if (!sourceLotIndex) return {};
+  const result: Record<string, PlanLotSummary> = {};
+  for (const deal of ownGroupDeals) {
+    for (const lotNumber of deal.lotRefs ?? []) {
+      if (Object.prototype.hasOwnProperty.call(result, lotNumber)) continue;
+      if (!Object.prototype.hasOwnProperty.call(sourceLotIndex, lotNumber)) continue;
+      result[lotNumber] = sanitizeLotSummaryForManager(sourceLotIndex[lotNumber], viewerId);
+    }
+  }
+  return result;
+}
+
 function managerPlans(input: ManagerVariantInput): PlansMonitorView {
   const asOf = input.pult.plans?.asOf ?? input.pult.asOfDate;
   if (input.pult.plans?.error) return { asOf, error: input.pult.plans.error };
   if (!input.planDeals) return { asOf, error: PLANS_UNAVAILABLE };
-  return buildPlansMonitorView(input.planDeals.filter((d) => d.managerId === input.managerId), { asOfDate: asOf });
+  const ownDeals = input.planDeals.filter((d) => d.managerId === input.managerId);
+  const sanitizedLotIndex: Record<string, PlanLotSummary> = {
+    ...buildManagerGroupLotIndex(input.pult.plans?.ip?.lotIndex, ownDeals.filter((d) => d.group === "ИП"), input.managerId),
+    ...buildManagerGroupLotIndex(input.pult.plans?.kt?.lotIndex, ownDeals.filter((d) => d.group === "КТ"), input.managerId)
+  };
+  return buildPlansMonitorView(ownDeals, {
+    asOfDate: asOf,
+    lotIndex: sanitizedLotIndex
+  });
+}
+
+/**
+ * M4: Если в полном «Радаре» собственный несостоявшийся план менеджера был скрыт
+ * сводным `-ОЛ-` лотом другого сотрудника, возвращаем этот собственный план в вид менеджера.
+ */
+function restoreOwnSecondChancePlans(
+  filtered: RadarView,
+  ownDeals: readonly NormalizedPlanDeal[] | null,
+  asOfDate: string,
+  portal?: string
+): RadarView {
+  if (filtered.error || !ownDeals || ownDeals.length === 0) return filtered;
+  const restoreGroup = (group: "ИП" | "КТ", view: RadarGroupView): RadarGroupView => {
+    const covered = new Set<string>();
+    for (const card of view.secondChance) {
+      if (card.planNumber) covered.add(card.planNumber);
+      for (const origin of card.linkedPlans ?? []) {
+        if (origin.planNumber) covered.add(origin.planNumber);
+      }
+    }
+    const restored: RadarCard[] = [];
+    for (const plan of ownDeals) {
+      if (plan.group !== group) continue;
+      const card = parseRadarPlanDeal(plan, { asOfDate, portal });
+      if (!card) continue;
+      if (card.planNumber && covered.has(card.planNumber)) continue;
+      if (card.planNumber) covered.add(card.planNumber);
+      restored.push(card);
+    }
+    if (restored.length === 0) return view;
+    const secondChance = [...view.secondChance, ...restored].sort((a, b) => b.sum - a.sum);
+    const columns: RadarColumns = {
+      submitToday: view.submitToday,
+      discussion: view.discussion,
+      secondChance,
+      missed: view.missed
+    };
+    return { group, kpis: computeRadarKpis(columns), ...columns };
+  };
+  return {
+    ...filtered,
+    ip: restoreGroup("ИП", filtered.ip),
+    kt: restoreGroup("КТ", filtered.kt)
+  };
 }
 
 // ---------- «Выручка» ----------
@@ -239,11 +329,20 @@ export function buildManagerVariant(input: ManagerVariantInput): ManagerVariant 
     closedMonths[key] = closed ? filterPultPayload(closed, viewer) : null;
     closedViews[key] = closed && fullClosedView ? filterPultView(fullClosedView, closedMonths[key]!, closed, me.id) : null;
   }
+  const ownPlanDeals = input.planDeals ? input.planDeals.filter((d) => d.managerId === me.id) : null;
+  const managerRadar = input.pult.radar
+    ? restoreOwnSecondChancePlans(
+        filterRadarForManager(input.pult.radar, me.id),
+        ownPlanDeals,
+        input.pult.radar.asOf || input.pult.asOfDate,
+        input.pult.portal
+      )
+    : null;
   const pult: SalesPultPayload = {
     ...filterPultPayload(input.pult, viewer),
     plans: managerPlans(input),
     // filterPultPayload обнуляет «Радар» (и в закрытых месяцах); текущему месяцу отдаём только свои карточки.
-    radar: input.pult.radar ? filterRadarForManager(input.pult.radar, me.id) : null,
+    radar: managerRadar,
     ...(input.pult.closedMonths ? { closedMonths } : {})
   };
   // Пульс полного пульта (финансы, маржа, CRM команды) менеджеру не отдаётся: только тендеры радара его варианта.

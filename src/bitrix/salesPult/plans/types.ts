@@ -1,4 +1,30 @@
 export type PlanOutcome = "open" | "won" | "lost" | "cancelled" | "published";
+export type PlanLifecycleStage =
+  | "plan"
+  | "published-no-lot"
+  | "lot-active"
+  | "lot-expired"
+  | "lot-closed"
+  | "won"
+  | "lost"
+  | "cancelled";
+export interface PlanLotSummary {
+  lotNumber: string;
+  lotUrl: string;
+  status: string;
+  endAt: string | null;
+  isConsolidated: boolean;
+  inRadar: boolean;
+  isActive?: boolean;
+  isExpired?: boolean;
+  /** Приватные поля сделки — для роли `manager` по чужим сделкам исключаются allowlist-фильтром. */
+  id?: string;
+  dealUrl?: string;
+  managerId?: string;
+  managerName?: string;
+  sum?: number;
+  stageId?: string;
+}
 export interface PlanDealItem {
   id: string;
   dealUrl: string;
@@ -18,6 +44,9 @@ export interface PlanDealItem {
   managerName: string;
   isNewStage: boolean;
   outcomeCategory: PlanOutcome;
+  /** Ключи лотов в словаре `PlansGroupView.lotIndex` (первый — главный по `selectPrimaryLot`). */
+  lotRefs?: string[];
+  lifecycleStage?: PlanLifecycleStage;
 }
 export interface NormalizedPlanDeal extends PlanDealItem {
   group: "ИП" | "КТ";
@@ -62,6 +91,8 @@ export interface PlanTotals {
   openSum: number; openCount: number; newSum: number; newCount: number;
   publishedSum: number; publishedCount: number; createdLast7dCount: number; createdLast7dSum: number;
   wonSum: number; wonCount: number; lostSum: number; lostCount: number; cancelledSum: number; cancelledCount: number;
+  withLotCount?: number; withLotSum?: number;
+  publishedWithoutLotCount?: number; publishedWithoutLotSum?: number;
 }
 /** Закупки ушедших сотрудников: в таблице менеджеров их строк нет, в итогах страницы они есть. */
 export interface PlanFormerManagersItem { people: number; count: number; sum: number; openCount: number; openSum: number }
@@ -83,5 +114,7 @@ export interface PlansGroupView extends PlansGroupSliceView {
   group: "ИП" | "КТ";
   months: PlanMonthBarItem[];
   monthViews: Record<string, PlansGroupSliceView>;
+  /** Нормализованный словарь связанных лотов по `lotNumber` (без дублирования в списках). */
+  lotIndex?: Record<string, PlanLotSummary>;
 }
 export interface PlansMonitorView { asOf: string; error?: string; ip?: PlansGroupView; kt?: PlansGroupView }

@@ -1,6 +1,17 @@
 /** `missed` — срок подачи прошёл (не раньше 7 дней назад), а сделка так и стоит в стадии «Новая». */
 export type RadarColumnKey = "submitToday" | "discussion" | "secondChance" | "missed";
 
+export interface RadarPlanOrigin {
+  id: string;
+  dealUrl: string;
+  planNumber: string;
+  planUrl?: string;
+  managerId: string;
+  managerName: string;
+  sum: number;
+  itemName?: string;
+}
+
 export interface RadarCard {
   id: string;
   dealUrl: string;
@@ -30,6 +41,10 @@ export interface RadarCard {
   isWithin48h: boolean;
   column: RadarColumnKey;
   isNewStage?: boolean;
+  linkedPlans?: RadarPlanOrigin[];
+  linkedPlanCount?: number;
+  foreignPlanCount?: number;
+  isConsolidated?: boolean;
 }
 
 export interface RadarKpis {
