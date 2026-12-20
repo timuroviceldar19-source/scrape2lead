@@ -83,7 +83,7 @@ describe("collectGzPlansFromZakup", () => {
     expect(result.items[0]).toMatchObject({
       plan_point_id: "88700001", plan_list_number: "88700001", customer_name: "КГУ «Школа № 1»", customer_url: null,
       item_name: "Панель интерактивная", method: "Электронный магазин", unit: "Штука", quantity: "2",
-      unit_price: "750 000.00", planned_amount: "1 500 000.00", planned_month: "Ноябрь", status: "Утвержден",
+      unit_price: "750 000.00", planned_amount: "1 500 000.00", planned_month: "Ноябрь 2026", status: "Утвержден",
       detail_url: "https://zakup.gov.kz/plan-items/1001", keyword: "Панель интерактивная",
       detail: {
         plan_point_id: "88700001", customer_bin: "990140001628", customer_name: "КГУ «Школа № 1»",
@@ -93,10 +93,26 @@ describe("collectGzPlansFromZakup", () => {
       }
     });
     expect(result.items[1]).toMatchObject({
-      plan_point_id: "88700006", planned_month: "Декабрь", quantity: "1",
+      plan_point_id: "88700006", planned_month: "Декабрь 2026", quantity: "1",
       unit_price: "1 750 000.50", planned_amount: "1 750 000.50",
       detail: { delivery_address: "г. Риддер, ул. Ленина, 1" }
     });
+  });
+
+  it("includes target year in planned_month for next-year (2027) plans", async () => {
+    const { fetchFn } = fakeZakup({
+      years: [{ id: 12, year: 2026 }, { id: 13, year: 2027 }],
+      lists: {
+        "Панель интерактивная": [listRow(2001, "89550495", { plan_year_id: [13], month_id: 3, month_name: "Март" })]
+      },
+      details: { 2001: detail(2001, 89550495) }
+    });
+    const result = await collectGzPlansFromZakup({
+      keywords: ["Панель интерактивная"], year: 2027, months: [3],
+      statuses: ["Утвержден"], zakup: zakup(fetchFn)
+    });
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0].planned_month).toBe("Март 2027");
   });
 
   it("keeps only the configured statuses and drops points whose zakup records disagree", async () => {

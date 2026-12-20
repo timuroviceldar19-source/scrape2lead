@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { attachPlanLotLinksForPult } from "../src/bitrix/gzPlanLotLink.js";
 import { buildPlansMonitorView, isTrulyPublishedPlan } from "../src/bitrix/salesPult/plans/aggregate.js";
-import { normalizePlanDeal, type CollectedPlanDeal } from "../src/bitrix/salesPult/plans/collect.js";
+import { normalizePlanDeal, parsePlanMonth, type CollectedPlanDeal } from "../src/bitrix/salesPult/plans/collect.js";
 import { buildRadarView, toPultLinkLotInput, type RadarRawDeal } from "../src/bitrix/salesPult/radar/aggregate.js";
 
 const AS_OF_DATE = "2026-12-20";
@@ -295,5 +295,18 @@ describe("2026-2027 rollover, lot linkage, compact lotIndex, and secondChance de
     expect(radar.ip.secondChance[0].isConsolidated).toBe(true);
     expect(radar.ip.secondChance[0].linkedPlanCount).toBe(2);
     expect(radar.ip.secondChance[0].linkedPlans!.map((p) => p.planNumber).sort()).toEqual(["2006", "2007"]);
+  });
+
+  it("rolls bare Jan-Jun plan months created in Nov-Dec into next year without breaking explicit years or Oct imports", () => {
+    expect(parsePlanMonth("Январь", "2026-12-01T07:00:00+03:00", "2026-12-20")).toBe("2027-01");
+    expect(parsePlanMonth("Март", "2026-12-20T07:19:36+03:00", "2026-12-20")).toBe("2027-03");
+    expect(parsePlanMonth("Июнь", "2026-12-20T07:19:36+03:00", "2026-12-20")).toBe("2027-06");
+    expect(parsePlanMonth("Февраль", "2026-11-15T10:00:00+03:00", "2026-12-20")).toBe("2027-02");
+    expect(parsePlanMonth("Декабрь", "2026-12-20T07:19:36+03:00", "2026-12-20")).toBe("2026-12");
+    expect(parsePlanMonth("Ноябрь", "2026-12-20T07:19:36+03:00", "2026-12-20")).toBe("2026-11");
+    expect(parsePlanMonth("Март 2027", "2026-12-20T07:19:36+03:00", "2026-12-20")).toBe("2027-03");
+    expect(parsePlanMonth("Март 2026", "2026-12-20T07:19:36+03:00", "2026-12-20")).toBe("2026-03");
+    expect(parsePlanMonth("Март", "2026-10-20T07:00:00+03:00", "2026-12-20")).toBe("2026-03");
+    expect(parsePlanMonth("02", "", "2025-11-03")).toBe("2025-02");
   });
 });

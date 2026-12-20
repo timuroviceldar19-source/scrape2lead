@@ -318,10 +318,21 @@ function applyHyperlinks(sheet: ExcelJS.Worksheet, rows: GzPlanExportRow[]): voi
   });
 }
 
+function parseMonthSortKey(plannedMonth: string): { year: number; month: number } {
+  const normalized = plannedMonth.trim().toLocaleLowerCase("ru");
+  const yearMatch = /\b(\d{4})\b/.exec(normalized);
+  const monthWord = normalized.replace(/\b\d{4}\b/g, "").trim();
+  return {
+    year: yearMatch ? Number(yearMatch[1]) : 9999,
+    month: MONTH_MAP[monthWord] ?? MONTH_MAP[normalized] ?? 99
+  };
+}
+
 function compareExportRows(a: GzPlanExportRow, b: GzPlanExportRow): number {
-  const monthA = MONTH_MAP[a.planned_month.toLocaleLowerCase("ru")] ?? 99;
-  const monthB = MONTH_MAP[b.planned_month.toLocaleLowerCase("ru")] ?? 99;
-  if (monthA !== monthB) return monthA - monthB;
+  const keyA = parseMonthSortKey(a.planned_month);
+  const keyB = parseMonthSortKey(b.planned_month);
+  if (keyA.year !== keyB.year) return keyA.year - keyB.year;
+  if (keyA.month !== keyB.month) return keyA.month - keyB.month;
 
   const keywordCmp = a.keyword.localeCompare(b.keyword, "ru");
   if (keywordCmp !== 0) return keywordCmp;

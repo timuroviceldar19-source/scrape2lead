@@ -1033,7 +1033,6 @@
   const selectedMarketMonth = { ip: null, kt: null };
   const renderedMarketMonth = { ip: null, kt: null };
   const planMonths = document.getElementById("planMonths");
-  const selectedPlanMonth = { "plans-ip": "all", "plans-kt": "all" };
   const competitorsMonths = document.getElementById("competitorsMonths");
   const selectedCompetitorsPeriod = { "competitors-ip": "all", "competitors-kt": "all" };
   const isPlansTab = tab => tab === "plans-ip" || tab === "plans-kt";
@@ -1042,13 +1041,26 @@
   const plansBase = tab => tab === "plans-ip" ? PAYLOAD.plans?.ip : PAYLOAD.plans?.kt;
   const competitorsBase = tab => tab === "competitors-ip" ? PAYLOAD.competitors?.ip : PAYLOAD.competitors?.kt;
   const validYearAll = m => typeof m === "string" && /^\d{4}-all$/.test(m);
+  const defaultPlanMonth = tab => {
+    const base = plansBase(tab);
+    const years = window.__planYears
+      ? window.__planYears(base)
+      : [...new Set((base?.months || []).map(m => m.m).filter(m => typeof m === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(m)).map(m => m.slice(0, 4)))].sort();
+    if (years.length > 1) {
+      const asOfYear = String(PAYLOAD.plans?.asOf || PAYLOAD.asOfDate || "").slice(0, 4);
+      const preferred = years.includes(asOfYear) ? asOfYear : years[years.length - 1];
+      return `${preferred}-all`;
+    }
+    return "all";
+  };
+  const selectedPlanMonth = { "plans-ip": defaultPlanMonth("plans-ip"), "plans-kt": defaultPlanMonth("plans-kt") };
   const validPlanMonth = (tab, month) => {
     const base = plansBase(tab);
     if (month === "all") return true;
     if (validYearAll(month) && window.__planYears && window.__planYears(base).includes(month.slice(0, 4))) return true;
     return window.__planMonths(base).includes(month) ? month : false;
   };
-  const normalizePlanMonth = (tab, month) => validPlanMonth(tab, month) ? month : "all";
+  const normalizePlanMonth = (tab, month) => validPlanMonth(tab, month) ? month : defaultPlanMonth(tab);
   const validCompetitorsPeriod = (tab, period) => window.__competitorsMonths ? (window.__competitorsMonths(competitorsBase(tab)).includes(period) ? period : "all") : "all";
   function parseHash(rawHash) {
     const cleaned = String(rawHash || "").replace(/^#/, "");

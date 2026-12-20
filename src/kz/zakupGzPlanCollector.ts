@@ -138,7 +138,7 @@ export async function collectGzPlansFromZakup(options: ZakupGzPlanCollectOptions
       continue;
     }
     const row = records.sort((a, b) => b.id - a.id)[0];
-    listItems.push({ ...toListItem(externalId, row, point.keyword), zakupId: row.id, organizationId: row.organization_id ?? null });
+    listItems.push({ ...toListItem(externalId, row, point.keyword, year), zakupId: row.id, organizationId: row.organization_id ?? null });
   }
   if (conflicting > 0) console.log(`zakup plan search: dropped ${conflicting} points with conflicting zakup statuses`);
 
@@ -209,7 +209,13 @@ async function resolvePlanYearId(year: number, api: ZakupApiOptions): Promise<nu
   return dictionary.find((row) => Number(row.year) === year)?.id ?? null;
 }
 
-function toListItem(externalId: string, row: ZakupPlanListRow, keyword: string): GoszakupPlanListItem {
+function formatPlannedMonth(monthName: string | null, year: number): string | null {
+  if (!monthName) return null;
+  if (/\b\d{4}\b/.test(monthName)) return monthName;
+  return `${monthName} ${year}`;
+}
+
+function toListItem(externalId: string, row: ZakupPlanListRow, keyword: string, year: number): GoszakupPlanListItem {
   return {
     plan_point_id: externalId,
     // zakup не отдаёт номер исходного пункта у изменённых пунктов, см. комментарий в начале файла.
@@ -222,7 +228,7 @@ function toListItem(externalId: string, row: ZakupPlanListRow, keyword: string):
     quantity: formatQuantity(row.count),
     unit_price: formatMoney(row.unit_price),
     planned_amount: formatMoney(row.total_price),
-    planned_month: text(row.month_name),
+    planned_month: formatPlannedMonth(text(row.month_name), year),
     status: text(row.status_name),
     detail_url: `${ZAKUP_PLAN_PAGE_URL}/${row.id}`,
     keyword

@@ -47,18 +47,28 @@ function numeric(d: Record<string, unknown>, ...keys: string[]): number {
   return 0;
 }
 export function parsePlanMonth(value: string, dateCreate: string, asOfDate: string): string {
-  const fallback = /^\d{4}-(0[1-9]|1[0-2])/.test(dateCreate) ? dateCreate.slice(0, 7) : asOfDate.slice(0, 7);
+  const createdMatch = /^(\d{4})-(0[1-9]|1[0-2])/.exec(dateCreate);
+  const fallback = createdMatch ? dateCreate.slice(0, 7) : asOfDate.slice(0, 7);
   const s = value.toLowerCase().trim();
   let year = Number(fallback.slice(0, 4)), month = 0;
+  let hasExplicitYear = false;
   const iso = /^(\d{4})-(\d{1,2})(?:$|-\d{2})/.exec(s);
   const local = /^(\d{1,2})[./-](\d{4})$/.exec(s);
-  if (iso) { year = Number(iso[1]); month = Number(iso[2]); }
-  else if (local) { month = Number(local[1]); year = Number(local[2]); }
+  if (iso) { year = Number(iso[1]); month = Number(iso[2]); hasExplicitYear = true; }
+  else if (local) { month = Number(local[1]); year = Number(local[2]); hasExplicitYear = true; }
   else if (/^\d{1,2}$/.test(s)) month = Number(s);
   else {
     month = MONTHS.findIndex(m => s.startsWith(m)) + 1;
     const y = /\b(\d{4})\b/.exec(s);
-    if (y) year = Number(y[1]);
+    if (y) { year = Number(y[1]); hasExplicitYear = true; }
+  }
+  // Планы, заведённые в ноябре–декабре с голым месяцем «Январь»–«Июнь» без года
+  // (скользящее окно +6 мес.), относятся к следующему году.
+  if (!hasExplicitYear && createdMatch && month >= 1 && month <= 6) {
+    const createMonth = Number(createdMatch[2]);
+    if (createMonth >= 11 && createMonth - month >= 6) {
+      year += 1;
+    }
   }
   return month >= 1 && month <= 12 && year >= 1900 && year <= 9999 ? `${year}-${String(month).padStart(2, "0")}` : fallback;
 }
