@@ -83,11 +83,14 @@ describe("пульс менеджера из его личного радара 
     const pulse = variant.pult.pulse!;
     expect(pulse.items.length).toBeGreaterThan(0);
     expect(pulse.items.every((i) => i.area === "tender" && !i.finance)).toBe(true);
+    expect(pulse.items.map((i) => i.key)).toEqual(["tender-today-ip"]);
+    expect(pulse.items[0].href).toBe("#radar-ip?f=today");
     expect(pulse.missing).toEqual([]);
     const html = renderManagerVariant(variant).index;
     expect(html).toContain("LOT-501");
     expect(html).not.toContain("LOT-502");
     expect(html).not.toContain("Борис Тестовый");
+    expect(html).toContain("#radar-ip?f=today");
   });
 });
 

@@ -194,7 +194,7 @@ describe("вид менеджера: склад только штуками и �
     fs.writeFileSync(path.join(src, "plan-deals.json"), JSON.stringify(stockPlanDeals()));
     const config = path.join(dir, name, "config.json");
     fs.writeFileSync(config, JSON.stringify({ team: "example-team", users: { "seller@example.test": { kind: "manager", managerId: "s" } } }));
-    const res = spawnSync("npx", ["tsx", "scripts/pult-variants.mts", src, out, config], { encoding: "utf8" });
+    const res = spawnSync("npx", ["tsx", "scripts/pult-variants.mts", src, out, config], { encoding: "utf8", shell: process.platform === "win32" });
     return { res, html: res.status === 0 ? fs.readFileSync(path.join(out, "_r/ms/index.html"), "utf8") : "" };
   }
 

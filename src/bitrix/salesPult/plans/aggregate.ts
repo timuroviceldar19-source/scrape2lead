@@ -145,7 +145,9 @@ export function buildSingleSliceView(deals: NormalizedPlanDeal[], asOfDate: stri
   const won = deals.filter(d => d.outcomeCategory === "won");
   const lost = deals.filter(d => d.outcomeCategory === "lost");
   const cancelled = deals.filter(d => d.outcomeCategory === "cancelled");
-  const published = deals.filter(d => d.outcomeCategory === "published");
+  // «Опубликовано» — только реально вышедшие на портал планы: черновики «Проект договора» (contract-draft) не считаем,
+  // чтобы доля «вышли в лот» считалась от той же базы, что и плитка «Опубликовано / Договор».
+  const published = deals.filter(isTrulyPublishedPlan);
   const withLot = deals.filter(d => (d.lotRefs?.length ?? 0) > 0);
   const publishedWithoutLot = deals.filter(d => isTrulyPublishedPlan(d) && (d.lotRefs?.length ?? 0) === 0);
   const from = new Date(`${asOfDate}T00:00:00+05:00`).getTime() - 6 * 86400000;

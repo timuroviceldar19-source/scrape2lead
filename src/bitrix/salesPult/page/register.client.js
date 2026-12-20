@@ -2,6 +2,20 @@
 (function () {
   "use strict";
 
+  // Защитная гигиена навигации для урезанных ролей: «Финансы» скрыты у любого viewer,
+  // «Конкуренты» — у менеджера. Страница уже в DOM (скрипт в конце body).
+  (function stripViewerNavLinks() {
+    try {
+      const p = typeof PAYLOAD !== "undefined" && PAYLOAD ? PAYLOAD : null;
+      const viewer = p && p.viewer ? p.viewer : null;
+      if (!viewer) return;
+      document.querySelectorAll('a[href="./fin.html"], a[href="./fin-reports.html"]').forEach((a) => a.remove());
+      if (viewer.kind === "manager") {
+        document.querySelectorAll('a[href="./#competitors-ip"], a[href="./#competitors-kt"], a[href="#competitors-ip"], a[href="#competitors-kt"], a[data-t="competitors"]').forEach((a) => a.remove());
+      }
+    } catch (e) {}
+  })();
+
   const MONTHS = ["январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"];
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const nf0 = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });

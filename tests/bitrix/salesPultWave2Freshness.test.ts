@@ -459,10 +459,11 @@ describe("wave 2 freshness: Playwright (1440 и 375 px)", () => {
         // Суммы сохраняются
         expect(await page.locator("#month .month-tiles").innerText()).toContain("600\u00a0₸");
 
-        // Шапка #liveText показывает сборку Пульта (не дату среза реестра)
+        // Шапка #liveText показывает свежесть данных и дату сборки Пульта (не дату среза реестра)
         const liveInitial = await page.locator("#liveText").innerText();
-        expect(liveInitial).toContain("Сборка");
+        expect(liveInitial).toContain("Данные на");
         expect(liveInitial).toContain("14:30");
+        expect(liveInitial).toContain("сборка 29.10");
 
         // 2. Закрытый месяц: текущая сборка (14:30) и фиктивный 23:59 НЕ выдаются за обновление закрытого месяца
         await page.selectOption("#monthSelect", "2026-09");
@@ -486,8 +487,9 @@ describe("wave 2 freshness: Playwright (1440 и 375 px)", () => {
         // Переключение обратно на текущий месяц восстанавливает #liveText и текущую свежесть
         await page.selectOption("#monthSelect", "2026-10");
         const liveRestored = await page.locator("#liveText").innerText();
-        expect(liveRestored).toContain("Сборка");
+        expect(liveRestored).toContain("Данные на");
         expect(liveRestored).toContain("14:30");
+        expect(liveRestored).toContain("сборка 29.10");
         expect(await freshness.innerText()).toContain("28.10 17:45 (UTC+5)");
 
         // Проверка отсутствия горизонтального переполнения в обычном виде

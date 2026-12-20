@@ -254,7 +254,8 @@
     const M = m.asOfMonth;
     const activePeriod = P.closedMonth ? "month" : period;
     const calls = V.periods[activePeriod].sales.totals.calls;
-    const need = m.daysLeft > 0 ? m.left / m.daysLeft : 0;
+    const daysLeftEff = Math.max(1, Math.ceil(m.daysLeft));
+    const need = m.left / daysLeftEff;
     const revPct = m.revenuePlan && m.revenuePlan > 0 ? Math.round(m.amount / m.revenuePlan * 100) : 0;
 
     const allWonPortalDeals = (P.groups || []).flatMap(g => (g.managers || []).flatMap(mgr => mgr.debts?.wonOnPortalNotClosedDeals || []));
@@ -275,6 +276,9 @@
     }
     const potentialHtml = potentialParts.length
       ? `<div class="tile-potential">${potentialParts.join(" · ")}</div>`
+      : "";
+    const partnerBreakdownHtml = (m.partnerContracts > 0 || m.partnerAmount > 0)
+      ? `<p class="tile-note partner-breakdown">Договоры: ${fmt(m.fact)} = ${fmt(m.fact - (m.partnerContracts || 0))} своих + ${fmt(m.partnerContracts || 0)} партнёрских (${money(m.partnerAmount) || `0${NB}₸`})</p>`
       : "";
 
     const callsLabel = P.closedMonth || activePeriod === "month" ? "Дозвоны за месяц" : activePeriod === "week" ? "Дозвоны за неделю" : "Дозвоны сегодня";
@@ -338,29 +342,34 @@
     const urgentJumpHtml = urgentCount > 0
       ? `<button type="button" class="urgent-jump" id="urgentJumpBtn"><span class="urgent-jump-dot" aria-hidden="true"></span><span>К срочному · ${plural(urgentCount, ["пункт", "пункта", "пунктов"])} ↓</span></button>`
       : "";
+    const deptHeadHtml = meSummaryHtml
+      ? `<div class="dept-head"><span class="dept-eyebrow">Отдел · ${plural(m.totalActiveCount || 0, ["менеджер", "менеджера", "менеджеров"]).replace(/\u00a0/g, " ")}</span></div>`
+      : "";
 
     document.getElementById("month").innerHTML = `
       <div class="block-head"><h2><span class="idx">01</span>${MONTHS[M - 1]}</h2><div class="block-head-side"><span class="meta">план ${fmt(m.plan)} · ${m.targetContracts} на менеджера × ${m.totalActiveCount}</span>${urgentJumpHtml}</div></div>
       ${meSummaryHtml}
+      ${deptHeadHtml}
       <div class="month-tiles">
-        <div class="month-tile">
+        <div class="month-tile month-tile--contracts">
           <span class="label">Договоры</span>
           <div class="tile-value">${fmt(m.fact)} <span>/ ${fmt(m.plan)}</span></div>
           <div class="hbar"><span class="ink" style="width:${Math.max(0, Math.min(100, m.pct))}%"></span></div>
           <p class="tile-note">${P.closedMonth || m.daysLeft <= 0 ? `в среднем ${fmt1(m.pacePerDay)} в день` : `темп ${fmt1(m.pacePerDay)} в день, нужно ${fmt1(need)}`}</p>
+          ${partnerBreakdownHtml}
         </div>
-        <div class="month-tile">
+        <div class="month-tile month-tile--main">
           <span class="label">Выручка</span>
           <div class="tile-value tile-money">${money(m.amount) || `0${NB}₸`}${m.revenuePlan !== undefined ? ` <span>/ ${money(m.revenuePlan) || `0${NB}₸`}</span>` : ""}</div>
           <div class="hbar"><span class="ink" style="width:${Math.max(0, Math.min(100, revPct))}%"></span></div>
           <p class="tile-note">${m.revenuePlan !== undefined ? `без НДС · ${m.revenuePlan > 0 ? Math.round(m.amount / m.revenuePlan * 100) : 0}% плана выручки` : esc(m.sourceLabel)}${m.partnerAmount > 0 ? ` · партнёрские ${fmt1(m.partnerAmount / 1e6)}${NB}млн отдельно` : ""}</p>
           ${potentialHtml}
         </div>
-        <div class="month-tile">
+        <div class="month-tile month-tile--forecast">
           <span class="label">${P.closedMonth ? "Итог месяца" : `Прогноз к ${m.daysInMonth}.${String(M).padStart(2, "0")}`}</span>
           ${P.closedMonth ? `<div class="tile-value tile-result">Итог: ${m.pct}% плана</div>` : m.hasForecast ? `<div class="tile-value">≈ ${fmt(m.forecast)} <span>/ ${fmt(m.plan)}</span></div><p class="tile-note">${m.fpct}% плана при нынешнем темпе</p>` : `<div class="tile-value tile-result">—, с 3-го дня</div>`}
         </div>
-        <div class="month-tile">
+        <div class="month-tile month-tile--calls">
           <span class="label">${callsLabel}</span>
           ${P.callsAvailable ? `<div class="tile-value ${calls.cls}">${fmt(calls.fact)} <span>/ ${fmt(calls.target)}</span></div><div class="hbar"><span class="${calls.cls || ''}" style="width:${Math.max(0, Math.min(100, callsPct))}%"></span></div><p class="tile-note">${esc(calls.text ? `${calls.text}${calls.sub ? ` · ${calls.sub}` : ""}` : (calls.sub || ""))}</p>` : `<div class="tile-value tile-result muted">нет доступа</div><p class="tile-note">нет звонков через Битрикс</p>`}
         </div>
@@ -910,15 +919,18 @@
     } else {
       live.classList.remove("stale");
     }
-    const buildFull = formatAlmatyDateTime(PAYLOAD.generatedAt) || VIEW.genLabel;
-    const compactBuild = String(buildFull || "").replace(/\s*\(UTC\+5\)\s*$/i, "").trim();
-    const shortTime = VIEW.genLabel || compactBuild;
+    const buildFull = formatAlmatyDateTime(PAYLOAD.generatedAt) || VIEW.genLabel || "";
+    const compactBuild = String(buildFull).replace(/\s*\(UTC\+5\)\s*$/i, "").trim();
+    const dm = /(\d{2}\.\d{2})\s+(\d{2}:\d{2})/.exec(compactBuild);
+    const buildDate = dm ? dm[1] : ddmm(P.asOfDate);
+    const buildTime = dm ? dm[2] : (VIEW.genLabel || compactBuild || "—");
+    const liveLabel = `Данные на ${buildTime} · сборка ${buildDate}`;
     const fullTitle = `Сборка Пульта ${buildFull}${ago ? ` · ${ago}` : ""}`.trim();
     live.setAttribute("title", fullTitle);
     liveText.setAttribute("title", fullTitle);
     liveText.innerHTML =
-      `<span class="live-desktop">Сборка ${esc(compactBuild)}</span>` +
-      `<span class="live-mobile">Сборка ${esc(shortTime)}</span>` +
+      `<span class="live-desktop">${esc(liveLabel)}</span>` +
+      `<span class="live-mobile">${esc(liveLabel)}</span>` +
       (agoShort ? ` <span class="ago">· ${agoShort}</span>` : "");
   }
 
@@ -1070,8 +1082,20 @@
     const [rawTab = "", rawMonth = ""] = pathPart.split("/");
     const tab = rawTab === "reg" ? "pult" : rawTab;
     let q = "";
-    try { q = new URLSearchParams(queryPart).get("q") || ""; } catch {}
-    return { tab, month: rawMonth || "", q };
+    let f = "";
+    try {
+      const params = new URLSearchParams(queryPart);
+      q = params.get("q") || "";
+      f = params.get("f") || "";
+    } catch (e) {}
+    return { tab, month: rawMonth || "", q, f, query: queryPart };
+  }
+  // Строка для __applyRadarDeepLink: формат «q=…&f=…» передаём как есть (URLSearchParams декодирует сам),
+  // а прежний простой текст поиска («#radar-ip?88417401-ЗЦП1») декодируем — браузер кодирует не-ASCII в hash.
+  function radarDeepLinkQuery(parsed) {
+    const raw = parsed.query || parsed.q || "";
+    if (!raw || parsed.q || parsed.f) return raw;
+    try { return decodeURIComponent(raw); } catch (e) { return raw; }
   }
   let currentTab = "pult";
   let preTvTab = "pult";
@@ -1094,6 +1118,30 @@
   const sectionOf = tab => tab === "pult" ? "pult" : isRadarTab(tab) ? "radar" : isPlansTab(tab) ? "plans" : isCompetitorsTab(tab) ? "competitors" : "market";
   const productOf = tab => tab === "kt" || tab === "plans-kt" || tab === "radar-kt" || tab === "competitors-kt" ? "kt" : "ip";
   const tabFor = (section, prod) => section === "radar" ? "radar-" + prod : section === "plans" ? "plans-" + prod : section === "competitors" ? "competitors-" + prod : section === "market" ? prod : "pult";
+  // Менеджеру не показываем пустой продукт КТ: если у него нет ни карточек радара, ни планов по технике,
+  // переключатель товара скрывается, а прямые ссылки на КТ-разделы ведут на «Сегодня».
+  const radarGroupHasCards = (group) => Boolean(group) && ["submitToday", "discussion", "secondChance", "missed"].some((key) => Array.isArray(group[key]) && group[key].length > 0);
+  const plansGroupHasData = (group) => Boolean(group) && (((Number(group.total && group.total.count) || 0) > 0) ||
+    (Array.isArray(group.openPlans) && group.openPlans.length > 0) ||
+    (Array.isArray(group.months) && group.months.length > 0));
+  const managerKtHasData = Boolean(
+    (PAYLOAD.radar && !PAYLOAD.radar.error && radarGroupHasCards(PAYLOAD.radar.kt)) ||
+    (PAYLOAD.plans && !PAYLOAD.plans.error && plansGroupHasData(PAYLOAD.plans.kt))
+  );
+  const ktAvailable = !VIEWER || managerKtHasData;
+  const tabAvailable = (tab) => Object.prototype.hasOwnProperty.call(tabPanes, tab) && Boolean(tabPanes[tab]) && !(productOf(tab) === "kt" && !ktAvailable);
+  if (!ktAvailable && productSwitch) {
+    productSwitch.querySelectorAll('button[data-product="kt"]').forEach((button) => button.remove());
+  }
+  function routeToPult(month, replaceHash) {
+    if (document.body.classList.contains("tv")) return;
+    const targetMonth = typeof month === "string" && (month === currentMonth || hasClosedMonth(month)) ? month : (selectedMonth || currentMonth);
+    selectMonth(targetMonth);
+    setTab("pult", false);
+    if (replaceHash && history.replaceState) {
+      try { history.replaceState(null, "", "#pult/" + selectedMonth); } catch (e) {}
+    }
+  }
 
   function moveSecInd() {
     const nav = document.querySelector(".sections");
@@ -1326,7 +1374,7 @@
   }
 
   function setTab(tab, fromUser, marketMonth) {
-    if (!Object.prototype.hasOwnProperty.call(tabPanes, tab)) tab = "pult";
+    if (!tabAvailable(tab)) tab = "pult";
     if (isPlansTab(tab)) selectedPlanMonth[tab] = normalizePlanMonth(tab, marketMonth !== undefined && marketMonth !== null ? marketMonth : selectedPlanMonth[tab]);
     if (isCompetitorsTab(tab)) selectedCompetitorsPeriod[tab] = validCompetitorsPeriod(tab, marketMonth !== undefined && marketMonth !== null ? marketMonth : selectedCompetitorsPeriod[tab]);
     if (tab === "ip" || tab === "kt") {
@@ -1359,7 +1407,7 @@
       }
     }
     if (productSwitch) {
-      productSwitch.hidden = tab === "pult";
+      productSwitch.hidden = tab === "pult" || !ktAvailable;
       productSwitch.querySelectorAll("button[data-product]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.product === product)));
     }
     moveSecInd();
@@ -1400,24 +1448,39 @@
     const { tab, month, q } = parsed;
     if (document.body.classList.contains("tv")) {
       if (tab === "ip" || tab === "kt" || isPlansTab(tab) || isRadarTab(tab) || isCompetitorsTab(tab)) {
-        setTab(tab, false, month || null);
+        if (tabAvailable(tab)) setTab(tab, false, month || null);
+        else if (history.replaceState) { try { history.replaceState(null, "", "#pult/" + selectedMonth); } catch (e) {} }
       } else if (tab === "pult") {
         preTvTab = "pult";
         preTvMonth = month === currentMonth || hasClosedMonth(month) ? month : currentMonth;
+      } else if (tab && history.replaceState) {
+        try { history.replaceState(null, "", "#pult/" + selectedMonth); } catch (e) {}
       }
+      return;
+    }
+    if (tab === "pult") {
+      selectMonth(month || currentMonth);
+      setTab("pult", false);
+      return;
+    }
+    if (!tab) return;
+    if (!tabAvailable(tab)) {
+      // Неизвестный или недоступный раздел (например, #fin или #competitors-ip у менеджера):
+      // не оставляем пустой экран и чужой hash — возвращаемся на «Сегодня».
+      routeToPult(null, true);
       return;
     }
     if (isPlansTab(tab)) {
       if (q && window.__applyPlanDeepLink) window.__applyPlanDeepLink(tab, q);
       setTab(tab, false, month || (q ? "all" : null));
     } else if (isRadarTab(tab)) {
-      if (q && window.__applyRadarDeepLink) window.__applyRadarDeepLink(tab, q);
+      const deep = radarDeepLinkQuery(parsed);
+      if (deep && window.__applyRadarDeepLink) window.__applyRadarDeepLink(tab, deep);
       setTab(tab, false, null);
     } else if (tab === "ip" || tab === "kt" || isCompetitorsTab(tab)) {
       setTab(tab, false, month || null);
-    } else if (tab === "pult") {
-      selectMonth(month || currentMonth);
-      setTab("pult", false);
+    } else {
+      routeToPult(null, true);
     }
   }
   window.addEventListener("hashchange", () => {
@@ -1426,6 +1489,7 @@
 
   /* ================= TV ================= */
   let tvTimer = null;
+  let tvReloadTimer = null;
   const SCENES = ["month", "sales", "calls", "signals"].filter((id) => document.getElementById(id));
   function showScene(i) {
     SCENES.forEach((id, k) => document.getElementById(id).classList.toggle("scene", k === i));
@@ -1471,6 +1535,8 @@
     const tvBtn = document.getElementById("tvBtn");
     if (tvBtn) tvBtn.textContent = on ? "Выйти из ТВ" : "Режим ТВ";
     clearInterval(tvTimer);
+    clearTimeout(tvReloadTimer);
+    tvReloadTimer = null;
     const bar = document.getElementById("tvCycle");
     SCENES.forEach((id) => { const el = document.getElementById(id); if (el) el.classList.remove("scene"); });
     fitTv();
@@ -1484,6 +1550,10 @@
         const p = (Date.now() - t0) / every; if (bar) bar.style.width = Math.min(100, p * 100) + "%";
         if (p >= 1) { i = (i + 1) % SCENES.length; showScene(i); t0 = Date.now(); }
       }, 200);
+      // В ТВ-режиме (киоск) сохраняем прежнюю перезагрузку раз в 15 минут; при выходе из ТВ таймер снимается.
+      tvReloadTimer = setTimeout(() => {
+        if (document.body.classList.contains("tv")) location.reload();
+      }, 15 * 60 * 1000);
     } else {
       if (bar) bar.style.width = "0";
       const targetTab = Object.prototype.hasOwnProperty.call(tabPanes, preTvTab) ? preTvTab : "pult";
@@ -1499,8 +1569,42 @@
   }
   const tvBtn = document.getElementById("tvBtn");
   if (tvBtn) tvBtn.addEventListener("click", toggleTv);
+  const refreshBtn = document.getElementById("refreshBtn");
+  if (refreshBtn) refreshBtn.addEventListener("click", () => location.reload());
 
-  setTimeout(() => location.reload(), 15 * 60 * 1000);
+  /* ================= обновление данных ================= */
+  // В обычном SPA не перезагружаем страницу по расписанию: только когда вкладка скрыта
+  // или пользователь простаивает больше 10 минут (и не открыта модалка / не заполняется поле).
+  const AUTO_REFRESH_IDLE_MS = 10 * 60 * 1000;
+  const AUTO_REFRESH_CHECK_MS = 30000;
+  let lastActivity = Date.now();
+  let autoRefreshDone = false;
+  const noteActivity = () => { lastActivity = Date.now(); };
+  ["pointerdown", "keydown", "input", "scroll", "focusin", "touchstart", "wheel"].forEach((evt) => {
+    document.addEventListener(evt, noteActivity, { passive: true, capture: true });
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) lastActivity = Date.now();
+  });
+  function isEditingTarget() {
+    const active = document.activeElement;
+    if (!active) return false;
+    if (active.isContentEditable) return true;
+    return typeof active.matches === "function" && active.matches("input, textarea, select");
+  }
+  function autoRefreshTick() {
+    if (autoRefreshDone || document.body.classList.contains("tv")) return;
+    if (document.hidden) {
+      autoRefreshDone = true;
+      location.reload();
+      return;
+    }
+    if (Date.now() - lastActivity <= AUTO_REFRESH_IDLE_MS) return;
+    if (document.querySelector("dialog[open]") || isEditingTarget()) return;
+    autoRefreshDone = true;
+    location.reload();
+  }
+  setInterval(autoRefreshTick, AUTO_REFRESH_CHECK_MS);
 
   const monthSelect = document.getElementById("monthSelect");
   const monthKeys = [0, 1, 2].map((offset) => {
@@ -1871,15 +1975,21 @@
   const hashQuery = initialHash.q;
   let savedTab = null; try { savedTab = localStorage.getItem("pult-tab"); } catch (e) {}
   if (savedTab === "reg") savedTab = "pult";
-  const hasTab = tab => Object.prototype.hasOwnProperty.call(tabPanes, tab);
-  const initialTab = hasTab(hashTab) ? hashTab : (hasTab(savedTab) ? savedTab : "pult");
-  if (hashQuery && isPlansTab(initialTab) && window.__applyPlanDeepLink) {
+  const initialHashUnknown = Boolean(hashTab) && !tabAvailable(hashTab);
+  const initialTab = hashTab
+    ? (tabAvailable(hashTab) ? hashTab : "pult")
+    : (tabAvailable(savedTab) ? savedTab : "pult");
+  if (!initialHashUnknown && hashQuery && isPlansTab(initialTab) && window.__applyPlanDeepLink) {
     window.__applyPlanDeepLink(initialTab, hashQuery);
-  } else if (hashQuery && isRadarTab(initialTab) && window.__applyRadarDeepLink) {
-    window.__applyRadarDeepLink(initialTab, hashQuery);
+  } else if (!initialHashUnknown && isRadarTab(initialTab) && window.__applyRadarDeepLink) {
+    const deep = radarDeepLinkQuery(initialHash);
+    if (deep) window.__applyRadarDeepLink(initialTab, deep);
   }
-  setTab(initialTab, false, hashMonthRaw || (hashQuery && isPlansTab(initialTab) ? "all" : null));
-  selectMonth(hashTab === "pult" ? hashMonthRaw || currentMonth : currentMonth);
+  setTab(initialTab, false, initialHashUnknown ? null : (hashMonthRaw || (hashQuery && isPlansTab(initialTab) ? "all" : null)));
+  selectMonth(!initialHashUnknown && hashTab === "pult" ? hashMonthRaw || currentMonth : currentMonth);
+  if (initialHashUnknown && history.replaceState) {
+    try { history.replaceState(null, "", "#pult/" + selectedMonth); } catch (e) {}
+  }
 
   observe();
   if (hasTvParam()) toggleTv();

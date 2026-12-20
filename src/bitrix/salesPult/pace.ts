@@ -186,9 +186,10 @@ export function calculateMonthForecast(
 ): MonthForecastResult {
   const pacePerDay = monthDone > 0 ? fact / monthDone : 0;
   const daysLeft = Math.max(0, monthTotal - monthDone);
+  const daysLeftEff = Math.max(1, Math.ceil(daysLeft));
   const forecast = Math.round(fact + pacePerDay * daysLeft);
   const left = Math.max(0, plan - fact);
-  const need = daysLeft > 0 ? left / daysLeft : 0;
+  const need = left / daysLeftEff;
   const pct = plan ? Math.round((fact / plan) * 100) : 0;
   const fpct = plan ? Math.round((forecast / plan) * 100) : 0;
   const hasForecast = monthDone >= 3;
@@ -199,7 +200,7 @@ export function calculateMonthForecast(
   } else if (daysLeft <= 0) {
     verdict = `Рабочие дни месяца закончились: подписано ${fmtNumber(fact)} из ${fmtNumber(plan)}, это ${pct}% плана.`;
   } else if (monthDone < 3) {
-    const startRate = daysLeft > 0 ? left / daysLeft : 0;
+    const startRate = left / daysLeftEff;
     verdict = `Месяц только начался. Чтобы закрыть план, нужно ${formatDailyRate(startRate)} в рабочий день.`;
   } else if (forecast >= plan) {
     verdict = `Идём в темпе: при нынешней скорости к концу месяца будет <b>≈ ${fmtNumber(forecast)}</b>, план закроем.`;

@@ -85,8 +85,10 @@ describe("утренний пульс на главной", () => {
         await links.first().focus();
         await page.keyboard.press("Tab");
         expect(await page.evaluate(() => document.activeElement?.closest("#pulse") !== null && document.activeElement !== document.querySelector("#pulse a"))).toBe(true);
-        // Одним тапом — к списку лотов на «Радаре».
-        await pulse.locator('a[href="#radar-ip"]').first().click();
+        // Одним тапом — к списку лотов на «Радаре»: «сегодня» и «крупные за 48 ч» ведут разными ссылками с фильтром.
+        expect(await pulse.locator('a[href="#radar-ip?f=today"]').count()).toBe(1);
+        expect(await pulse.locator('a[href="#radar-ip?f=48h"]').count()).toBe(1);
+        await pulse.locator('a[href="#radar-ip?f=today"]').first().click();
         await expect.poll(() => page.locator("#tab-radar-ip").getAttribute("class")).toContain("on");
         expect(errors).toEqual([]);
       } finally { await page.close(); }
@@ -143,14 +145,32 @@ describe("утренний пульс на главной", () => {
       pult: f.payload, reg: { asOfDate: f.payload.asOfDate, generatedAt: f.payload.generatedAt, register: f.register },
       planDeals: null, managerId: "s", aliases: f.aliases
     })!;
-    const { page, errors } = await open(renderManagerVariant(variant).index, 375);
+    const pages = renderManagerVariant(variant);
+    const { page, errors } = await open(pages.index, 375);
     try {
       const text = await page.locator("#pulse").innerText();
       expect(text).toContain("Всё спокойно");
       expect(text).not.toMatch(/Кассовый|Долги|млн/);
       expect(await page.locator('#pulse a[href*="fin.html"]').count()).toBe(0);
+      // В артефакте менеджера нет мёртвых пунктов меню: «Финансы», «Фин. отчёты», «Конкуренты».
+      expect(await page.locator('.sections a[href="./fin.html"], .sections a[href="./fin-reports.html"], .sections a[data-t="competitors"]').count()).toBe(0);
+      expect(await page.locator('#tab-competitors-ip, #tab-competitors-kt').count()).toBe(0);
+      // Нужные менеджеру разделы на месте.
+      expect(await page.locator('.sections a[data-t="radar"]').count()).toBe(1);
+      expect(await page.locator('.sections a[data-t="plans"]').count()).toBe(1);
+      expect(await page.locator('.sections a[data-t="market"]').count()).toBe(1);
+      expect(await page.locator('.sections a[href="./reg.html"]').count()).toBe(1);
+      expect(await page.locator('.sections a[href="./suppliers.html"]').count()).toBe(1);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       expect(errors).toEqual([]);
     } finally { await page.close(); }
+    const reg = await open(pages.reg, 375);
+    try {
+      expect(await reg.page.locator('.sections a[href="./fin.html"], .sections a[href="./fin-reports.html"], .sections a[href="./#competitors-ip"]').count()).toBe(0);
+      expect(await reg.page.locator('.sections a[href="./reg.html"]').count()).toBe(1);
+      expect(await reg.page.locator('.sections a[href="./#radar-ip"]').count()).toBe(1);
+      expect(await reg.page.locator('.sections a[href="./suppliers.html"]').count()).toBe(1);
+      expect(reg.errors).toEqual([]);
+    } finally { await reg.page.close(); }
   }, 30000);
 });

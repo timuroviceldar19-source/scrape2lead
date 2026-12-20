@@ -296,11 +296,23 @@
     }
   }
 
-  window.__applyRadarDeepLink = function (tab, query) {
+  // Диплинк: либо строка запроса как есть («q=школа&f=48h», «f=today»), либо прежний простой текст поиска («88417401»).
+  window.__applyRadarDeepLink = function (tab, rawQuery) {
+    const raw = String(rawQuery == null ? "" : rawQuery);
+    let q = raw;
+    let f = "";
+    let params = null;
+    try { params = new URLSearchParams(raw); } catch (e) {}
+    if (params && raw.includes("=") && (params.has("q") || params.has("f"))) {
+      q = params.get("q") || "";
+      const rawF = params.get("f") || "";
+      f = rawF === "today" || rawF === "48h" ? rawF : "";
+    }
     const state = getState(tab);
     const payload = typeof PAYLOAD === "undefined" ? null : PAYLOAD;
     const viewer = payload && payload.viewer && payload.viewer.kind === "manager" ? payload.viewer : null;
-    state.timeFilter = "all";
+    // Фильтр «Срок подачи» из ссылки; конфликтующие фильтры (способ, менеджер, прежний поиск) сбрасываются.
+    state.timeFilter = f || "all";
     state.method = "";
     if (!viewer) {
       let me = "";
@@ -309,14 +321,14 @@
       state.manualFilter = true;
       state.managerId = "";
     }
-    state.searchQuery = String(query || "");
-    state.pendingHighlight = String(query || "").trim().toLowerCase();
+    state.searchQuery = q;
+    state.pendingHighlight = q.trim().toLowerCase();
     state.expandedCol = { submitToday: true, discussion: true, secondChance: true };
     state.missedOpen = false;
     const groupKey = tab === "radar-kt" ? "kt" : "ip";
     const missed = payload?.radar?.[groupKey]?.missed || [];
-    const q = state.pendingHighlight;
-    if (q && missed.some((c) => `${c.lotNumber || ""} ${c.planNumber || ""} ${c.id || ""} ${(c.linkedPlans || []).map((p) => p.planNumber || "").join(" ")} ${c.customerName || ""} ${c.itemName || ""}`.toLowerCase().includes(q))) {
+    const needle = state.pendingHighlight;
+    if (needle && missed.some((c) => `${c.lotNumber || ""} ${c.planNumber || ""} ${c.id || ""} ${(c.linkedPlans || []).map((p) => p.planNumber || "").join(" ")} ${c.customerName || ""} ${c.itemName || ""}`.toLowerCase().includes(needle))) {
       state.missedOpen = true;
     }
   };

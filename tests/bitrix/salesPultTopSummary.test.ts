@@ -38,10 +38,27 @@ describe('Д4а: верх главной',()=>{
         expect(await tiles.nth(2).innerText()).toContain(`${m.fpct}% плана при нынешнем темпе`);
         expect(clean(await tiles.nth(3).innerText())).toContain(`${num(v.periods.day.sales.totals.calls.fact)} / ${num(v.periods.day.sales.totals.calls.target)}`);
         expect(await tiles.nth(3).locator(`.${v.periods.day.sales.totals.calls.cls}`).count()).toBeGreaterThan(0);
-        const boxes=await tiles.evaluateAll(es=>es.map(e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y};}));
-        expect(boxes[0].y).toBe(boxes[1].y);
-        if(width===375){expect(boxes[2].y).toBe(boxes[3].y);expect(boxes[2].y).toBeGreaterThan(boxes[0].y);expect(boxes[0].x).toBe(boxes[2].x);}
-        else expect(new Set(boxes.map(b=>b.y)).size).toBe(1);
+        // Иерархия целей: выручка — главная плитка сверху на всю ширину, ниже — договоры/прогноз/дозвоны.
+        const boxes=await tiles.evaluateAll(es=>es.map(e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width};}));
+        expect(boxes[1].y).toBeLessThan(boxes[0].y);
+        expect(boxes[1].x).toBe(boxes[0].x);
+        expect(boxes[1].w).toBeGreaterThan(boxes[2].w);
+        if(width===375){
+          // 375: выручка (вся строка), договоры (вся строка), прогноз + дозвоны в одной строке.
+          expect(boxes[0].x).toBe(boxes[1].x);
+          expect(boxes[0].w).toBe(boxes[1].w);
+          expect(boxes[0].w).toBeGreaterThan(boxes[2].w);
+          expect(boxes[2].y).toBe(boxes[3].y);
+          expect(boxes[2].y).toBeGreaterThan(boxes[0].y);
+          expect(boxes[2].x).toBe(boxes[0].x);
+          expect(boxes[3].x).toBeGreaterThan(boxes[2].x);
+        } else {
+          expect(boxes[1].w).toBeGreaterThan(boxes[0].w);
+          expect(boxes[0].y).toBe(boxes[2].y);
+          expect(boxes[2].y).toBe(boxes[3].y);
+          expect(boxes[2].x).toBeGreaterThan(boxes[0].x);
+          expect(boxes[3].x).toBeGreaterThan(boxes[2].x);
+        }
         expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
         const details=page.locator('.month-more');
         expect(await details.getAttribute('open')).toBeNull();

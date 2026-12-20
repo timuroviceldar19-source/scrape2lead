@@ -323,3 +323,50 @@
   #f-debtors { margin-top: 24px; padding-top: 14px; }
   #f-debtors .block-head { gap: 6px 12px; margin-bottom: 10px; }
 }
+
+/* Доступность: скрытый h1, skip-link, предупреждение без JavaScript */
+.sr-only {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+.skip-link {
+  position: fixed;
+  left: 12px;
+  top: -80px;
+  z-index: 100;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: var(--ink);
+  color: var(--sheet);
+  font: 500 13px/1.3 var(--display);
+  text-decoration: none;
+}
+.skip-link:focus { top: 10px; outline: 2px solid var(--ink); outline-offset: 2px; }
+.noscript {
+  margin: 12px 0;
+  padding: 10px 14px;
+  border: 1px solid var(--warn-ink);
+  border-left: 3px solid var(--warn-ink);
+  border-radius: 8px;
+  background: var(--warn-t);
+  color: var(--warn-ink);
+  font: 500 13px/1.45 var(--display);
+}
+
+@media print {
+  .reveal { opacity: 1 !important; transform: none !important; }
+  .topbar, .bar, .tabs, .tv-btn, nav, .sections, .dateline, .account-bar, .skip-link, .noscript,
+  .fin-jumps, .fin-debt-filters, .fin-actions .btn, .fin-copy-status, .fin-real-controls, .fin-real-bar,
+  .fin-stock-search, .chips, .btn, .fr-toolbar, input[type="search"] { display: none !important; }
+  .fin-scroll, .fr-table-wrap { overflow: visible !important; }
+  .page { max-width: none; padding: 0; }
+  .fin-tile, .fin-debt-focus, .fin-stock-stagnant { break-inside: avoid; }
+  a { color: inherit; text-decoration: none; }
+}

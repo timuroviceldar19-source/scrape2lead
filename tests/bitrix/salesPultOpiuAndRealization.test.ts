@@ -565,9 +565,13 @@ describe("браузерная проверка ОПиУ (fin-reports.html) и �
       page.on("pageerror", (e) => errors.push(e.message));
       await page.goto(`file://${filePath.replace(/\\/g, "/")}`);
 
-      // Изначально показаны годовые столбцы и 4 KPI-плитки
+      // Изначально показаны годовые столбцы (с фактическими месяцами) и 4 KPI-плитки
       expect(await page.locator("#fr-summary .fr-tile").count()).toBe(4);
-      expect((await page.locator("#fr-opiu thead th").allTextContents()).map((s) => s.trim())).toEqual(["Показатель", "2025", "9 мес. 2026"]);
+      expect(await page.locator('button[data-fr-mode="years"]').textContent()).toBe("Годовая статика");
+      expect(await page.locator("#dateLabel").textContent()).toContain("янв 2025 – фев 2026");
+      expect(await page.locator("#dateLabel").textContent()).not.toContain("9 мес. 2026");
+      expect(await page.locator("#fr-summary h2").textContent()).toContain("янв–фев 2026");
+      expect((await page.locator("#fr-opiu thead th").allTextContents()).map((s) => s.trim())).toEqual(["Показатель", "янв–фев 2025", "янв–фев 2026"]);
 
       // 1-й клик по «Расходы по реализации» открывает жирные категории (уровень 1)
       await page.locator('button[data-sec-toggle="013"]').click();
@@ -594,7 +598,7 @@ describe("браузерная проверка ОПиУ (fin-reports.html) и �
         "Показатель",
         "Янв",
         "Фев",
-        "9 мес. 2026"
+        "янв–фев 2026"
       ]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       expect(errors).toEqual([]);
@@ -675,6 +679,13 @@ describe("браузерная проверка ОПиУ (fin-reports.html) и �
       const pageText = (await page.locator("#tab-fin-reports").textContent())!;
       expect(pageText).not.toMatch(/Внутригрупповые обороты|Без внутригрупповых|Сводка по всем|Итого исключено/);
       expect(pageText).toContain("Расходы 2025 года");
+      // Честные подписи периода: консолидация — янв–фев 2025 / 2026, без голого «2026 г.»
+      expect(await page.locator("#dateLabel").textContent()).toContain("янв 2025 – фев 2026");
+      expect(await page.locator("#fr-company-banner").textContent()).toContain("янв 2025 – фев 2026");
+      expect(await page.locator("#fr-summary h2").textContent()).toContain("янв–фев 2026");
+      expect((await page.locator("#fr-opiu thead th").allTextContents()).map((s) => s.trim())).toEqual(["Показатель", "янв–фев 2025", "янв–фев 2026"]);
+      expect(pageText).not.toContain("2026 г.");
+      expect(await page.locator("h1").count()).toBe(1);
 
       // Клик по «Выручка» раскрывает разбивку по компаниям
       await page.locator('button[data-sec-toggle="010"]').click();
@@ -689,10 +700,15 @@ describe("браузерная проверка ОПиУ (fin-reports.html) и �
       expect(allLvl1).toContain("Контрагент Прошлый Один");
       expect(allLvl1).toContain("3,0");
 
-      // Переключение на скрытую в Excel компанию работает
+      // Переключение на скрытую в Excel компанию работает; её период — только фактические месяцы (янв 2025 / янв 2026)
       await page.locator('button[data-fr-company="alpha"]').click();
       expect(await page.locator("#fr-company-banner .fr-company-title").textContent()).toBe("ТОО Тест-Альфа");
       expect(await page.locator("#fr-opiu .fr-note").textContent()).toContain("кредитовый оборот");
+      expect(await page.locator("#dateLabel").textContent()).toContain("янв 2025 – янв 2026");
+      expect(await page.locator("#fr-company-banner").textContent()).toContain("янв 2025 – янв 2026");
+      expect(await page.locator("#fr-summary h2").textContent()).toContain("янв 2026");
+      expect((await page.locator("#fr-opiu thead th").allTextContents()).map((s) => s.trim())).toEqual(["Показатель", "янв 2025", "янв 2026"]);
+      expect((await page.locator("#tab-fin-reports").textContent())!).not.toContain("2026 г.");
 
       await page.setViewportSize({ width: 375, height: 812 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -988,7 +1004,8 @@ describe("браузерная проверка ОПиУ (fin-reports.html) и �
       const kpiText = (await page.locator("#f-realization .fin-real-kpis").textContent())!;
       expect(kpiText).toContain("Выручка без НДС");
       expect(kpiText).toContain("Себестоимость (без НДС)");
-      expect(kpiText).toContain("Прибыль (Profit)");
+      expect(kpiText).toContain("Прибыль (без НДС)");
+      expect(kpiText).not.toContain("Profit");
       expect(kpiText).not.toMatch(/с НДС|НДС 0|реализация 0/i);
       expect(kpiText).toContain("70,0% от выручки");
       expect(kpiText).toContain("30,0%");
@@ -998,6 +1015,8 @@ describe("браузерная проверка ОПиУ (fin-reports.html) и �
       expect(headers.join(" | ")).not.toContain("Сумма с НДС");
       expect(headers[0]).toContain("Клиент → Номенклатура");
       expect(headers[2]).toContain("Выручка без НДС");
+      expect(headers[3]).toContain("Себестоимость без НДС");
+      expect(headers[4]).toContain("Прибыль без НДС");
       expect(await page.locator("#f-realization .fin-real-total td").first().textContent()).toBe("Итого без ВГО");
 
       // ВГО-контрагентов и их товаров нет на странице ни в одном разрезе
@@ -1030,6 +1049,95 @@ describe("браузерная проверка ОПиУ (fin-reports.html) и �
       // Мобильный 375px без горизонтального переполнения
       await page.setViewportSize({ width: 375, height: 812 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      expect(errors).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  }, 30_000);
+
+  it("Фин. отчёты: липкая шапка таблицы ОПиУ не уезжает под шапку страницы на 1440 и статична на ≤900px", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pult-fr-sticky-"));
+    const reports = await parseOpiuExcelAll(opiuConsBuf);
+    const html = renderFinReportsHtml({
+      asOfDate: "2026-12-03",
+      generatedAt: "2026-12-03 17:00",
+      opiu: { report: reports[0], reports, file: { id: "1", name: "ФО Группа.xlsx", uploadedAt: "2026-12-03T17:00:00+05:00" } }
+    });
+    expect(html.match(/<h1[\s>]/g) || []).toHaveLength(1);
+    expect(html).toContain('class="skip-link" href="#tab-fin-reports"');
+    expect(html).toContain("<noscript>");
+    expect(html).toContain('rel="icon"');
+    expect(html).toContain("@media print");
+    const filePath = path.join(dir, "fin-reports-sticky.html");
+    fs.writeFileSync(filePath, html, "utf8");
+
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      await page.goto(`file://${filePath.replace(/\\/g, "/")}`);
+
+      // Раскрываем расшифровки, чтобы таблица стала длиннее экрана
+      const toggles = page.locator("#fr-opiu button[data-sec-toggle]");
+      const toggleCount = await toggles.count();
+      expect(toggleCount).toBeGreaterThan(0);
+      for (let i = 0; i < toggleCount; i++) await toggles.nth(i).click();
+
+      const geometry = await page.evaluate(() => {
+        const table = document.querySelector("#fr-opiu .fr-table")!;
+        const tableAbsTop = table.getBoundingClientRect().top + scrollY;
+        const maxScroll = document.documentElement.scrollHeight - innerHeight;
+        const target = Math.min(maxScroll, Math.round(tableAbsTop + 200));
+        scrollTo(0, target);
+        const rect = (sel: string) => {
+          const b = document.querySelector(sel)!.getBoundingClientRect();
+          return { top: b.top, bottom: b.bottom, height: b.height };
+        };
+        const th = document.querySelector("#fr-opiu thead th")!;
+        const cs = getComputedStyle(th);
+        const thRect = th.getBoundingClientRect();
+        const hit = document.elementFromPoint(thRect.left + 24, thRect.top + thRect.height / 2);
+        return {
+          scrollY,
+          bar: rect(".bar"),
+          dateline: rect(".dateline"),
+          wrap: rect("#fr-opiu .fr-table-wrap"),
+          th: rect("#fr-opiu thead th"),
+          thPos: cs.position,
+          thTopCss: cs.top,
+          thZ: Number(cs.zIndex),
+          hitInsideThead: Boolean(hit && hit.closest("thead"))
+        };
+      });
+
+      // Обёртка таблицы ушла под шапку страницы, а th прилип ровно к низу стека .bar + .dateline
+      expect(geometry.scrollY).toBeGreaterThan(200);
+      expect(geometry.wrap.top).toBeLessThan(geometry.dateline.bottom - 50);
+      expect(geometry.thPos).toBe("sticky");
+      expect(geometry.thZ).toBeLessThan(19);
+      expect(geometry.thTopCss).not.toBe("0px");
+      expect(geometry.th.top).toBeGreaterThanOrEqual(geometry.bar.bottom - 0.5);
+      expect(geometry.th.top).toBeGreaterThanOrEqual(geometry.dateline.bottom - 0.75);
+      expect(Math.abs(geometry.th.top - geometry.dateline.bottom)).toBeLessThanOrEqual(1.5);
+      expect(geometry.th.bottom).toBeLessThanOrEqual(900);
+      expect(geometry.hitInsideThead).toBe(true);
+
+      // На ≤900px шапка таблицы не липкая (position: static) и нет горизонтального переполнения страницы
+      for (const width of [768, 375]) {
+        await page.setViewportSize({ width, height: 900 });
+        const mobile = await page.evaluate(() => {
+          const ths = [...document.querySelectorAll("#fr-opiu thead th")];
+          return {
+            positions: ths.map((t) => getComputedStyle(t).position),
+            noOverflow: document.documentElement.scrollWidth <= innerWidth
+          };
+        });
+        expect(mobile.positions.length).toBeGreaterThan(1);
+        expect(mobile.positions.every((p) => p === "static")).toBe(true);
+        expect(mobile.noOverflow).toBe(true);
+      }
+      expect(await page.locator("h1").count()).toBe(1);
       expect(errors).toEqual([]);
     } finally {
       await browser.close();

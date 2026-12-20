@@ -697,17 +697,36 @@
     const metric = (label, amount, count, cls = "") => `<div class="${cls}"><span class="label">${label}</span><div class="v">${money(amount)}<small>${NB}·${NB}${fmt(count)}${NB}шт.</small></div></div>`;
     const withLotCount = total.withLotCount || 0;
     const withLotSum = total.withLotSum || 0;
+    const publishedCount = total.publishedCount || 0;
+    const publishedSum = total.publishedSum || 0;
     const pubNoLotCount = total.publishedWithoutLotCount || 0;
-    const pubDenom = withLotCount + pubNoLotCount;
+    const pubNoLotSum = total.publishedWithoutLotSum || 0;
+    // Одна опубликованная база — плитка «Опубликовано / Договор»: вышли в лот + без лота.
+    const pubWithLotCount = Math.max(0, publishedCount - pubNoLotCount);
+    const pubWithLotSum = Math.max(0, publishedSum - pubNoLotSum);
     const lotSubParts = [];
-    if (pubDenom > 0) lotSubParts.push(`${fmt(Math.round(withLotCount / pubDenom * 100))}% от опубл.`);
-    if (pubNoLotCount > 0) lotSubParts.push(`без лота: ${fmt(pubNoLotCount)}${NB}публ.`);
-    const lotOutcomeTile = `<div class="plan-lot-total"><span class="label">Вышли в лот</span><div class="v">${money(withLotSum)}<small>${NB}·${NB}${fmt(withLotCount)}${NB}шт.</small></div>${lotSubParts.length ? `<span class="dim sub">${lotSubParts.join(" · ")}</span>` : ""}</div>`;
+    if (publishedCount > 0) lotSubParts.push(`${fmt(pubWithLotCount)} из ${fmt(publishedCount)} опубл. (${fmt(Math.round(pubWithLotCount / publishedCount * 100))}%)`);
+    if (pubNoLotCount > 0) lotSubParts.push(`без лота: ${fmt(pubNoLotCount)}${NB}опубл. · ${money(pubNoLotSum)}`);
+    const lotMainSum = publishedCount > 0 ? pubWithLotSum : withLotSum;
+    const lotMainCount = publishedCount > 0 ? pubWithLotCount : withLotCount;
+    const lotOutcomeTile = `<div class="plan-lot-total"><span class="label">Вышли в лот</span><div class="v">${money(lotMainSum)}<small>${NB}·${NB}${fmt(lotMainCount)}${NB}шт.</small></div>${lotSubParts.length ? `<span class="dim sub">${lotSubParts.join(" · ")}</span>` : ""}</div>`;
     const decided = total.wonCount + total.lostCount;
-    const totalWinShare = `<div class="plan-win-total"><span class="label">Доля побед</span><div class="v">${decided < WIN_SHARE_MIN_DECIDED ? "мало итогов" : `${fmt(winShare(total.wonCount, total.lostCount))}%`}<small>${decided < WIN_SHARE_MIN_DECIDED || total.wonSum + total.lostSum === 0 ? "" : `по сумме ${fmt(winShare(total.wonSum, total.lostSum))}% · `}из ${fmt(decided)} с итогом</small></div></div>`;
+    const totalShare = winShare(total.wonCount, total.lostCount);
+    // До 10 решённых доля честно помечается «предварительно» с числом решённых, от 10 — прежняя полоска/процент.
+    const totalWinShare = decided === 0
+      ? `<div class="plan-win-total"><span class="label">Доля побед</span><div class="v">нет итогов<small>пока нет решённых закупок</small></div></div>`
+      : decided < WIN_SHARE_MIN_DECIDED
+        ? `<div class="plan-win-total"><span class="label">Доля побед</span><div class="v">предварительно<small> (${fmt(total.wonCount)} из ${fmt(decided)} решённых, ${fmt(totalShare)}%)</small></div></div>`
+        : `<div class="plan-win-total"><span class="label">Доля побед</span><div class="v">${fmt(totalShare)}%<small>${total.wonSum + total.lostSum === 0 ? "" : `по сумме ${fmt(winShare(total.wonSum, total.lostSum))}% · `}из ${fmt(decided)} с итогом</small></div></div>`;
     const managerCells = (m, i) => {
       const share = winShare(m.wonCount, m.lostCount);
-      return `<span class="rk">${fmt(i + 1)}</span><span class="nm" title="${esc(m.name)}"><span>${esc(m.name)}</span></span><span class="plan-win-share" data-l="доля побед">${m.wonCount + m.lostCount < WIN_SHARE_MIN_DECIDED ? "мало итогов" : `<span class="hbar"><span style="width:${esc(share)}%"></span></span><span>${fmt(share)}%</span>`}</span><span class="plan-win-counts" data-l="Выиграл / Проиграл"><span class="plan-win-desktop">${fmt(m.wonCount)}${NB}/${NB}${fmt(m.lostCount)}</span><span class="plan-win-mobile">выиграл ${fmt(m.wonCount)} · проиграл ${fmt(m.lostCount)}</span></span><span class="num" data-l="Сумма">${money(m.sum)}</span><span class="num" data-l="Шт. / В работе / Новых">${fmt(m.count)}${NB}/${NB}${fmt(m.openCount)}${NB}/${NB}<b class="${m.newCount ? "bad" : ""}">${fmt(m.newCount)}</b></span>`;
+      const decidedM = m.wonCount + m.lostCount;
+      const shareCell = decidedM === 0
+        ? `<span class="plan-win-share" data-l="доля побед">нет итогов</span>`
+        : decidedM < WIN_SHARE_MIN_DECIDED
+          ? `<span class="plan-win-share" data-l="доля побед" title="предварительно (${fmt(m.wonCount)} из ${fmt(decidedM)} решённых, ${fmt(share)}%)">предварительно: ${fmt(m.wonCount)} из ${fmt(decidedM)} · ${fmt(share)}%</span>`
+          : `<span class="plan-win-share" data-l="доля побед"><span class="hbar"><span style="width:${esc(share)}%"></span></span><span>${fmt(share)}%</span></span>`;
+      return `<span class="rk">${fmt(i + 1)}</span><span class="nm" title="${esc(m.name)}"><span>${esc(m.name)}</span></span>${shareCell}<span class="plan-win-counts" data-l="Выиграл / Проиграл"><span class="plan-win-desktop">${fmt(m.wonCount)}${NB}/${NB}${fmt(m.lostCount)}</span><span class="plan-win-mobile">выиграл ${fmt(m.wonCount)} · проиграл ${fmt(m.lostCount)}</span></span><span class="num" data-l="Сумма">${money(m.sum)}</span><span class="num" data-l="Шт. / В работе / Новых">${fmt(m.count)}${NB}/${NB}${fmt(m.openCount)}${NB}/${NB}<b class="${m.newCount ? "bad" : ""}">${fmt(m.newCount)}</b></span>`;
     };
     // Закупки ушедших сотрудников остаются в итогах, но своей строки в таблице не получают.
     const F = V.formerManagers;
@@ -737,7 +756,7 @@
         </div><div class="table-scroll"><div class="share rows"><h3>По менеджерам</h3>
           <div class="r head"><span>№</span><span>Менеджер</span><span>Доля побед</span><span>Выиграл / Проиграл</span><span>Сумма</span><span>Шт. / В работе / Новых</span></div>
           ${V.managers.map((m, i) => m.planList.length ? `<details class="cust-d"><summary class="r">${managerCells(m, i)}</summary>${list(m.planList, lotIndex, groupKey)}</details>` : `<div class="r">${managerCells(m, i)}</div>`).join("") || '<p class="muted">Планов нет</p>'}
-          ${formerNote}<p class="note-src">Доля побед — выигранные (F3 и партнёр) из закупок с известным итогом; показывается от 10 итогов</p>
+          ${formerNote}<p class="note-src">Доля побед — выигранные (F3 и партнёр) из закупок с известным итогом; показывается от 10 итогов, до 10 решённых — предварительно (N из M решённых, X%)</p>
         </div></div></div>
       </section>
       <section class="block plans-months">${head("02", "По планируемым месяцам", `Тёмная часть: в работе + выигранные нами${chartNote}`)}

@@ -426,4 +426,114 @@ describe("Wave 1 Browser UI: Radar & Plans", () => {
     },
     60000
   );
+
+  it("Radar deep link: f=today / f=48h, прежний текстовый поиск и сброс конфликтующих фильтров", async () => {
+    const payload = buildWave1Payload();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pult-radar-link-"));
+    const file = path.join(dir, "index.html");
+    fs.writeFileSync(file, renderPultHtml(payload));
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.route("https://fonts.googleapis.com/**", (r) => r.abort());
+    const applyDeepLink = async (raw: string) => {
+      await page.evaluate((query) => {
+        const w = window as unknown as {
+          __applyRadarDeepLink: (t: string, q: string) => void;
+          __renderRadarTab: (t: string, r: unknown, c: HTMLElement | null) => void;
+        };
+        const radar = (0, eval)("PAYLOAD.radar");
+        w.__applyRadarDeepLink("radar-ip", query);
+        w.__renderRadarTab("radar-ip", radar, document.getElementById("tab-radar-ip"));
+      }, raw);
+    };
+    try {
+      await page.goto(pathToFileURL(file).href + "#radar-ip");
+      const tab = page.locator("#tab-radar-ip");
+      await expect.poll(() => tab.locator(".radar-col").count()).toBe(3);
+      const col1Head = tab.locator('.radar-col[data-col="submitToday"] h3');
+      const col1Cards = tab.locator('.radar-col[data-col="submitToday"] .radar-card');
+      const col1Ids = async () => (await col1Cards.evaluateAll((els) => els.map((e) => e.getAttribute("data-deal-id")))).sort();
+      const pressed = (sel: string) => tab.locator(sel).getAttribute("aria-pressed");
+      const todayCounter = tab.locator('[data-radar-counter="today"]');
+      const h48Counter = tab.locator('[data-radar-counter="48h"]');
+      const search = tab.locator(".radar-search-input");
+
+      // Загрязняем состояние: менеджер + способ + срок + поиск.
+      await tab.locator('button[data-radar-mgr="s"]').click();
+      await tab.locator('button[data-radar-method="Конкурс"]').click();
+      await tab.locator('button[data-radar-time="today"]').click();
+      await search.fill("мусор");
+      expect(await col1Cards.count()).toBe(0);
+
+      // f=today: только сегодняшние лоты, чип «Сегодня» активен, конфликтующие фильтры сброшены.
+      await applyDeepLink("f=today");
+      expect(await col1Head.innerText()).toContain("Сегодня");
+      expect(await col1Ids()).toEqual(["6101"]);
+      expect(await pressed('button[data-radar-time="today"]')).toBe("true");
+      expect(await pressed('button[data-radar-time="48h"]')).toBe("false");
+      expect(await pressed('button[data-radar-time="all"]')).toBe("false");
+      expect(await pressed('button[data-radar-mgr=""]')).toBe("true");
+      expect(await pressed('button[data-radar-method=""]')).toBe("true");
+      expect(await search.inputValue()).toBe("");
+      // KPI «Сроки подачи» считается по всей команде, а не по срезу колонки.
+      expect(await todayCounter.innerText()).toContain("1");
+      expect(await todayCounter.innerText()).toContain("4,0\u00a0млн\u00a0₸");
+      expect(await h48Counter.innerText()).toContain("3");
+      expect(await h48Counter.innerText()).toContain("12,0\u00a0млн\u00a0₸");
+
+      // f=48h: сегодня + граница полуночи + 48 часов; лот 6104 (дальше 48 ч) скрыт.
+      await applyDeepLink("f=48h");
+      expect(await col1Head.innerText()).toContain("До 48 часов");
+      expect(await col1Ids()).toEqual(["6101", "6102", "6103"]);
+      expect(await pressed('button[data-radar-time="48h"]')).toBe("true");
+      expect(await pressed('button[data-radar-time="today"]')).toBe("false");
+      expect(await todayCounter.innerText()).toContain("1");
+      expect(await todayCounter.innerText()).toContain("4,0\u00a0млн\u00a0₸");
+      expect(await h48Counter.innerText()).toContain("3");
+      expect(await h48Counter.innerText()).toContain("12,0\u00a0млн\u00a0₸");
+
+      // Пустая строка запроса возвращает «Все в приёме».
+      await applyDeepLink("");
+      expect(await col1Head.innerText()).toContain("Все в приёме");
+      expect(await col1Ids()).toEqual(["6101", "6102", "6103", "6104"]);
+      expect(await pressed('button[data-radar-time="all"]')).toBe("true");
+
+      // Прежний контракт: простой текст — это поиск, а не параметры запроса; срок сбрасывается в «все».
+      await tab.locator('button[data-radar-time="today"]').click();
+      await applyDeepLink("88417401");
+      expect(await search.inputValue()).toBe("88417401");
+      expect(await pressed('button[data-radar-time="all"]')).toBe("true");
+      expect(await col1Cards.count()).toBe(0);
+      await applyDeepLink("Alpha");
+      expect(await search.inputValue()).toBe("Alpha");
+      expect(await col1Ids()).toEqual(["6101"]);
+      expect(await col1Head.innerText()).toContain("Все в приёме");
+
+      // q + f вместе: поиск «Панель» по всем колонкам и срок 48 ч только для колонки приёма.
+      await applyDeepLink("q=Панель&f=48h");
+      expect(await search.inputValue()).toBe("Панель");
+      expect(await pressed('button[data-radar-time="48h"]')).toBe("true");
+      expect(await col1Head.innerText()).toContain("До 48 часов");
+      expect(await col1Ids()).toEqual(["6101", "6102", "6103"]);
+      expect(await tab.locator('.radar-col[data-col="discussion"] .radar-card').count()).toBe(0);
+      expect(await tab.locator('.radar-col[data-col="secondChance"] .radar-card').count()).toBe(1);
+
+      // q без f сбрасывает прежний срок в «Все в приёме»; чужое значение f игнорируется.
+      await applyDeepLink("q=6102");
+      expect(await search.inputValue()).toBe("6102");
+      expect(await pressed('button[data-radar-time="all"]')).toBe("true");
+      expect(await col1Ids()).toEqual(["6102"]);
+      await applyDeepLink("f=week&q=Alpha");
+      expect(await search.inputValue()).toBe("Alpha");
+      expect(await pressed('button[data-radar-time="all"]')).toBe("true");
+      expect(await col1Ids()).toEqual(["6101"]);
+
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      expect(errors).toEqual([]);
+    } finally {
+      await page.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60000);
 });

@@ -351,7 +351,22 @@ describe("страница «Финансы»", () => {
       expect(await page.locator("#tab-fin > .note-warn").count()).toBe(0);
       expect(await text(page, "#dateLabel")).toMatch(/Данные на 03\.12 · период 01\.11\. - 16\.11\.2026/i);
       expect(await text(page, "#f-overview .block-head .meta")).toBe("на 3 декабря");
-      expect(await text(page, "#f-pnl .block-head h2")).toMatch(/Прибыль: 1–16 ноября/);
+      expect(await text(page, "#f-pnl .block-head h2")).toMatch(/Прибыль: 1–16 ноября · с НДС/);
+      // Честные подписи базы и предварительности: с НДС по счетам бухгалтерии за 1–16 ноября
+      const pnlHead = (await page.locator("#f-pnl .block-head").textContent())!;
+      expect(pnlHead).toContain("Прибыль: 1–16 ноября · с НДС");
+      expect(pnlHead).toContain("по счетам бухгалтерии · предварительно (1–16 ноября) · 2026");
+      const pnlLead = (await text(page, "#f-pnl .lead")).replace(/\s/g, " ");
+      expect(pnlLead).toContain("Выручка с НДС");
+      expect(pnlLead).toContain("прибыль с НДС");
+      expect(await page.locator("#f-pnl .fin-pnl .r.head .label").allTextContents()).toEqual([
+        "Компания",
+        "Выручка, с НДС",
+        "Себестоимость",
+        "Расходы",
+        "Прибыль, с НДС",
+        "октябрь, прибыль"
+      ]);
       expect(await text(page, "#f-balance .block-head .meta")).toBe("данные на 16.11");
       expect(errors).toEqual([]);
     } finally { await page.close(); }
@@ -365,6 +380,29 @@ describe("страница «Финансы»", () => {
       expect(await page.locator("#tab-fin > .note-warn").count()).toBe(0);
       expect(await page.evaluate(() => (window as unknown as { hacked?: number }).hacked)).toBeUndefined();
       expect(await page.locator("#f-debtors img").count()).toBe(0);
+      expect(errors).toEqual([]);
+    } finally { await page.close(); }
+  });
+
+  it("HTML-гигиена страницы «Финансы»: один h1, skip-link, noscript, favicon и стили печати", async () => {
+    const html = renderFinanceHtml(payload(view({}, 5)));
+    expect(html.match(/<h1[\s>]/g) || []).toHaveLength(1);
+    expect(html).toContain('<h1 class="sr-only">Финансы</h1>');
+    expect(html).toContain('<a class="skip-link" href="#tab-fin">Перейти к содержимому</a>');
+    expect(html).toContain("<noscript>");
+    expect(html).toContain("нужен JavaScript");
+    expect(html).toContain('rel="icon" href="data:image/svg+xml,');
+    expect(html).toContain("@media print");
+    expect(html).toContain(".sr-only");
+    const { page, errors } = await open(html, 1440);
+    try {
+      expect(await page.locator("h1").count()).toBe(1);
+      expect(await page.locator(".skip-link").first().evaluate((e) => e === document.body.firstElementChild)).toBe(true);
+      // Skip-link скрыт вне фокуса и появляется при фокусе
+      expect(await page.locator(".skip-link").evaluate((e) => e.getBoundingClientRect().bottom <= 0)).toBe(true);
+      await page.keyboard.press("Tab");
+      expect(await page.evaluate(() => document.activeElement?.classList.contains("skip-link"))).toBe(true);
+      expect(await page.locator(".skip-link").evaluate((e) => e.getBoundingClientRect().top >= 0)).toBe(true);
       expect(errors).toEqual([]);
     } finally { await page.close(); }
   });

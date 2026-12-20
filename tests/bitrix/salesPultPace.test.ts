@@ -164,6 +164,7 @@ describe("salesPultPace", () => {
       const res15 = calculateMonthForecast(180, 87, 20 + 2 / 3, 21);
       expect(res15.daysLeft).toBeCloseTo(1 / 3, 4);
       expect(Math.ceil(res15.daysLeft)).toBe(1);
+      expect(res15.need).toBe(93); // 93 / 1, а не 93 / (1/3)
       expect(res15.verdict).toBe("План месяца уже не закрыть: осталось 93 договора за 1 рабочий день.");
 
       // 30.10 19:00: monthDone = 21, daysLeft = 0
@@ -197,6 +198,41 @@ describe("salesPultPace", () => {
       expect(res5.need).toBe(8);
       expect(res5.need).toBeGreaterThan(2 * res5.pacePerDay);
       expect(res5.verdict).toBe("План месяца уже не закрыть: осталось 40 договоров за 5 рабочих дней.");
+    });
+
+    it("fractional daysLeft 1.16 counts as 2 working days: need 52, not 104 / 1.16 ≈ 89.7", () => {
+      // 19.84 of 21 done → daysLeft = 1.16; left = 104 → need = 104 / ceil(1.16) = 52
+      const res = calculateMonthForecast(160, 56, 19.84, 21);
+      expect(res.daysLeft).toBeCloseTo(1.16, 6);
+      expect(res.left).toBe(104);
+      expect(res.need).toBe(52);
+      expect(res.need).toBeLessThanOrEqual(res.left);
+      expect(res.verdict).toBe("План месяца уже не закрыть: осталось 104 договора за 2 рабочих дня.");
+    });
+
+    it("fractional daysLeft < 1 divides by 1, not by the fraction: need 5 and «за 1 рабочий день»", () => {
+      // 20.8 of 21 done → daysLeft = 0.2 → daysLeftEff = 1; 80 / 1 = 80, а не 400
+      const res = calculateMonthForecast(180, 100, 20.8, 21);
+      expect(res.daysLeft).toBeCloseTo(0.2, 6);
+      expect(res.need).toBe(80);
+      expect(res.verdict).toBe("План месяца уже не закрыть: осталось 80 договоров за 1 рабочий день.");
+
+      // «Месяц только начался»: 2.8 of 3 done → daysLeft = 0.2, left = 5 → та же эффективная база (1)
+      const start = calculateMonthForecast(10, 5, 2.8, 3);
+      expect(start.daysLeft).toBeCloseTo(0.2, 6);
+      expect(start.need).toBe(5);
+      expect(start.verdict).toBe("Месяц только начался. Чтобы закрыть план, нужно 5 договоров в рабочий день.");
+    });
+
+    it("need is finite and never exceeds left when daysLeft ∈ (0, 1)", () => {
+      for (const done of [20.01, 20.2, 20.5, 20.9, 20.99]) {
+        const res = calculateMonthForecast(180, 100, done, 21);
+        expect(Number.isFinite(res.need), String(done)).toBe(true);
+        expect(res.need, String(done)).toBeGreaterThanOrEqual(0);
+        expect(res.need, String(done)).toBeLessThanOrEqual(res.left);
+        expect(res.need, String(done)).toBe(res.left); // daysLeft < 1 → делим на 1 рабочий день
+      }
+      expect(calculateMonthForecast(100, 100, 20.2, 21).need).toBe(0); // left = 0 → need = 0
     });
 
     it("renders '—' for pace when hasForecast is false", () => {

@@ -82,8 +82,43 @@
     return report.rows.find((r) => r.code === code);
   }
 
+  // Честные подписи периодов: собираем фактические месяцы «YYYY-MM» из данных отчёта.
+  const MONTHS_GEN_SHORT = ["янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+
+  function monthsCaption(months) {
+    const list = [...new Set((months || []).filter((m) => typeof m === "string" && /^\d{4}-\d{2}$/.test(m)))].sort();
+    if (!list.length) return "";
+    const first = list[0];
+    const last = list[list.length - 1];
+    const fy = first.slice(0, 4);
+    const ly = last.slice(0, 4);
+    const fm = MONTHS_GEN_SHORT[Number(first.slice(5, 7)) - 1];
+    const lm = MONTHS_GEN_SHORT[Number(last.slice(5, 7)) - 1];
+    if (!fm || !lm) return "";
+    if (first === last) return `${fm} ${fy}`;
+    if (fy === ly) return `${fm}–${lm} ${fy}`;
+    return `${fm} ${fy} – ${lm} ${ly}`;
+  }
+
+  function reportMonths(rep) {
+    const own = Array.isArray(rep.months) ? rep.months : [];
+    if (own.length) return own;
+    const all = [];
+    for (const y of rep.years || []) {
+      if (Array.isArray(y.months)) all.push(...y.months);
+    }
+    return all;
+  }
+
+  /** Подпись года: фактические месяцы вместо голого «2026 г.», если месяцы известны. */
+  function yearLabel(y) {
+    return monthsCaption(y && y.months) || (y && y.label) || "";
+  }
+
   function yearSpan(rep) {
     if (!rep.years.length) return rep.periodLabel || "";
+    const actual = monthsCaption(reportMonths(rep));
+    if (actual) return actual;
     return rep.years.length > 1
       ? `${rep.years[0].year}–${rep.years[rep.years.length - 1].year} (${rep.periodLabel})`
       : rep.periodLabel;
@@ -123,7 +158,7 @@
     if (viewMode === "years") {
       return R.years.map((y, idx) => ({
         key: `y:${idx}`,
-        label: y.label,
+        label: yearLabel(y),
         isTotal: idx === R.years.length - 1,
         readRow: (row) => row.years[idx],
         readItem: (item) => item.years[idx] || 0
@@ -144,7 +179,7 @@
     });
     cols.push({
       key: `yt:${safeIdx}`,
-      label: yr.label,
+      label: yearLabel(yr),
       isTotal: true,
       readRow: (row) => row.years[safeIdx],
       readItem: (item) => item.years[safeIdx] || 0
@@ -224,7 +259,7 @@
     return `<div class="fr-company-banner" id="fr-company-banner">
       <div class="fr-company-banner-main">
         <span class="fr-company-kicker">${kicker}</span>
-        <h1 class="fr-company-title">${esc(entry.name)}</h1>
+        <h2 class="fr-company-title">${esc(entry.name)}</h2>
       </div>
       <div class="fr-company-banner-meta">
         <span>${esc(yearSpan(R))}</span>
@@ -248,14 +283,14 @@
     const prevNote = (row) => {
       if (!prevYr || !row) return "";
       const pv = val(row, prevIdx);
-      return `${esc(prevYr.label)}: <b>${money(pv)}</b>`;
+      return `${esc(yearLabel(prevYr))}: <b>${money(pv)}</b>`;
     };
 
     const tileHtml = (label, value, sub, bad) =>
       `<div class="fr-tile${bad ? " is-bad" : ""}"><span class="label">${label}</span><div class="v">${big(value)}</div><div class="sub">${sub}</div></div>`;
 
     return `<section class="block" id="fr-summary">
-      <div class="block-head"><h2><span class="idx">01</span>Ключевые показатели · ${esc(entry.name)} · ${esc(yr.label)}</h2><span class="meta">${esc(entry.name)}${R.unitLabel ? ` · ${esc(R.unitLabel)}` : ""}</span></div>
+      <div class="block-head"><h2><span class="idx">01</span>Ключевые показатели · ${esc(entry.name)} · ${esc(yearLabel(yr))}</h2><span class="meta">${esc(entry.name)}${R.unitLabel ? ` · ${esc(R.unitLabel)}` : ""}</span></div>
       <div class="fr-tiles">
         ${tileHtml("Выручка", k.rev, prevNote(k.revRow) || "строка 010", false)}
         ${tileHtml("Валовая прибыль", k.gross, `${k.marginVal != null ? `маржа <b>${pct(k.marginVal)}</b>` : ""}${k.markupVal != null ? ` · наценка <b>${pct(k.markupVal)}</b>` : ""}${prevYr ? `<br>${prevNote(k.grossRow)}` : ""}`, k.gross < 0)}
@@ -388,7 +423,7 @@
     const hasOpen = openSections.size > 0;
 
     let chips = `<div class="chips" role="group" aria-label="Период ОПиУ">
-      <button type="button" data-fr-mode="years" aria-pressed="${viewMode === "years" ? "true" : "false"}">По годам</button>
+      <button type="button" data-fr-mode="years" aria-pressed="${viewMode === "years" ? "true" : "false"}">Годовая статика</button>
       ${yearsDesc.filter((y) => y.months.length > 0).map((y) =>
         `<button type="button" data-fr-mode="${esc(y.year)}" aria-pressed="${viewMode === y.year ? "true" : "false"}">${esc(y.year)} по мес.</button>`
       ).join("")}
@@ -462,7 +497,7 @@
     return `<div class="fr-company-banner" id="fr-company-banner">
       <div class="fr-company-banner-main">
         <span class="fr-company-kicker">Бухгалтерский баланс (форма № 1-Б)</span>
-        <h1 class="fr-company-title">${esc(entry.name)}</h1>
+        <h2 class="fr-company-title">${esc(entry.name)}</h2>
       </div>
       <div class="fr-company-banner-meta">
         <span>${esc(span)}</span>
@@ -721,6 +756,12 @@
     render();
   }
 
+  function syncTableOverflow() {
+    for (const wrap of document.querySelectorAll("#tab-fin-reports .fr-table-wrap")) {
+      wrap.classList.toggle("is-hscroll", wrap.scrollWidth > wrap.clientWidth + 1);
+    }
+  }
+
   function render() {
     if (!el) return;
     if (!REPORTS.length && !BALANCES.length) {
@@ -740,6 +781,7 @@
       }
       html += renderBalanceBanner(bEntry) + renderBalanceSummary(bEntry) + renderBalanceTable(bEntry);
       el.innerHTML = html;
+      syncTableOverflow();
       return;
     }
 
@@ -750,6 +792,7 @@
     }
     html += renderCompanyBanner(entry) + renderSummary(entry) + renderTable(entry);
     el.innerHTML = html;
+    syncTableOverflow();
   }
 
   function rerenderTablePreservingFocus(selector, selectionStart) {
@@ -768,6 +811,7 @@
     host.replaceWith(temp.firstElementChild);
     const nextWrap = document.querySelector(`#${hostId} .fr-table-wrap`);
     if (nextWrap) nextWrap.scrollLeft = scrollLeft;
+    syncTableOverflow();
     if (selector) {
       const target = document.querySelector(selector);
       if (target) {
@@ -906,6 +950,7 @@
   function measureHeader() {
     if (bar) document.documentElement.style.setProperty("--bar-height", bar.getBoundingClientRect().height + "px");
     if (dateline) document.documentElement.style.setProperty("--fin-date-height", dateline.getBoundingClientRect().height + "px");
+    syncTableOverflow();
     moveInd();
   }
   measureHeader();
@@ -914,8 +959,9 @@
     if (bar) headerObserver.observe(bar);
     if (nav) headerObserver.observe(nav);
     if (dateline) headerObserver.observe(dateline);
+    if (el) headerObserver.observe(el);
   }
   addEventListener("resize", moveInd);
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(moveInd);
-  setTimeout(moveInd, 0);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(measureHeader);
+  setTimeout(measureHeader, 0);
 })();

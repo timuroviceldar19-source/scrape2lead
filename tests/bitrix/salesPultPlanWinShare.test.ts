@@ -63,7 +63,7 @@ it.each([1440, 375])("доля побед менеджеров и итога, с
       const gamma = managers.locator(".r").filter({ hasText: "Вымышленный Гамма" });
       expect(await alpha.locator(".plan-win-share").textContent()).toBe("29%");
       expect(await alpha.locator(".plan-win-share .hbar > span").getAttribute("style")).toContain("width:29%");
-      expect(await beta.locator(".plan-win-share").textContent()).toBe("мало итогов");
+      expect(await beta.locator(".plan-win-share").textContent()).toBe("предварительно: 1 из 1 · 100%");
       expect(await beta.locator(".plan-win-share .hbar").count()).toBe(0);
       expect(await gamma.locator(".plan-win-share").textContent()).toBe("0%");
       expect(await gamma.locator(".hbar > span").getAttribute("style")).toContain("width:0%");
@@ -71,7 +71,7 @@ it.each([1440, 375])("доля побед менеджеров и итога, с
       expect(await managers.locator(".r.head > span").allTextContents()).toEqual([
         "№", "Менеджер", "Доля побед", "Выиграл / Проиграл", "Сумма", "Шт. / В работе / Новых"
       ]);
-      expect(await managers.textContent()).toContain("Доля побед — выигранные (F3 и партнёр) из закупок с известным итогом; показывается от 10 итогов");
+      expect(await managers.textContent()).toContain("Доля побед — выигранные (F3 и партнёр) из закупок с известным итогом; показывается от 10 итогов, до 10 решённых — предварительно (N из M решённых, X%)");
       // Sorting and expansion remain intact.
       expect(await managers.locator(".nm").allTextContents()).toEqual(["Вымышленный Альфа", "Вымышленный Гамма", "Вымышленный Бета"]);
       await alpha.click();
@@ -96,9 +96,11 @@ it.each([1440, 375])("доля побед менеджеров и итога, с
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       }
       await page.locator('#planMonths [data-month="2026-10"]').click();
-      expect(await tile.locator(".v").textContent()).toBe("мало итоговиз 5 с итогом");
-      expect(await managers.locator(".plan-win-share").textContent()).toBe("мало итогов");
+      // 4 победы / 1 поражение: до 10 решённых — честно «предварительно» с числом решённых.
+      expect(await tile.locator(".v").textContent()).toBe("предварительно (4 из 5 решённых, 80%)");
+      expect(await managers.locator(".plan-win-share").textContent()).toBe("предварительно: 4 из 5 · 80%");
       expect(await managers.locator(".plan-win-share .hbar").count()).toBe(0);
+      expect(await managers.textContent()).not.toContain("мало итогов");
       await page.locator('#planMonths [data-month="2026-09"]').click();
       expect(await managers.locator(".plan-win-share").textContent()).toBe("100%");
       expect(await tile.locator(".v").textContent()).toBe("100%из 10 с итогом");
@@ -126,3 +128,101 @@ it("полоски доли побед имеют одинаковую шири�
     }
   }, payload);
 });
+
+// Форма данных как в реальном срезе: «Опубликовано / Договор» = вышли в лот + без лота, черновик договора не считается.
+function publishedFixture() {
+  const deals: NormalizedPlanDeal[] = [];
+  const add = (
+    group: "ИП" | "КТ", month: string, manager: string, outcome: PlanOutcome, count: number, sum: number,
+    extra: Partial<NormalizedPlanDeal> = {}
+  ) => {
+    for (let i = 0; i < count; i++) deals.push({
+      id: String(deals.length + 1), group, month, managerId: manager, managerName: `Вымышленный ${manager}`,
+      sum, qty: 1, price: sum, customerName: "Выдуманная школа", customerBin: "000000000000",
+      itemName: "Тестовый товар", truCode: "", kind: "Тестовый вид", method: "Тестовый способ",
+      portalStatus: "Опубликован", dateCreate: "2026-11-01", isOpen: false,
+      isNewStage: false, outcomeCategory: outcome, outcomeKey: outcome,
+      isWonCrm: false, isLostCrm: false, dealUrl: "https://example.com/deal", planUrl: "https://example.com/plan", planNumber: "123",
+      ...extra
+    });
+  };
+  // ИП, ноябрь 2026: 3 победы / 4 поражения => «предварительно (3 из 7 решённых, 43%)».
+  add("ИП", "2026-11", "Альфа", "won", 3, 10e6, { portalStatus: "Договор действует" });
+  add("ИП", "2026-11", "Альфа", "lost", 4, 5e6, { portalStatus: "Закупка не состоялась" });
+  // 6 вышли в лот (106,8 млн) + 5 без лота (46,3 млн) = 11 на 153,1 млн; черновик «Проект договора» 5,8 млн не в счёте.
+  add("ИП", "2026-11", "Альфа", "published", 6, 17.8e6, { outcomeKey: "published:lot", lotRefs: ["lot-1"] });
+  add("ИП", "2026-11", "Альфа", "published", 5, 9.26e6, { outcomeKey: "published:free" });
+  add("ИП", "2026-11", "Альфа", "published", 1, 5.8e6, { outcomeKey: "contract-draft:1", portalStatus: "Проект договора" });
+  // ИП, декабрь 2026: решённых закупок нет => «нет итогов».
+  add("ИП", "2026-12", "Альфа", "open", 1, 1e6, { portalStatus: "Новая", outcomeKey: "", isOpen: true });
+  // КТ, ноябрь 2026: в лот не вышли, 4 опубликованы без лота на 55,8 млн.
+  add("КТ", "2026-11", "Альфа", "published", 4, 13.95e6, { outcomeKey: "published:kt" });
+  const p: SalesPultPayload = JSON.parse(fs.readFileSync("tests/fixtures/sales-pult/midday.json", "utf8"));
+  p.plans = buildPlansMonitorView(deals, { asOfDate: "2026-11-10" });
+  return p;
+}
+
+const norm = (value: string | null) => (value ?? "").replace(/\s+/g, " ");
+
+it("инвариант опубликованного: publishedCount = withLotCount + publishedWithoutLotCount, черновик договора не считается", () => {
+  const plans = publishedFixture().plans!;
+  for (const part of [plans.ip!, plans.kt!]) {
+    const slices = [part.total, ...Object.values(part.monthViews).map(v => v.total)];
+    for (const slice of slices) {
+      expect(slice.publishedCount).toBe((slice.withLotCount || 0) + (slice.publishedWithoutLotCount || 0));
+    }
+  }
+  expect(plans.ip!.monthViews["2026-11"].total).toMatchObject({
+    publishedSum: 153.1e6, publishedCount: 11, withLotCount: 6, withLotSum: 106.8e6,
+    publishedWithoutLotCount: 5, publishedWithoutLotSum: 46.3e6, wonCount: 3, lostCount: 4
+  });
+  expect(plans.ip!.total).toMatchObject({ publishedSum: 153.1e6, publishedCount: 11 });
+  expect(plans.kt!.total).toMatchObject({
+    publishedSum: 55.8e6, publishedCount: 4, withLotCount: 0, publishedWithoutLotCount: 4, publishedWithoutLotSum: 55.8e6
+  });
+});
+
+it.each([1440, 375])("одна опубликованная база с подписью, «без лота» с суммой и счётом, предварительная доля побед (%s px)", async width => {
+  await withPage(width, async page => {
+    await page.locator('.sections [data-t="plans"]').click();
+    await page.locator('#productSwitch [data-product="ip"]').click();
+    await page.locator('#planMonths [data-month="2026-11"]').click();
+    const ip = page.locator("#tab-plans-ip");
+    // Доля побед: 3 из 7 решённых — предварительно, без «мало итогов».
+    const winTile = ip.locator(".plans-outcomes .plan-win-total");
+    expect(await winTile.locator(".v").textContent()).toBe("предварительно (3 из 7 решённых, 43%)");
+    const ipShare = ip.locator(".share .plan-win-share").first();
+    expect(await ipShare.textContent()).toBe("предварительно: 3 из 7 · 43%");
+    expect(await ipShare.getAttribute("title")).toBe("предварительно (3 из 7 решённых, 43%)");
+    expect(await ip.locator(".plans-outcomes").innerText()).not.toContain("мало итогов");
+    // «Опубликовано / Договор» и «Вышли в лот» считаются от одной базы 11 опубл. / 153,1 млн.
+    const pubTile = ip.locator(".readout:not(.plans-outcomes) > div").filter({ hasText: "Опубликовано / Договор" });
+    expect(norm(await pubTile.locator(".v").textContent())).toBe("153,1 млн ₸ · 11 шт.");
+    const lotTile = ip.locator(".plans-outcomes .plan-lot-total");
+    expect(norm(await lotTile.locator(".v").textContent())).toBe("106,8 млн ₸ · 6 шт.");
+    const sub = norm(await lotTile.locator(".sub").textContent());
+    expect(sub).toBe("6 из 11 опубл. (55%) · без лота: 5 опубл. · 46,3 млн ₸");
+    // Доля опубликованных — ровно один раз и с подписью базы; старой «% от опубл.» нет.
+    expect((sub.match(/%/g) || []).length).toBe(1);
+    expect(await ip.locator(".plans-summary").innerText()).not.toContain("от опубл.");
+    // Декабрь без решённых: пустое состояние «нет итогов».
+    await page.locator('#planMonths [data-month="2026-12"]').click();
+    expect(await ip.locator(".plans-outcomes .plan-win-total .v").textContent()).toBe("нет итоговпока нет решённых закупок");
+    expect(await ip.locator(".share .plan-win-share").first().textContent()).toBe("нет итогов");
+    // КТ: в лот не вышли — 0 из 4 опубл., все 4 без лота на 55,8 млн.
+    await page.locator('#productSwitch [data-product="kt"]').click();
+    await page.locator('#planMonths [data-month="2026-11"]').click();
+    const kt = page.locator("#tab-plans-kt");
+    const ktLot = kt.locator(".plans-outcomes .plan-lot-total");
+    expect(norm(await ktLot.locator(".v").textContent())).toBe("0 млн ₸ · 0 шт.");
+    expect(norm(await ktLot.locator(".sub").textContent())).toBe("0 из 4 опубл. (0%) · без лота: 4 опубл. · 55,8 млн ₸");
+    const ktPub = kt.locator(".readout:not(.plans-outcomes) > div").filter({ hasText: "Опубликовано / Договор" });
+    expect(norm(await ktPub.locator(".v").textContent())).toBe("55,8 млн ₸ · 4 шт.");
+    expect(await kt.locator(".plans-outcomes .plan-win-total .v").textContent()).toBe("нет итоговпока нет решённых закупок");
+    // Старой суммы 127,1 (смесь «все месяцы») на экране нет.
+    const bodyText = await page.locator("body").innerText();
+    expect(bodyText).not.toContain("127,1");
+    expect(bodyText).not.toContain("127.1");
+    if (width === 375) expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }, publishedFixture());
+}, 60000);

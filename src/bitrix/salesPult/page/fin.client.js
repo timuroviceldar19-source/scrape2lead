@@ -163,9 +163,9 @@
     const cell = (n, cls = "") => `<span class="num ${cls}">${has(n) ? esc(amt(n)) : "—"}</span>`;
     const pcls = (n) => (n < 0 ? "bad" : "");
     const margin = cur.revenue.total ? Math.round((cur.profit.total / cur.revenue.total) * 100) : null;
-    let s = `<section class="block" id="f-pnl">${head(`Прибыль: ${curLabel}`, `по счетам бухгалтерии · ${esc(curStart.slice(0, 4))}`)}
-      <p class="lead">Выручка <b>${money(cur.revenue.total)}</b>, прибыль <b class="${pcls(cur.profit.total)}">${money(cur.profit.total)}</b>${margin !== null ? ` (${margin}% выручки)` : ""}.${prev ? ` За ${prevLabel} целиком прибыль была ${money(prev.profit.total)} при выручке ${money(prev.revenue.total)}.` : ""}</p>
-      <div class="fin-scroll"><div class="rows fin-pnl${prev ? "" : " no-prev"}"><div class="r head"><span class="label">Компания</span><span class="label n">Выручка</span><span class="label n">Себестоимость</span><span class="label n">Расходы</span><span class="label n">Прибыль</span>${prev ? `<span class="label n">${esc(prevLabel)}, прибыль</span>` : ""}</div>`;
+    let s = `<section class="block" id="f-pnl">${head(`Прибыль: ${curLabel} · с НДС`, `по счетам бухгалтерии · предварительно (${esc(curLabel)}) · ${esc(curStart.slice(0, 4))}`)}
+      <p class="lead">Выручка с НДС <b>${money(cur.revenue.total)}</b>, прибыль с НДС <b class="${pcls(cur.profit.total)}">${money(cur.profit.total)}</b>${margin !== null ? ` (${margin}% выручки)` : ""}.${prev ? ` За ${prevLabel} целиком прибыль была ${money(prev.profit.total)} при выручке ${money(prev.revenue.total)}.` : ""}</p>
+      <div class="fin-scroll"><div class="rows fin-pnl${prev ? "" : " no-prev"}"><div class="r head"><span class="label">Компания</span><span class="label n">Выручка, с НДС</span><span class="label n">Себестоимость</span><span class="label n">Расходы</span><span class="label n">Прибыль, с НДС</span>${prev ? `<span class="label n">${esc(prevLabel)}, прибыль</span>` : ""}</div>`;
     for (const x of rows) {
       s += `<div class="r body"><span class="nm" data-l="Компания">${esc(x.name)}</span>${cell(x.rev)}${cell(x.cost)}${cell(x.exp)}${cell(x.profit, pcls(x.profit))}${prev ? cell(x.prevProfit, pcls(x.prevProfit)) : ""}</div>`;
     }
@@ -865,7 +865,7 @@
         ${sortHead("name", levelTitle, false)}
         ${sortHead("qtyNet", "Кол-во")}
         ${sortHead("sumNoTax", "Выручка без НДС")}
-        ${rep.hasProfit ? `${sortHead("cost", "Себест.")}${sortHead("profit", "Прибыль")}${sortHead("margin", "Маржа")}` : ""}
+        ${rep.hasProfit ? `${sortHead("cost", "Себестоимость без НДС")}${sortHead("profit", "Прибыль без НДС")}${sortHead("margin", "Маржа")}` : ""}
       </tr></thead>
       <tbody>${rowsHtml}</tbody>
     </table></div>
@@ -923,7 +923,7 @@
         <div class="fin-tile"><span class="label">Выручка без НДС</span><div class="v">${bigNum(t.sumNoTax)}</div><div class="sub">${esc(revSub)}</div></div>
         ${rep.hasProfit ? `
           <div class="fin-tile"><span class="label">Себестоимость (без НДС)</span><div class="v">${bigNum(t.cost || 0)}</div>${costShare ? `<div class="sub">${esc(costShare)}</div>` : ""}</div>
-          <div class="fin-tile${(t.profit || 0) < 0 ? " is-bad" : ""}"><span class="label">Прибыль (Profit)</span><div class="v">${bigNum(t.profit || 0)}</div><div class="sub">маржа ${esc(realPct(mg))}</div></div>
+          <div class="fin-tile${(t.profit || 0) < 0 ? " is-bad" : ""}"><span class="label">Прибыль (без НДС)</span><div class="v">${bigNum(t.profit || 0)}</div><div class="sub">маржа ${esc(realPct(mg))}</div></div>
         ` : ""}
       </div>
       <div class="fin-real-bar">

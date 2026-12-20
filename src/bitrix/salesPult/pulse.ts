@@ -26,7 +26,7 @@ export interface PulseItem {
   title: string;
   value: string;
   detail?: string;
-  /** Конкретный блок: `./fin.html#…`, `./reg.html#…`, `#radar-ip`, `#signals`. */
+  /** Конкретный блок: `./fin.html#…`, `./reg.html#…`, `#radar-ip?f=today`, `#signals`. */
   href: string;
   /** Закрытый пункт (финансы, себестоимость, маржа, данные «Конкурентов»): не для менеджера и не для ТВ. */
   finance: boolean;
@@ -140,7 +140,9 @@ const countAndSum = (cards: readonly RadarCard[]) => join(lots(cards.length), mo
 function groupTenderItems(group: RadarGroupView | undefined, asOfDate: string, nowMs: number | null): PulseItem[] {
   if (!group) return [];
   const slug = group.group === "КТ" ? "kt" : "ip";
-  const href = PULSE_LINKS.radar[group.group === "КТ" ? "КТ" : "ИП"];
+  const baseHref = PULSE_LINKS.radar[group.group === "КТ" ? "КТ" : "ИП"];
+  const todayHref = `${baseHref}?f=today`;
+  const bigHref = `${baseHref}?f=48h`;
   const cards = (group.submitToday ?? []).map((c) => timed(c, asOfDate, nowMs)).filter(active).sort(byDeadline);
   const items: PulseItem[] = [];
 
@@ -149,7 +151,7 @@ function groupTenderItems(group: RadarGroupView | undefined, asOfDate: string, n
     const urgent = today.some((c) => c.hoursLeft !== null && c.hoursLeft < PULSE_URGENT_HOURS);
     const nearest = formatLotDeadline(today[0].endAt, asOfDate);
     items.push({
-      key: `tender-today-${slug}`, severity: urgent ? "red" : "yellow", area: "tender", finance: false, href,
+      key: `tender-today-${slug}`, severity: urgent ? "red" : "yellow", area: "tender", finance: false, href: todayHref,
       title: `Подать сегодня · ${group.group}`, value: countAndSum(today),
       detail: join(nearest && `${today.length > 1 ? "ближайший " : ""}до ${nearest}`, urgent && `меньше ${PULSE_URGENT_HOURS} ч`), amount: sumOf(today)
     });
@@ -159,7 +161,7 @@ function groupTenderItems(group: RadarGroupView | undefined, asOfDate: string, n
   if (big.length) {
     const nearest = formatLotDeadline(big[0].endAt, asOfDate);
     items.push({
-      key: `tender-big-${slug}`, severity: "yellow", area: "tender", finance: false, href,
+      key: `tender-big-${slug}`, severity: "yellow", area: "tender", finance: false, href: bigHref,
       title: `Крупные лоты за ${PULSE_BIG_LOT_HOURS} ч · ${group.group}`, value: countAndSum(big),
       detail: join(nearest && `${big.length > 1 ? "ближайший " : ""}до ${nearest}`, `от ${money(PULSE_BIG_LOT_SUM)}`), amount: sumOf(big)
     });

@@ -96,6 +96,10 @@ describe("раскладка после слияния пунктов 1–4", ()
         .map((e) => ({ text: e.textContent ?? "", cut: e.scrollWidth > e.clientWidth + 1 || getComputedStyle(e).textOverflow === "ellipsis" && getComputedStyle(e).whiteSpace === "nowrap" })));
       expect(rows.length).toBeGreaterThanOrEqual(8);
       expect(rows.filter((r) => r.cut).map((r) => r.text)).toEqual([]);
+      // Пункты пульса ведут в «Радар» с фильтром, а не на общий список.
+      const radarHrefs = await page.locator('#pulse a.pulse-link[href^="#radar-"]').evaluateAll((as) => as.map((a) => a.getAttribute("href")));
+      expect(radarHrefs.length).toBeGreaterThan(0);
+      for (const href of radarHrefs) expect(href).toMatch(/^#radar-(?:ip|kt)\?f=(?:today|48h)$/);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
       expect(errors).toEqual([]);
     } finally { await page.close(); }

@@ -361,6 +361,19 @@ export function buildManagerVariant(input: ManagerVariantInput): ManagerVariant 
   return { pult, view, reg };
 }
 
+// Общая статическая разметка пульта и «Выручки» содержит пункты меню, которых у менеджера нет:
+// «Финансы», «Фин. отчёты» (403/404) и «Конкуренты» (только РОП/полный вид). Вырезаем их из
+// готового HTML варианта, чтобы в выложенном артефакте не оставалось мёртвых ссылок и пустых вкладок.
+const DEAD_LINKS_RE = /<a\b[^>]*\bhref="(?:\.\/fin(?:-reports)?\.html|(?:\.\/)?#competitors-(?:ip|kt))"[^>]*>[\s\S]*?<\/a>/g;
+const DEAD_PANES_RE = /<div\b[^>]*\bid="tab-competitors-(?:ip|kt)"[^>]*>\s*<\/div>/g;
+
+function stripManagerDeadLinks(html: string): string {
+  return html.replace(DEAD_LINKS_RE, "").replace(DEAD_PANES_RE, "");
+}
+
 export function renderManagerVariant(variant: ManagerVariant): { index: string; reg: string } {
-  return { index: renderPultHtmlWithView(variant.pult, variant.view), reg: renderRegisterHtml(variant.reg) };
+  return {
+    index: stripManagerDeadLinks(renderPultHtmlWithView(variant.pult, variant.view)),
+    reg: stripManagerDeadLinks(renderRegisterHtml(variant.reg))
+  };
 }

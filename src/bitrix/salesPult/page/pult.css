@@ -61,7 +61,7 @@ a { color: inherit; }
 .bar-right { display: flex; justify-content: flex-end; align-items: center; gap: 12px; white-space: nowrap; flex-shrink: 0; min-width: 0; max-width: 100%; }
 .live { display: flex; align-items: center; gap: 7px; font: 400 11.5px var(--mono); color: var(--ink-2); white-space: nowrap; flex-shrink: 1; min-width: 0; overflow: hidden; }
 .live > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.live .live-desktop { display: inline; max-width: 220px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.live .live-desktop { display: inline; max-width: 280px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 .live i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--good); position: relative; }
 .live i::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 1px solid var(--good); opacity: 0; animation: ping 2.6s var(--ease) infinite; }
 .live.stale i { background: var(--warn); } .live.stale i::after { border-color: var(--warn); }
@@ -391,7 +391,8 @@ body.tv .tv-cycle { display: block; }
 
 /* sections */
 .sections { display: flex; justify-content: center; gap: 2px; position: relative; min-width: 0; }
-.sections a { padding: 18px clamp(6px, 0.65vw, 10px); font-size: 13px; color: var(--ink-3); text-decoration: none; transition: color .25s; white-space: nowrap; flex-shrink: 0; }
+/* Горизонтальные отступы ссылок подобраны с запасом под кнопку «Обновить»: на 1401–1920 все 9 разделов помещаются без прокрутки и маски. */
+.sections a { padding: 18px clamp(3px, 0.25vw, 6px); font-size: 13px; color: var(--ink-3); text-decoration: none; transition: color .25s; white-space: nowrap; flex-shrink: 0; }
 .sections a:hover { color: var(--ink); }
 .sections a[aria-current="page"] { color: var(--ink); font-weight: 500; }
 .sections .ind { position: absolute; bottom: 0; height: 2px; background: var(--ink); transition: left .5s var(--ease), width .5s var(--ease); pointer-events: none; }
@@ -413,6 +414,8 @@ body.tv .tv-cycle { display: block; }
 }
 @media (max-width: 960px) {
   .sections { justify-content: flex-start; }
+  /* на 641–960 все 9 пунктов помещаются в одну строку без маски-обрезания */
+  .sections a { padding: 12px 8px; }
 }
 body.tv .bar-in { grid-template-columns: auto minmax(0, 1fr); height: 60px; padding-top: 0; row-gap: 0; }
 .tab { display: none; }
@@ -819,7 +822,7 @@ body.tv .stock-tag { display: none !important; }
 }
 
 /* ---------- main month summary ---------- */
-.month-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.month-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .month-tile { min-width: 0; padding: 20px; background: var(--sheet); border: 1px solid var(--rule-2); border-radius: 10px; box-shadow: var(--card-shadow); }
 .month-tile .tile-value { font: 400 clamp(22px, 2.2vw, 32px)/1.3 var(--mono); margin-top: 14px; overflow-wrap: anywhere; }
 .month-tile .tile-value > span { font-size: .6em; color: var(--ink-3); white-space: nowrap; }
@@ -1728,6 +1731,67 @@ a.plan-lot-badge:hover {
 }
 @media (prefers-reduced-motion: reduce) {
   .pult-highlight { background-color: var(--warn-t); outline-color: var(--warn); }
+}
+
+/* ---------- W1-C: иерархия целей месяца, «Отдел», расшифровка партнёрских ---------- */
+.month-tile--main { order: -1; grid-column: 1 / -1; padding: 22px 26px; }
+.month-tile--main .label { color: var(--ink-2); }
+.month-tile--main .tile-value, .month-tile--main .tile-money { font-size: clamp(30px, 3vw, 44px); line-height: 1.15; margin-top: 10px; }
+.month-tile--main .tile-value > span { font-size: .5em; color: var(--ink-3); }
+.month-tile--main .hbar { height: 6px; margin-top: 14px; }
+.month-tile--main .tile-note { margin-top: 10px; font-size: 13px; }
+.month-tile .partner-breakdown { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--rule-2); }
+.dept-head { display: flex; align-items: center; gap: 12px; margin: 0 0 12px; }
+.dept-head .dept-eyebrow { font: 500 12px/1.3 var(--mono); letter-spacing: .04em; color: var(--ink-2); white-space: nowrap; }
+.dept-head::after { content: ""; flex: 1 1 auto; min-width: 16px; height: 1px; background: var(--rule-2); }
+body.tv .dept-head { display: none !important; }
+@media (max-width: 1024px) {
+  .month-tile--contracts { grid-column: 1 / -1; }
+  .month-tile--main { padding: 18px 18px; }
+  .month-tile--main .tile-value, .month-tile--main .tile-money { font-size: clamp(26px, 3.4vw, 36px); }
+}
+@media (max-width: 760px) {
+  .month-tile--contracts { grid-column: 1 / -1; }
+  .month-tile--main { padding: 16px 14px; }
+  .month-tile--main .tile-value, .month-tile--main .tile-money { font-size: 28px; line-height: 1.2; margin-top: 10px; }
+  .month-tile--main .tile-value > span { font-size: .55em; }
+  .month-tile--main .tile-note { font-size: 12px; }
+  .dept-head { margin-bottom: 10px; }
+  .dept-head .dept-eyebrow { white-space: normal; }
+}
+
+/* ---------- W1-F: кнопка «Обновить» и компактная метка свежести ---------- */
+.refresh-btn { display: inline-flex; align-items: center; gap: 5px; flex: none; padding: 5px 9px; border: 1px solid var(--rule-2); border-radius: 6px; background: var(--sheet); color: var(--ink-2); font: 500 11.5px/1.2 var(--mono); letter-spacing: .01em; cursor: pointer; white-space: nowrap; }
+.refresh-btn:hover { background: var(--ink); color: #ffffff; border-color: var(--ink); }
+.refresh-btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.refresh-btn .refresh-ico { font-size: 13px; line-height: 1; color: currentColor; }
+body.tv .refresh-btn { display: none !important; }
+@media (max-width: 760px) {
+  .refresh-btn { padding: 6px 8px; min-width: 32px; min-height: 32px; justify-content: center; }
+  .refresh-btn .refresh-label { display: none; }
+}
+@media (max-width: 560px) {
+  body:not(.tv) .bar-right { flex-wrap: wrap; gap: 4px 6px; }
+  body:not(.tv) .bar-right .live { order: 3; flex: 0 0 100%; justify-content: flex-end; }
+}
+@media (max-width: 480px) {
+  /* На узком экране метка «Данные на HH:MM · сборка ДД.ММ» должна помещаться целиком даже в веб-шрифте. */
+  body:not(.tv) .live .live-mobile { font-size: 10px; letter-spacing: -0.01em; }
+}
+
+/* ---------- W1-J: доступность, noscript, печать ---------- */
+.sr-only { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.skip-link { position: fixed; left: 12px; top: -80px; z-index: 100; padding: 8px 14px; border-radius: 8px; background: var(--ink); color: var(--sheet); font: 500 13px/1.3 var(--display); text-decoration: none; }
+.skip-link:focus { top: 10px; outline: 2px solid var(--ink); outline-offset: 2px; }
+.noscript { margin: 12px 0; padding: 10px 14px; border: 1px solid var(--warn-ink); border-left: 3px solid var(--warn-ink); border-radius: 8px; background: var(--warn-t); color: var(--warn-ink); font: 500 13px/1.45 var(--display); }
+
+@media print {
+  .reveal { opacity: 1 !important; transform: none !important; }
+  .bar, .sections, .dateline, #periodsNav, .periods, .skip-link, .noscript, .monthtrack, .scenes, .tv-cycle, footer,
+  .refresh-btn, .search-btn, button, .chips, .seg, input[type="search"] { display: none !important; }
+  .page { max-width: none; padding: 0; }
+  .block, .month-tile, .me-summary, .sig, .trow, .outcome-mismatches, .dept-head { break-inside: avoid; }
+  a { color: inherit; text-decoration: none; }
 }
 
 

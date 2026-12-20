@@ -1,4 +1,7 @@
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {beforeAll,afterAll,describe,it,expect} from 'vitest';
 import {chromium,type Browser,type Page} from 'playwright';
 import {normalizePlanDeal} from '../../src/bitrix/salesPult/plans/collect.js';
@@ -66,11 +69,12 @@ describe('Д5: четыре вкладки вместо шести',()=>{
     },20000);
   }
   it('opens a product tab from the address and hides the switch in TV',async()=>{
-    const p=payload(),file=`${fs.mkdtempSync('/tmp/pult-tabs-')}/index.html`;
-    fs.writeFileSync(file,renderPultHtml(p));
+    const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pult-tabs-'));
+    const file=path.join(dir,'index.html');
+    fs.writeFileSync(file,renderPultHtml(payload()));
     const page=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce'});
     try{
-      await page.goto(`file://${file}#plans-kt`);
+      await page.goto(`${pathToFileURL(file).href}#plans-kt`);
       expect(await active(page)).toBe('Планы');
       expect(await pressed(page)).toBe('kt');
       await page.evaluate(()=>{location.hash='kt';});
@@ -78,7 +82,7 @@ describe('Д5: четыре вкладки вместо шести',()=>{
       expect(await pressed(page)).toBe('kt');
       await page.keyboard.press('t');
       expect(await page.locator('#productSwitch').isVisible()).toBe(false);
-    }finally{await page.close();}
+    }finally{await page.close();fs.rmSync(dir,{recursive:true,force:true});}
   });
   it('uses the same four sections on the register page with «Выручка» active',async()=>{
     const f=fixture();

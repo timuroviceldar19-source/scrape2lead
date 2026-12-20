@@ -305,7 +305,9 @@ describe("роли пульта: конфиг для выкладки", () => {
   const run = (env: Record<string, string>) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pult-gate-"));
     const out = path.join(dir, "config.json");
-    const res = spawnSync("npx", ["tsx", "scripts/pult-gate-config.mts", out], { encoding: "utf8", env: { ...process.env, PULT_ROLES: "", ...env } });
+    const res = spawnSync("npx", ["tsx", "scripts/pult-gate-config.mts", out], {
+      encoding: "utf8", shell: process.platform === "win32", env: { ...process.env, PULT_ROLES: "", ...env }
+    });
     return { res, out };
   };
 

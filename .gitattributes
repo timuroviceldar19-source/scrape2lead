@@ -4,3 +4,6 @@
 *.sh text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf
+# Скрипт с shebang к тому же импортируется тестами под Vitest: CRLF в первой
+# строке ломает разбор модуля (SyntaxError: Invalid or unexpected token).
+scripts/competitors-seed.mjs text eol=lf

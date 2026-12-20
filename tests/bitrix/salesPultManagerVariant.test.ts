@@ -179,6 +179,36 @@ describe("вид менеджера: данные", () => {
     }
     expect(JSON.stringify(v)).not.toContain("Алия");
   });
+
+  it("в статической разметке варианта нет мёртвых ссылок на «Финансы», «Фин. отчёты» и «Конкуренты»", () => {
+    const s = sample();
+    const v = buildManagerVariant({ pult: s.payload, reg: s.reg, planDeals: s.planDeals, managerId: "s", aliases: s.aliases })!;
+    const pages = renderManagerVariant(v);
+    const markup = (html: string) => html.replace(/<script\b[\s\S]*?<\/script>/g, "");
+    const dead = [
+      'href="./fin.html"', 'href="./fin-reports.html"', 'href="#competitors-ip"', 'href="./#competitors-ip"',
+      'href="#competitors-kt"', 'href="./#competitors-kt"', 'data-t="competitors"',
+      'id="tab-competitors-ip"', 'id="tab-competitors-kt"'
+    ];
+    for (const [name, html] of [["index", pages.index], ["reg", pages.reg]] as const) {
+      const shell = markup(html);
+      for (const link of dead) expect(shell, `${name}: ${link}`).not.toContain(link);
+      expect(shell, `${name}: suppliers`).toContain('href="./suppliers.html"');
+    }
+    // Менеджеру остаются доступные разделы: «Сегодня», «Радар», «Планы», «Рынок», «Выручка», «Поставщики».
+    for (const keep of ['href="#pult"', 'href="#radar-ip"', 'href="#plans-ip"', 'href="#ip"', 'href="./reg.html"']) {
+      expect(pages.index, keep).toContain(keep);
+    }
+    for (const keep of ['href="./#pult"', 'href="./#radar-ip"', 'href="./#plans-ip"', 'href="./#ip"', 'href="./reg.html"']) {
+      expect(pages.reg, keep).toContain(keep);
+    }
+    // Данные отдела и рынка остаются в payload (решение владельца), чистится только разметка меню.
+    expect(v.pult.targets).toEqual(s.payload.targets);
+    expect(v.pult.dynamics).toEqual(s.payload.dynamics);
+    expect(v.pult.contractSource).toBeDefined();
+    expect(v.view.month.fact).toBe(buildPultView(s.payload).month.fact);
+    expect(v.pult.groups.map((g) => g.id)).toEqual(s.payload.groups.map((g) => g.id));
+  });
 });
 
 describe("вид менеджера: страницы", () => {
@@ -257,10 +287,12 @@ describe("вид менеджера: сборка вариантов при вы
     fs.writeFileSync(path.join(src, "payload-reg.json"), JSON.stringify(s.reg));
     fs.writeFileSync(path.join(src, "plan-deals.json"), JSON.stringify(s.planDeals));
     const configPath = path.join(dir, "config.json"); fs.writeFileSync(configPath, JSON.stringify(config));
-    const res = spawnSync("npx", ["tsx", "scripts/pult-variants.mts", src, out, configPath], { encoding: "utf8" });
+    const res = spawnSync("npx", ["tsx", "scripts/pult-variants.mts", src, out, configPath], {
+      encoding: "utf8", shell: process.platform === "win32"
+    });
     return { res, out };
   }
-  const ls = (dir: string) => fs.readdirSync(dir, { recursive: true }).map(String).filter((p) => p.endsWith(".html")).sort();
+  const ls = (dir: string) => fs.readdirSync(dir, { recursive: true }).map((p) => String(p).split(path.sep).join("/")).filter((p) => p.endsWith(".html")).sort();
 
   it("без ролей кладёт только полный вариант", () => {
     const { res, out } = run(null);
@@ -281,6 +313,15 @@ describe("вид менеджера: сборка вариантов при вы
     const html = fs.readFileSync(path.join(out, "_r/ms/index.html"), "utf8");
     expect(html).toContain("Задача Алии");
     expect(html).not.toContain("Борис");
+    // В выложенном артефакте менеджера нет мёртвых пунктов меню и пустых вкладок «Конкурентов».
+    expect(html).not.toMatch(/<a\b[^>]*\bhref="\.\/(?:fin|fin-reports)\.html"/);
+    expect(html).not.toMatch(/<a\b[^>]*\bhref="(?:\.\/)?#competitors-(?:ip|kt)"/);
+    expect(html).not.toMatch(/<a\b[^>]*\bdata-t="competitors"/);
+    expect(html).not.toContain('id="tab-competitors-ip"');
+    expect(html).not.toContain('id="tab-competitors-kt"');
+    const regHtml = fs.readFileSync(path.join(out, "_r/ms/reg.html"), "utf8");
+    expect(regHtml).not.toMatch(/<a\b[^>]*\bhref="\.\/(?:fin|fin-reports)\.html"/);
+    expect(regHtml).not.toMatch(/<a\b[^>]*\bhref="\.\/#competitors-(?:ip|kt)"/);
     expect(res.stdout + res.stderr).toMatch(/404/);
     expect(res.stdout + res.stderr).not.toMatch(/example\.test/);
   }, 60000);

@@ -522,3 +522,67 @@ describe("Wave 1: «Выручка» и «Конкуренты» в браузе
     }, 25_000);
   }
 });
+
+describe("Wave 1: гигиена HTML страницы «Выручка» (reg.html)", () => {
+  const html = renderRegisterHtml(buildRegisterPayloadWithMismatches());
+
+  it("один h1, noscript, favicon data-URI, skip-link до шапки и tabindex у #tab-reg", () => {
+    expect((html.match(/<h1\b/g) || []).length).toBe(1);
+    expect(html).toContain('<h1 class="sr-only">Реестр ОП</h1>');
+    expect(html).toContain('<noscript><div class="noscript">Для работы раздела нужен JavaScript — включите его в браузере.</div></noscript>');
+    expect(html).toMatch(/<link rel="icon" href="data:image\/svg\+xml,[^"]+">/);
+    expect(html).toContain('<a class="skip-link" href="#tab-reg">Перейти к содержимому</a>');
+    expect(html.indexOf('class="skip-link"')).toBeLessThan(html.indexOf("<header"));
+    expect(html).toContain('<div class="tab on" id="tab-reg" tabindex="-1"></div>');
+  });
+
+  it("CSS: .sr-only, .skip-link:focus и @media print со снятием .reveal и скрытием шапки/навигации/кнопок", () => {
+    expect(html).toMatch(/\.sr-only \{[^}]*position: absolute !important;/);
+    expect(html).toMatch(/\.skip-link \{[^}]*position: fixed;[^}]*top: -80px;/);
+    expect(html).toMatch(/\.skip-link:focus \{ top: 10px;/);
+    expect(html).toMatch(/@media print \{[\s\S]*?\.reveal \{ opacity: 1 !important; transform: none !important; \}/);
+    expect(html).toMatch(/@media print \{[\s\S]*?\.bar, nav, \.sections, \.dateline, \.skip-link, \.noscript[^{]*button[^{]*\{ display: none !important; \}/);
+  });
+
+  it("skip-link — первый фокусируемый элемент, виден на :focus, h1 скрыт визуально, Enter ведёт к #tab-reg", async () => {
+    const browser = await chromium.launch({ headless: true });
+    const page = await browser.newPage({ viewport: { width: 1440, height: 700 }, reducedMotion: "reduce" });
+    try {
+      await page.setContent(html);
+      await page.keyboard.press("Tab");
+      const first = await page.evaluate(() => {
+        const el = document.activeElement as HTMLElement | null;
+        const r = el ? el.getBoundingClientRect() : null;
+        return {
+          cls: el?.className || "",
+          text: el?.textContent || "",
+          href: el?.getAttribute("href") || "",
+          top: r ? r.top : -1,
+          height: r ? r.height : 0
+        };
+      });
+      expect(first).toMatchObject({ cls: "skip-link", text: "Перейти к содержимому", href: "#tab-reg" });
+      expect(first.top).toBeGreaterThanOrEqual(0);
+      expect(first.height).toBeGreaterThan(0);
+      // Вне фокуса ссылка скрыта за верхней границей экрана.
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      expect(await page.evaluate(() => document.querySelector(".skip-link")!.getBoundingClientRect().bottom)).toBeLessThanOrEqual(0);
+      // h1 скрыт визуально (sr-only), но остаётся в DOM.
+      const h1 = await page.evaluate(() => {
+        const el = document.querySelector("h1")!;
+        const r = el.getBoundingClientRect();
+        return { text: el.textContent, width: r.width, height: r.height };
+      });
+      expect(h1.text).toBe("Реестр ОП");
+      expect(h1.width).toBeLessThanOrEqual(1);
+      expect(h1.height).toBeLessThanOrEqual(1);
+      // Enter на ссылке переводит фокус на содержимое #tab-reg.
+      await page.locator(".skip-link").focus();
+      await page.keyboard.press("Enter");
+      expect(await page.evaluate(() => ({ hash: location.hash, id: document.activeElement?.id }))).toEqual({ hash: "#tab-reg", id: "tab-reg" });
+    } finally {
+      await page.close();
+      await browser.close();
+    }
+  }, 25_000);
+});

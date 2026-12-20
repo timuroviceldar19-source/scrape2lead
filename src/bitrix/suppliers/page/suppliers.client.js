@@ -41,6 +41,7 @@
     sortSelect: document.getElementById("sortSelect"),
     categoryPills: document.getElementById("categoryPills"),
     resultsCount: document.getElementById("resultsCount"),
+    noQtyResults: document.getElementById("noQtyResults"),
     ratePill: document.getElementById("ratePill"),
     offersBody: document.getElementById("offersBody"),
     moreRow: document.getElementById("moreRow"),
@@ -81,6 +82,27 @@
     return Math.ceil(raw / 100) * 100;
   }
 
+  // Поставщик указал «в наличии», но не дал числового остатка (stockQty == null).
+  function hasUnknownQty(offer) {
+    return offer.stockQty == null;
+  }
+
+  function stockText(offer) {
+    return hasUnknownQty(offer) ? "кол-во не указано" : offer.stockLabel;
+  }
+
+  function updateNoQtyNotes() {
+    const totalUnknown = state.offers.filter(hasUnknownQty).length;
+    const filteredUnknown = state.filtered.filter(hasUnknownQty).length;
+    const heroEl = document.getElementById("heroNoQty");
+    if (heroEl) {
+      heroEl.textContent = totalUnknown > 0 ? `кол-во не указано у ${totalUnknown.toLocaleString("ru-RU")}` : "";
+    }
+    if (els.noQtyResults) {
+      els.noQtyResults.textContent = filteredUnknown > 0 ? `кол-во не указано у ${filteredUnknown.toLocaleString("ru-RU")}` : "";
+    }
+  }
+
   function showStatus(kind, html) {
     els.kpStatus.className = `kp-status ${kind}`;
     els.kpStatus.innerHTML = html;
@@ -98,7 +120,7 @@
     els.ratePill.textContent = `Курс USD: ${META.usdKztRate || 500} ₸`;
 
     els.heroStats.innerHTML = `
-      <div class="stat-chip"><span class="label">Позиций в наличии</span><span class="stat-val">${(META.totalOffers || 0).toLocaleString("ru-RU")}</span></div>
+      <div class="stat-chip"><span class="label">Позиций в наличии</span><span class="stat-val">${(META.totalOffers || 0).toLocaleString("ru-RU")}</span><span class="stat-note" id="heroNoQty"></span></div>
       <div class="stat-chip"><span class="label">Поставщиков</span><span class="stat-val">${okFeeds}</span></div>
     `;
 
@@ -183,6 +205,7 @@
     }
 
     state.filtered = list;
+    updateNoQtyNotes();
     renderTable();
   }
 
@@ -211,6 +234,7 @@
       const metaParts = [];
       if (o.sku) metaParts.push(`Арт: ${esc(o.sku)}`);
       if (o.warranty && o.warranty !== "0") metaParts.push(`Гарантия: ${esc(o.warranty)}`);
+      const unknownQty = hasUnknownQty(o);
       return `
         <tr>
           <td>
@@ -219,7 +243,7 @@
           </td>
           <td><span class="cat-tag">${esc(CAT_LABEL[o.category] || o.category)}</span></td>
           <td><span class="sup-tag">${esc(o.supplier)}</span></td>
-          <td class="num-col"><span class="stock-pill">${esc(o.stockLabel)}</span></td>
+          <td class="num-col"><span class="stock-pill${unknownQty ? " unknown" : ""}">${esc(stockText(o))}</span></td>
           <td class="num-col"><span class="price-main">${fmtKzt(o.priceKzt)}</span>${usdNote}</td>
           <td class="act-col"><button type="button" class="${btnCls}" data-add="${esc(o.id)}">${btnLabel}</button></td>
         </tr>
@@ -246,7 +270,7 @@
       els.kpItems.innerHTML = `
         <div class="kp-empty">
           <p>Нажмите <b>+ В КП</b> напротив нужных позиций слева.</p>
-          <p class="muted">Цена продажи рассчитается автоматически — вы сможете поправить её вручную перед отправкой в Bitrix24.</p>
+          <p class="muted">Цена продажи = закупка + наценка (НДС 16% не добавляется — уточнить). Цену можно поправить вручную перед отправкой в Bitrix24.</p>
         </div>
       `;
       els.kpSummary.hidden = true;
@@ -258,7 +282,7 @@
         <div class="kp-item-top">
           <div>
             <div class="kp-item-title">${esc(item.offer.name)}</div>
-            <div class="kp-item-sup">${esc(item.offer.supplier)} · Закуп ${fmtKzt(item.offer.priceKzt)} · Ост. ${esc(item.offer.stockLabel)}</div>
+            <div class="kp-item-sup">${esc(item.offer.supplier)} · Закуп ${fmtKzt(item.offer.priceKzt)} · Ост. ${esc(stockText(item.offer))}</div>
           </div>
           <button type="button" class="rm-btn" data-rm="${idx}" title="Убрать" aria-label="Убрать позицию">×</button>
         </div>
@@ -268,7 +292,7 @@
             <input type="number" min="1" step="1" value="${item.quantity}" data-qty="${idx}">
           </label>
           <label class="mini-field">
-            <span>Цена продажи (₸, с НДС)</span>
+            <span>Цена продажи (₸)</span>
             <input type="number" min="1" step="100" value="${item.sellPrice}" data-sell="${idx}">
           </label>
         </div>
@@ -362,7 +386,7 @@
         : "";
       showStatus(
         "ok",
-        `Добавлено <b>${data.addedCount}</b> поз. в сделку #${dealId} (всего в сделке: ${data.totalRows}). НДС 16% включён.${nextHint}`
+        `Добавлено <b>${data.addedCount}</b> поз. в сделку #${dealId} (всего в сделке: ${data.totalRows}). В сделку передана ставка НДС 16% (цена с НДС 16% — уточнить).${nextHint}`
       );
     } catch {
       showStatus("err", "Не удалось связаться с сервером. Используйте кнопку «Скопировать список».");
@@ -377,7 +401,7 @@
       `${i + 1}. ${item.offer.name} — ${item.quantity} шт × ${fmtKzt(item.sellPrice)} = ${fmtKzt(item.sellPrice * item.quantity)} (поставщик: ${item.offer.supplier}, закуп: ${fmtKzt(item.offer.priceKzt)})`
     );
     const total = state.cart.reduce((s, x) => s + x.sellPrice * x.quantity, 0);
-    lines.push(`Итого с НДС 16%: ${fmtKzt(total)}`);
+    lines.push(`Итого (цена с НДС 16% — уточнить): ${fmtKzt(total)}`);
     try {
       await navigator.clipboard.writeText(lines.join("\n"));
       showStatus("info", "Список скопирован в буфер обмена — можно вставить в чат или Excel.");

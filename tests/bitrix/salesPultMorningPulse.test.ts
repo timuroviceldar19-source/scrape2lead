@@ -118,11 +118,11 @@ describe("утренний пульс: тендеры", () => {
       )
     });
     const ip = pulse.items.find((i) => i.key === "tender-today-ip")!;
-    expect(ip).toMatchObject({ severity: "red", area: "tender", finance: false, href: "#radar-ip", amount: 5_000_000 });
+    expect(ip).toMatchObject({ severity: "red", area: "tender", finance: false, href: "#radar-ip?f=today", amount: 5_000_000 });
     expect(ip.value).toBe(`2 лота · ${formatPultMoney(5_000_000)}`);
     expect(ip.detail).toContain("11:30");
     const kt = pulse.items.find((i) => i.key === "tender-today-kt")!;
-    expect(kt).toMatchObject({ severity: "yellow", href: "#radar-kt" });
+    expect(kt).toMatchObject({ severity: "yellow", href: "#radar-kt?f=today" });
     expect(kt.value).toContain("1 лот");
   });
 
@@ -149,9 +149,31 @@ describe("утренний пульс: тендеры", () => {
       ])
     });
     const big = pulse.items.find((i) => i.key === "tender-big-ip")!;
-    expect(big).toMatchObject({ severity: "yellow", amount: PULSE_BIG_LOT_SUM + 80_000_000, href: "#radar-ip" });
+    expect(big).toMatchObject({ severity: "yellow", amount: PULSE_BIG_LOT_SUM + 80_000_000, href: "#radar-ip?f=48h" });
     expect(big.value).toContain("2 лота");
-    expect(pulse.items.find((i) => i.key === "tender-today-ip")!.amount).toBe(60_000_000);
+    const todayIp = pulse.items.find((i) => i.key === "tender-today-ip")!;
+    expect(todayIp.amount).toBe(60_000_000);
+    expect(todayIp.href).toBe("#radar-ip?f=today");
+    expect(todayIp.href).not.toBe(big.href);
+  });
+
+  it("пункты пульса не делят одну ссылку: у «сегодня» и «за 48 ч» свои фильтры, прочие ссылки прежние", () => {
+    const pulse = buildMorningPulse({
+      asOfDate: AS_OF, nowIso: NOW,
+      radar: radar(
+        [card("1", { sum: 2_000_000 }), card("2", { endAt: "2026-11-18 18:00", isToday: false, sum: PULSE_BIG_LOT_SUM })],
+        [card("3", { sum: 5_000_000 }), card("4", { endAt: "2026-11-18 18:00", isToday: false, sum: PULSE_BIG_LOT_SUM })]
+      ),
+      outcomeMismatchesCount: 1
+    });
+    const byKey = new Map(pulse.items.map((i) => [i.key, i]));
+    expect(byKey.get("tender-today-ip")!.href).toBe("#radar-ip?f=today");
+    expect(byKey.get("tender-big-ip")!.href).toBe("#radar-ip?f=48h");
+    expect(byKey.get("tender-today-kt")!.href).toBe("#radar-kt?f=today");
+    expect(byKey.get("tender-big-kt")!.href).toBe("#radar-kt?f=48h");
+    expect(byKey.get("crm-errors")!.href).toBe("#signals");
+    const hrefs = pulse.items.map((i) => i.href);
+    expect(new Set(hrefs).size).toBe(hrefs.length);
   });
 
   it("радар не загрузился или его нет — пояснение в missing", () => {
