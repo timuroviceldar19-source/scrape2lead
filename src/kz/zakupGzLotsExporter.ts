@@ -16,13 +16,11 @@ import {
 } from "./goszakupLotsNstruExporter.js";
 import { GzCollectionState, isTransientNetworkError } from "./gzCollection.js";
 import { zakupListAll, type ZakupApiOptions } from "./zakupPublicApi.js";
+import { zakupAnnouncementUrl, zakupLotSearchUrl, zakupOrganizationUrl } from "./zakupLinks.js";
 
 const DEFAULT_YEAR = 2026;
 const DEFAULT_OUT_PATH = "exports/gz-lots-latest.xlsx";
 const GZ_SYSTEM_ID = 1;
-const ZAKUP_LOT_BASE_URL = "https://zakup.gov.kz/lots";
-const ZAKUP_ANNOUNCE_BASE_URL = "https://zakup.gov.kz/announcements";
-const ZAKUP_ORG_BASE_URL = "https://zakup.gov.kz/organizations";
 
 /** Статусы лотов, считающиеся открытыми по умолчанию (если не заданы в конфиге). */
 const DEFAULT_OPEN_STATUSES = [
@@ -91,12 +89,16 @@ function mapZakupLotToRow(item: ZakupLotListItem, query: string): GoszakupLotsNs
   const announceUrl = announceExt
     ? `https://procurement.gov.kz/ru/announce/index/${announceExt}`
     : item.announcement_id
-      ? `${ZAKUP_ANNOUNCE_BASE_URL}/${item.announcement_id}`
+      ? zakupAnnouncementUrl(item.announcement_id)
       : "";
   const lotUrl = announceExt && lotExt
     ? `https://procurement.gov.kz/ru/subpriceoffer/index/${announceExt}/${lotExt}`
-    : `${ZAKUP_LOT_BASE_URL}/${item.id}`;
-  const customerUrl = cust?.id ? `${ZAKUP_ORG_BASE_URL}/${cust.id}` : "";
+    : item.announcement_id
+      ? zakupAnnouncementUrl(item.announcement_id, item.id)
+      : lotNumber
+        ? zakupLotSearchUrl(lotNumber)
+        : "";
+  const customerUrl = cust?.id ? zakupOrganizationUrl(cust.id) : "";
 
   return {
     nstru_code: query,

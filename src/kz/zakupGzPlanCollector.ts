@@ -28,6 +28,7 @@ import {
   ZakupRecordNotFoundError,
   type ZakupApiOptions
 } from "./zakupPublicApi.js";
+import { zakupOrganizationUrl, zakupPlanItemUrl } from "./zakupLinks.js";
 
 export const ZAKUP_PLAN_PAGE_URL = "https://zakup.gov.kz/plan-items";
 const GZ_SYSTEM_ID = "1";
@@ -128,7 +129,7 @@ export async function collectGzPlansFromZakup(options: ZakupGzPlanCollectOptions
     console.log(`zakup plan search: keyword="${keyword}" rows=${rows.length} points=${kept}`);
   }
 
-  const listItems: Array<GoszakupPlanListItem & { zakupId: number; organizationId: number | null }> = [];
+  const listItems: Array<GoszakupPlanListItem & { zakupIds: number[]; organizationId: number | null }> = [];
   let conflicting = 0;
   for (const [externalId, point] of points) {
     const records = [...point.rows.values()];
@@ -137,8 +138,13 @@ export async function collectGzPlansFromZakup(options: ZakupGzPlanCollectOptions
       if (records.some((row) => matchesPlanStatus(row.status_name ?? null, allowedStatusNames))) conflicting++;
       continue;
     }
-    const row = records.sort((a, b) => b.id - a.id)[0];
-    listItems.push({ ...toListItem(externalId, row, point.keyword, year), zakupId: row.id, organizationId: row.organization_id ?? null });
+    const sorted = records.sort((a, b) => b.id - a.id);
+    const row = sorted[0];
+    listItems.push({
+      ...toListItem(externalId, row, point.keyword, year),
+      zakupIds: sorted.map((r) => r.id),
+      organizationId: row.organization_id ?? null
+    });
   }
   if (conflicting > 0) console.log(`zakup plan search: dropped ${conflicting} points with conflicting zakup statuses`);
 
@@ -152,8 +158,9 @@ export async function collectGzPlansFromZakup(options: ZakupGzPlanCollectOptions
   const detailSkips: GzSkippedQuery[] = [];
   const stats = { cacheHit: 0, cacheMiss: detailItems.length, fetched: 0, fetchFailed: 0 };
   let superseded = 0;
-  const collected = await mapWithConcurrency(detailItems, DETAIL_CONCURRENCY, async ({ zakupId, organizationId, ...item }): Promise<CollectedItem | null> => {
-    let detail: ZakupPlanDetail;
+  const collected = await mapWithConcurrency(detailItems, DETAIL_CONCURRENCY, async ({ zakupIds, organizationId, ...item }): Promise<CollectedItem | null> => {
+    let detail: ZakupPlanDetail | null = null;
+    let resolvedZakupId: number | null = null;
     try {
       // Поиск по номеру пункта возвращает и его более поздние версии: старая версия остаётся «Утвержден»,
       // но сделку по ней заводить или править нельзя (18.11.2026: 80758527 → 88607772).
@@ -161,13 +168,23 @@ export async function collectGzPlansFromZakup(options: ZakupGzPlanCollectOptions
         superseded++;
         return null;
       }
-      detail = await zakupGet<ZakupPlanDetail>(`/public/plan-items/${zakupId}/`, {}, api);
-    } catch (error) {
-      stats.fetchFailed++;
-      if (error instanceof ZakupRecordNotFoundError) {
+      for (const candidateId of zakupIds) {
+        try {
+          detail = await zakupGet<ZakupPlanDetail>(`/public/plan-items/${candidateId}/`, {}, api);
+          resolvedZakupId = candidateId;
+          break;
+        } catch (candidateError) {
+          if (candidateError instanceof ZakupRecordNotFoundError) continue;
+          throw candidateError;
+        }
+      }
+      if (!detail || resolvedZakupId === null) {
+        stats.fetchFailed++;
         console.warn(`zakup plan: point ${item.plan_point_id} disappeared from zakup, skipped`);
         return null;
       }
+    } catch (error) {
+      stats.fetchFailed++;
       if (!collection) throw error;
       detailSkips.push({ ...queryContext(item.keyword), failedPage: null, totalPages: null, keptRows: 0, attempts,
         reason: `detail: ${collectionErrorMessage(error)}`, planPointIds: [item.plan_point_id] });
@@ -181,7 +198,12 @@ export async function collectGzPlansFromZakup(options: ZakupGzPlanCollectOptions
     }
     stats.fetched++;
     const unit = text(detail.measure?.name_ru) ?? text(detail.measure?.name);
-    return { ...item, unit: unit ?? item.unit, detail: toPlanDetail(item.plan_point_id, bin, detail) };
+    return {
+      ...item,
+      detail_url: zakupPlanItemUrl(resolvedZakupId),
+      unit: unit ?? item.unit,
+      detail: toPlanDetail(item.plan_point_id, bin, detail)
+    };
   });
 
   if (superseded > 0) console.log(`zakup plan search: dropped ${superseded} points that already have a later version`);
@@ -221,7 +243,9 @@ function toListItem(externalId: string, row: ZakupPlanListRow, keyword: string, 
     // zakup не отдаёт номер исходного пункта у изменённых пунктов, см. комментарий в начале файла.
     plan_list_number: externalId,
     customer_name: text(row.organization_name),
-    customer_url: null,
+    customer_url: row.organization_id != null && Number.isSafeInteger(row.organization_id)
+      ? zakupOrganizationUrl(row.organization_id)
+      : null,
     item_name: text(row.enstru?.name_ru),
     method: text(row.purchase_method_name),
     unit: null,

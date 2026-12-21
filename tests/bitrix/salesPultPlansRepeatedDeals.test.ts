@@ -116,3 +116,14 @@ it("ссылка на план со старого домена портала �
   const fresh = normalizePlanDeal(raw(2, { UF_CRM_PLAN_LINK: "https://procurement.gov.kz/ru/registry/show_plan/1/2" }), options)!;
   expect(fresh.planUrl).toBe("https://procurement.gov.kz/ru/registry/show_plan/1/2");
 });
+
+it("битый маршрут zakup.gov.kz/ru/plans/view/:id нормализуется в живой поиск по номеру пункта", () => {
+  const broken = normalizePlanDeal(
+    raw(3, {
+      UF_CRM_PLAN_ID: "89414433",
+      UF_CRM_PLAN_LINK: "https://zakup.gov.kz/ru/plans/view/320159285"
+    }),
+    options
+  )!;
+  expect(broken.planUrl).toBe("https://zakup.gov.kz/home/plan-items?q=89414433&system_id__in=1");
+});

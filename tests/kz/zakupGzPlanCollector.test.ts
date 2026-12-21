@@ -115,6 +115,27 @@ describe("collectGzPlansFromZakup", () => {
     expect(result.items[0].planned_month).toBe("Март 2027");
   });
 
+  it("falls back to secondary live zakup record ID when top ID returns 404 and sets valid pipp customer_url", async () => {
+    const { fetchFn } = fakeZakup({
+      lists: {
+        "Ноутбук": [
+          listRow(320159285, "89414433", { month_id: 12, month_name: "Декабрь", organization_id: 554741 }),
+          listRow(320159283, "89414433", { month_id: 12, month_name: "Декабрь", organization_id: 554741 })
+        ]
+      },
+      details: {
+        320159283: detail(320159283, 89414433)
+      }
+    });
+    const result = await collectGzPlansFromZakup({
+      keywords: ["Ноутбук"], year: 2026, months: [12],
+      statuses: ["Утвержден"], zakup: zakup(fetchFn)
+    });
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0].detail_url).toBe("https://zakup.gov.kz/plan-items/320159283");
+    expect(result.items[0].customer_url).toBe("https://zakup.gov.kz/registry/pipp/554741");
+  });
+
   it("keeps only the configured statuses and drops points whose zakup records disagree", async () => {
     const { fetchFn } = fakeZakup({
       lists: {

@@ -42,4 +42,27 @@ $ErrorActionPreference = 'Stop'
 $endStamp = (Get-Date).ToString('o')
 $status = if ($code -eq 0) { 'ok' } else { 'failed' }
 Add-Content -LiteralPath $log -Value "$endStamp scheduler plan-lot-link status=$status exit=$code recentDays=$RecentDays" -Encoding utf8
-exit $code
+
+# Self-heal newly rotated or malformed zakup.gov.kz URLs on recent deals (last 45 days).
+$repairReport = Join-Path $root 'runs\zakup-link-repair-last-report.json'
+$repairDays = [Math]::Max($RecentDays, 45)
+$repairArgs = @(
+  'run', 'bitrix:repair-zakup-links', '--',
+  $(if ($DryRun) { '--dry-run' } else { '--execute' }),
+  '--only-recent-days', "$repairDays",
+  '--report', $repairReport
+)
+$repairStart = (Get-Date).ToString('o')
+Add-Content -LiteralPath $log -Value "$repairStart scheduler zakup-link-repair start mode=$(if ($DryRun) { 'dry-run' } else { 'execute' }) recentDays=$repairDays" -Encoding utf8
+$ErrorActionPreference = 'Continue'
+& npm.cmd @repairArgs 2>&1 |
+  ForEach-Object { if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.Exception.Message } else { $_ } } |
+  Out-File -LiteralPath $log -Append -Encoding utf8
+$repairCode = $LASTEXITCODE
+$ErrorActionPreference = 'Stop'
+$repairEnd = (Get-Date).ToString('o')
+$repairStatus = if ($repairCode -eq 0) { 'ok' } else { 'failed' }
+Add-Content -LiteralPath $log -Value "$repairEnd scheduler zakup-link-repair status=$repairStatus exit=$repairCode recentDays=$repairDays" -Encoding utf8
+
+if ($code -ne 0) { exit $code }
+exit $repairCode

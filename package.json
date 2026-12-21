@@ -55,6 +55,7 @@
     "bitrix:ensure-plan-lot-fields": "tsx scripts/bitrix-ensure-plan-lot-fields.mts",
     "bitrix:link-gz-plan-lots": "tsx scripts/bitrix-link-gz-plan-lots.mts",
     "bitrix:backfill-gz-plan-year": "tsx scripts/bitrix-backfill-gz-plan-year.mts",
+    "bitrix:repair-zakup-links": "tsx scripts/bitrix-repair-zakup-links.mts",
     "kz:bitrix-push-gz-deals": "tsx scripts/bitrix-push-gz-deals.mts",
     "kz:bitrix-push-gz-lots": "tsx scripts/bitrix-push-gz-lots.mts",
     "kz:check-gz-deals-published": "tsx scripts/check-gz-deals-published.mts",

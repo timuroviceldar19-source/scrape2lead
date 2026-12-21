@@ -116,6 +116,56 @@ describe("exportZakupLotsByNstru", () => {
     expect(ws.rowCount).toBe(2);
     expect(String(ws.getRow(2).getCell(3).value)).toBe("89500001-ЗЦП1");
     expect(String(ws.getRow(2).getCell(5).value)).toBe("18090001-1");
+    // Customer URL must point to valid zakup.gov.kz /registry/pipp/:id (not broken /organizations/:id).
+    const customerCell = ws.getRow(2).getCell(14).value as { hyperlink?: string; text?: string } | string;
+    const customerUrl = typeof customerCell === "object" && customerCell ? customerCell.hyperlink ?? customerCell.text : String(customerCell);
+    expect(customerUrl).toBe("https://zakup.gov.kz/registry/pipp/100");
+  });
+
+  it("uses valid zakup.gov.kz announcement and lot search fallbacks when external IDs are missing", async () => {
+    const mockFetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          count: 1,
+          next: null,
+          previous: null,
+          results: [
+            {
+              id: 62226382,
+              announcement_id: 41862539,
+              announcement_number: "18106133-1",
+              lot_number: "88362802-ЗЖ2",
+              name_ru: "Ноутбук",
+              total_price: 2_500_000,
+              status_name: "Опубликован",
+              system: { id: 1 },
+              customers: [{ id: 554741, name_ru: "РГУ ДУИС" }]
+            }
+          ]
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    );
+    const outPath = path.join(makeTmpDir(), "lots-fallback.xlsx");
+    await exportZakupLotsByNstru({
+      nstruCodes: ["262011.100.000004"],
+      year: 2026,
+      statuses: ["Опубликован"],
+      minAmount: 500_000,
+      outPath,
+      pauseMs: 0,
+      zakup: { fetchFn: mockFetch as unknown as typeof fetch, pauseMs: 0 }
+    });
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.readFile(outPath);
+    const ws = wb.worksheets[0]!;
+    const cellHref = (col: number) => {
+      const v = ws.getRow(2).getCell(col).value as { hyperlink?: string; text?: string } | string;
+      return typeof v === "object" && v ? v.hyperlink ?? v.text : String(v);
+    };
+    expect(cellHref(12)).toBe("https://zakup.gov.kz/announcement/41862539#lot-62226382");
+    expect(cellHref(13)).toBe("https://zakup.gov.kz/announcement/41862539");
+    expect(cellHref(14)).toBe("https://zakup.gov.kz/registry/pipp/554741");
   });
 });
 

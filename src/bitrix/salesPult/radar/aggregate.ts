@@ -9,7 +9,7 @@ import type {
 export type { RadarCard, RadarColumnKey, RadarGroupView, RadarKpis, RadarPlanOrigin, RadarView };
 import type { NormalizedPlanDeal } from "../plans/types.js";
 import { loadMarketConfig } from "../../../kz/market/config.js";
-import { toCurrentPortalUrl } from "../../../kz/goszakupOrigin.js";
+import { normalizeZakupPortalUrl, type NormalizePortalUrlOptions } from "../../../kz/zakupLinks.js";
 import { isPlaceholderWindow } from "../../gzLotDates.js";
 import {
   extractLotPlanPrefix,
@@ -99,11 +99,11 @@ function parseNumber(value: unknown): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-function httpsUrl(url: string | null | undefined): string {
+function httpsUrl(url: string | null | undefined, options?: NormalizePortalUrlOptions): string {
   if (!url) return "";
   try {
-    // Старые комментарии ссылаются на goszakup.gov.kz: домен не открывается, показываем новый.
-    const u = new URL(toCurrentPortalUrl(url));
+    // Старые комментарии ссылаются на goszakup.gov.kz, а часть карточек — на битые пути zakup.gov.kz.
+    const u = new URL(normalizeZakupPortalUrl(url, options));
     return u.protocol === "https:" || u.protocol === "http:" ? u.href : "";
   } catch {
     return "";
@@ -156,7 +156,7 @@ export function extractRadarLotMetadata(raw: RadarRawDeal): RadarLotMetadata {
   const isConsolidated = isConsolidatedLotNumber(lotNumber);
   const planNumber = extractLotPlanPrefix(lotNumber) || (isConsolidated ? "" : cleanText(raw.UF_CRM_PLAN_ID));
   const status = cleanText(raw.UF_CRM_6627AEBD85B4D) || /Статус:\s*([^\n\r]+)/i.exec(comments)?.[1]?.trim() || "Опубликован";
-  const lotUrl = httpsUrl(/Лот:\s*(https?:\/\/[^\s\n\r]+)/i.exec(comments)?.[1]);
+  const lotUrl = httpsUrl(/Лот:\s*(https?:\/\/[^\s\n\r]+)/i.exec(comments)?.[1], { lotNumber });
   const windowMatch = /Приём заявок:\s*(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?|-)\s*—\s*(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?|-)/i.exec(comments);
   let startAt: string | null = null;
   let endAt: string | null = null;
@@ -332,7 +332,7 @@ export function parseRadarPlanDeal(plan: NormalizedPlanDeal, options: ParseRadar
     sourceType: "plan",
     planNumber: plan.planNumber,
     lotUrl: "",
-    announceUrl: httpsUrl(plan.planUrl),
+    announceUrl: httpsUrl(plan.planUrl, { planNumber: plan.planNumber }),
     title: plan.itemName,
     itemName: plan.itemName,
     qty: plan.qty,
