@@ -369,6 +369,8 @@ describe("Wave 1 Browser UI: Radar & Plans", () => {
         expect(await searchInput.inputValue()).toBe("xZb");
 
         // Changing global "Я — …" (#meSelect) updates Radar manager filter and counters dynamically
+        // (сначала очищаем поиск: в режиме поиска KPI считаются по найденным карточкам).
+        await searchInput.fill("");
         await page.locator("#meSelect").selectOption("t");
         expect(await todayCounter.innerText()).toContain("0");
         expect(await h48Counter.innerText()).toContain("1");

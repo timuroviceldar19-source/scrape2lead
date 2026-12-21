@@ -424,6 +424,91 @@
   font: 400 13px var(--mono);
 }
 
+/* Честные оговорки к данным: повторные итоги, прошлый год, база ROS, сверка консолидации */
+.fr-base {
+  display: block;
+  margin-top: 4px;
+  font: 400 11px/1.45 var(--mono);
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+.fr-disclosure {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  background: var(--warn-t);
+  border: 1px solid var(--warn-ink);
+  border-left: 3px solid var(--warn-ink);
+  border-radius: 10px;
+  color: var(--ink-2);
+  font: 400 12.5px/1.55 var(--display);
+  overflow-wrap: anywhere;
+}
+.fr-disclosure p { margin: 0 0 6px; }
+.fr-disclosure p:last-child { margin-bottom: 0; }
+.fr-disclosure b { color: var(--ink); font-weight: 600; }
+.fr-disclosure-sub {
+  font: 400 11.5px/1.5 var(--mono);
+  color: var(--ink-3);
+}
+.fr-table tbody tr.fr-dup-note td,
+.fr-table tbody tr.fr-dup-note td:first-child,
+.fr-table tbody tr.fr-prior-sep td,
+.fr-table tbody tr.fr-prior-sep td:first-child {
+  position: static;
+  left: auto;
+  z-index: auto;
+  max-width: none;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font: 400 12px/1.5 var(--display);
+  color: var(--ink-2);
+}
+.fr-table tbody tr.fr-dup-note td,
+.fr-table tbody tr.fr-dup-note td:first-child {
+  background: var(--warn-t);
+  border-bottom: 1px solid #fde68a;
+  padding: 8px 14px 10px;
+}
+.fr-table tbody tr.fr-dup-note td b { color: var(--ink); font-weight: 600; }
+.fr-dup-toggle {
+  margin-top: 6px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: normal;
+  text-align: left;
+}
+.fr-table tbody tr.fr-prior-sep td,
+.fr-table tbody tr.fr-prior-sep td:first-child {
+  background: var(--paper);
+  border-top: 1px solid var(--rule-2);
+  border-bottom: 1px solid var(--rule-2);
+  padding: 8px 14px;
+  font: 500 12px/1.45 var(--display);
+  color: var(--ink-2);
+}
+.fr-table tbody tr.fr-prior-sep td b { color: var(--ink); font-weight: 600; }
+.fr-prior-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  min-width: 0;
+}
+.fr-year-badge {
+  display: inline-block;
+  max-width: 100%;
+  padding: 2px 7px;
+  border: 1px solid var(--rule-2);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink-2);
+  font: 400 11px/1.4 var(--mono);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 900px) {
   .fr-table thead { position: static; }
   .fr-table thead th,
@@ -489,7 +574,7 @@
 
 @media print {
   .reveal { opacity: 1 !important; transform: none !important; }
-  .topbar, .bar, .tabs, .tv-btn, nav, .sections, .dateline, .account-bar, .skip-link, .noscript,
+  .topbar, .bar, .tabs, nav, .sections, .dateline, .account-bar, .skip-link, .noscript,
   .fr-report-tabs, .fr-companies, .fr-toolbar, .fr-bd-bar, .fr-bd-more, .chips, .btn { display: none !important; }
   .fr-table-wrap { overflow: visible !important; box-shadow: none; }
   .fr-table thead th, .fr-table thead th:first-child { position: static !important; box-shadow: none; }

@@ -69,17 +69,16 @@ describe('Д7: «Я — …» на «Сегодня»',()=>{
       }finally{await page.close();}
     },20000);
   }
-  it('shows the whole team in TV and ignores an unknown saved person',async()=>{
+  it('keeps the selected person after key T (TV removed) and ignores an unknown saved person',async()=>{
     const url=pageFile();
     const page=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce'});
     try{
       await page.goto(url);
       await page.locator('#meSelect').selectOption('s');
+      expect(await names(page)).toEqual(['Алия Тестовая']);
       await page.keyboard.press('t');
-      expect(await page.locator('#meSelect').isVisible()).toBe(false);
-      expect(await page.locator('#sales .trow.body').count()).toBe(2);
-      expect(await page.locator('#sales .team-all').count()).toBe(0);
-      await page.keyboard.press('t');
+      expect(await page.locator('#tvBtn, #scenes, .tv-cycle').count()).toBe(0);
+      expect(await page.locator('#meSelect').isVisible()).toBe(true);
       expect(await names(page)).toEqual(['Алия Тестовая']);
       await page.evaluate(()=>localStorage.setItem('pult-me','nobody'));
       await page.reload();

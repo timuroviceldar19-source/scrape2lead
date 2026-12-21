@@ -44,9 +44,9 @@ describe("«Конкуренты»: блок «Потери по причина�
         const pane = page.locator("#tab-competitors-ip");
         expect(await pane.getAttribute("class")).toContain("on");
 
-        // Первый блок вкладки — потери, нумерация сдвинута
+        // W2-I: «Конкуренты» сжаты до 3 плотных блоков; первый — потери по причинам
         const idx = await pane.locator(".block-head .idx").allInnerTexts();
-        expect(idx).toEqual(["01", "02", "03", "04", "05", "06", "07"]);
+        expect(idx).toEqual(["01", "02", "03"]);
         const block = pane.locator("section.comp-losses");
         expect(await block.count()).toBe(1);
         expect(await pane.locator("section.block").first().evaluate((el) => el.classList.contains("comp-losses"))).toBe(true);
@@ -84,15 +84,6 @@ describe("«Конкуренты»: блок «Потери по причина�
         await page.keyboard.press(" ");
         expect(await opened.evaluate((el) => (el as HTMLDetailsElement).open)).toBe(false);
 
-        // «Наши отклонения» свёрнуты по умолчанию, открываются с клавиатуры
-        const rejDetails = pane.locator("details.comp-rej-d");
-        expect(await rejDetails.evaluate((el) => (el as HTMLDetailsElement).open)).toBe(false);
-        expect(await pane.locator(".comp-rej .comp-rej-row").first().isVisible()).toBe(false);
-        await rejDetails.locator("summary").focus();
-        await page.keyboard.press("Enter");
-        expect(await rejDetails.evaluate((el) => (el as HTMLDetailsElement).open)).toBe(true);
-        expect(await pane.locator(".comp-rej .comp-rej-row").first().isVisible()).toBe(true);
-
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
         // Выбранный месяц: октябрь — свои причины и проигрыши
@@ -129,7 +120,7 @@ describe("«Конкуренты»: блок «Потери по причина�
       const pane = page.locator("#tab-competitors-ip");
       expect(await pane.locator("section.comp-losses").count()).toBe(0);
       expect((await pane.locator(".block-head .idx").allInnerTexts())[0]).toBe("01");
-      expect(plain(await pane.locator("section.block").first().innerText())).toContain("Итоги");
+      expect(plain(await pane.locator("section.block").first().innerText())).toContain("Кто забирает лоты");
       expect(errors).toEqual([]);
     } finally {
       await page.close();

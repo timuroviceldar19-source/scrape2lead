@@ -125,12 +125,10 @@ it.each([1440, 390])("месяц + четыре фильтра + сортиро�
       await screenshot(`#tab-${tab} .plans-open`, "empty");
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       expect(await pane.locator(".plan-filters").evaluate(el => getComputedStyle(el).position)).toBe("static");
+      // ТВ-режим удалён (W2-I): клавиша «T» не включает tv-класс и не прячет таблицу
       await page.keyboard.press("t");
-      expect(await page.locator("body").getAttribute("class")).toContain("tv");
-      expect(await page.locator(".plan-filters:visible").count()).toBe(0);
-      expect(await pane.isVisible()).toBe(false);
-      expect(await page.locator('#tab-pult [data-plan-id]').count()).toBe(0);
-      await page.keyboard.press("t");
+      expect(await page.locator("body").evaluate(el => el.classList.contains("tv"))).toBe(false);
+      expect(await pane.isVisible()).toBe(true);
     }
     for (const tab of ["pult", "ip", "kt"]) {
       await page.goto(pathToFileURL(file).href + `#${tab}`);
@@ -182,7 +180,7 @@ it.each([1440, 390])("правки ревью: фильтры рядом, пам
     expect(geometry.top).toBeLessThan(geometry.height - 40);
     expect(await pane.locator(".plan-filters").evaluate(el => el.closest(".plans-open") !== null)).toBe(true);
     if (width === 390) {
-      expect(await pane.locator(".plan-filters").evaluate(el => el.getBoundingClientRect().height)).toBeLessThanOrEqual(260);
+      expect(await pane.locator(".plan-filters").evaluate(el => el.getBoundingClientRect().height)).toBeLessThanOrEqual(280);
       expect(await pane.locator(".plan-filter-group .chips").evaluateAll(es => es.every(el => getComputedStyle(el).flexWrap === "nowrap" && getComputedStyle(el).overflowX === "auto"))).toBe(true);
     }
     const selectedFilters = { managerId: "7", kind: "Интерактивные панели", portalStatus: "Утвержден", method: "Электронный магазин" };

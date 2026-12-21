@@ -38,6 +38,99 @@
   const MONTHS_GEN = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
   const MONTHS = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
   const MONTHS_SHORT = ["Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"];
+
+  /* ================= W2-H: горизонтальная прокрутка ================= */
+  const XS_SELECTOR = [
+    ".table-scroll", ".fin-scroll", ".fr-table-wrap", ".table-wrap", ".comp-chart",
+    ".plans-months-scroll", ".months-scroll", ".chips", ".mlabels",
+    ".plan-quick-filters", ".plan-filter-group .chips", ".radar-filter-group .chips",
+    "[data-xscroll-container]"
+  ].join(", ");
+  const XS_HINT_SELECTOR = ".table-scroll, .fin-scroll, .fr-table-wrap, .table-wrap, .comp-chart";
+  function xscrollLabel(el) {
+    if (el.dataset && el.dataset.xscrollLabel) return el.dataset.xscrollLabel;
+    const labelled = el.closest("[aria-label]");
+    if (labelled && labelled !== el) return labelled.getAttribute("aria-label");
+    const sec = el.closest("section, .block");
+    const h = sec ? sec.querySelector("h2, h3, .block-head") : null;
+    if (h) {
+      const t = (h.textContent || "").replace(/\s+/g, " ").trim();
+      if (t) return t.slice(0, 80);
+    }
+    return "Прокручиваемая область";
+  }
+  function syncXScrollState(el) {
+    const over = el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 2;
+    const atEnd = !over || el.scrollLeft + el.clientWidth >= el.scrollWidth - 2;
+    el.classList.toggle("at-end", atEnd);
+    el.dataset.xscrollOver = over ? "1" : "0";
+  }
+  function enhanceXScroll(root) {
+    const scope = root && root.querySelectorAll ? root : document;
+    const all = [];
+    if (scope !== document && scope.matches && scope.matches(XS_SELECTOR)) all.push(scope);
+    scope.querySelectorAll(XS_SELECTOR).forEach((el) => all.push(el));
+    all.forEach((el) => {
+      if (el.classList.contains("sections") || el.classList.contains("periods") || el.classList.contains("skip-link")) return;
+      if (el.closest(".dateline, dialog, .sr-only, [hidden]")) return;
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden") return;
+      const scrollable = cs.overflowX === "auto" || cs.overflowX === "scroll";
+      const over = scrollable && el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 2;
+      const hint = el.nextElementSibling && el.nextElementSibling.classList && el.nextElementSibling.classList.contains("xscroll-hint") ? el.nextElementSibling : null;
+      if (!over) {
+        if (el.classList.contains("is-xscroll")) el.classList.remove("is-xscroll", "at-end");
+        el.dataset.xscrollOver = "0";
+        if (el.dataset.xscrollAddedTabindex) { el.removeAttribute("tabindex"); delete el.dataset.xscrollAddedTabindex; }
+        if (el.dataset.xscrollAddedRole) { el.removeAttribute("role"); delete el.dataset.xscrollAddedRole; }
+        if (el.dataset.xscrollAddedLabel) { el.removeAttribute("aria-label"); delete el.dataset.xscrollAddedLabel; }
+        if (hint) hint.remove();
+        return;
+      }
+      el.classList.add("is-xscroll");
+      if (!el.dataset.xscrollBound) {
+        el.dataset.xscrollBound = "1";
+        el.addEventListener("scroll", () => syncXScrollState(el), { passive: true });
+      }
+      const tag = el.tagName ? el.tagName.toLowerCase() : "";
+      const focusable = el.hasAttribute("tabindex") || /^(a|button|input|select|textarea|summary)$/.test(tag);
+      if (!focusable) {
+        el.setAttribute("tabindex", "0");
+        el.dataset.xscrollAddedTabindex = "1";
+      }
+      if (!el.hasAttribute("role")) {
+        el.setAttribute("role", "region");
+        el.dataset.xscrollAddedRole = "1";
+      }
+      if (!el.hasAttribute("aria-label")) {
+        el.setAttribute("aria-label", xscrollLabel(el));
+        el.dataset.xscrollAddedLabel = "1";
+      }
+      syncXScrollState(el);
+      if (el.matches(XS_HINT_SELECTOR) && !el.closest(".dateline, dialog")) {
+        const text = el.matches(".comp-chart") ? "→ график можно прокрутить" : "→ таблицу можно прокрутить";
+        if (!hint) {
+          const p = document.createElement("p");
+          p.className = "xscroll-hint";
+          p.setAttribute("aria-hidden", "true");
+          p.textContent = text;
+          el.insertAdjacentElement("afterend", p);
+        } else if (hint.textContent !== text) {
+          hint.textContent = text;
+        }
+      }
+    });
+  }
+  let xscrollRaf = 0;
+  function scheduleXScroll() {
+    if (xscrollRaf) return;
+    xscrollRaf = requestAnimationFrame(() => {
+      xscrollRaf = 0;
+      enhanceXScroll(document);
+    });
+  }
+  window.__enhanceXScroll = enhanceXScroll;
+  window.__xscrollRescan = () => enhanceXScroll(document);
   const ddmm = (iso) => { if (!iso) return "—"; const parts = String(iso).slice(0, 10).split("-"); return parts.length === 3 ? `${parts[2]}.${parts[1]}` : iso; };
   const formatAlmatyDateTime = (raw) => {
     const s = String(raw == null ? "" : raw).trim();
@@ -71,8 +164,7 @@
 
   /* ================= signals ================= */
   function renderSignals() {
-    const isTv = document.body.classList.contains("tv");
-    const myMgr = me && !isTv ? P.groups.flatMap(g => g.managers).find(m => m.id === me) : null;
+    const myMgr = me ? P.groups.flatMap(g => g.managers).find(m => m.id === me) : null;
 
     const buildMismatchesDetails = (mismatches, extraClass = "") => {
       if (!mismatches || !mismatches.length) return "";
@@ -147,12 +239,6 @@
       <div class="signals">${innerHtml}</div>`;
 
     document.querySelectorAll("#signals .outcome-mismatches").forEach(errors => {
-      errors.querySelector("summary")?.addEventListener("click", e => {
-        if (document.body.classList.contains("tv")) e.preventDefault();
-      });
-      errors.addEventListener("toggle", () => {
-        if (document.body.classList.contains("tv")) errors.open = false;
-      });
       errors.querySelectorAll("button[data-copy-mismatches]").forEach(btn => {
         btn.addEventListener("click", () => {
           const ids = new Set([...errors.querySelectorAll(".mismatch-row")].map(r => r.dataset.id));
@@ -171,7 +257,7 @@
   }
 
   /* ================= утренний пульс ================= */
-  // Пункты собирает pulse.ts при сборке, здесь только рендер. Только текущий месяц; в ТВ скрыт стилями и в сцены не входит.
+  // Пункты собирает pulse.ts при сборке, здесь только рендер. Только текущий месяц.
   const PULSE_SEVERITY = { red: "Срочно", yellow: "Внимание", green: "Спокойно" };
   const pulseHref = (href) => /^(#|\.\/|https:\/\/)/.test(String(href || "")) ? String(href) : "#pult";
   function renderPulse() {
@@ -202,7 +288,7 @@
 
   /* ================= month hero ================= */
   function getUrgentJumpCount() {
-    if (P.closedMonth || document.body.classList.contains("tv")) return 0;
+    if (P.closedMonth) return 0;
     const myMgr = me ? (P.groups || []).flatMap((g) => g.managers || []).find((m) => m.id === me) : null;
     if (myMgr) {
       const myMismatches = (P.outcomeMismatches || []).filter((m) => m.managerId === me);
@@ -285,7 +371,7 @@
     const callsPct = calls.target > 0 ? Math.round((calls.fact / calls.target) * 100) : 0;
 
     let meSummaryHtml = "";
-    if (me && !document.body.classList.contains("tv")) {
+    if (me) {
       const myMgr = P.groups.flatMap(g => g.managers).find(mgr => mgr.id === me);
       if (myMgr) {
         const monthSalesMgr = V.periods.month.sales.managers.find(mgr => mgr.id === me);
@@ -375,7 +461,7 @@
         </div>
       </div>
       ${renderMonthFreshnessHtml(m)}
-      <details class="month-more" ${document.body.classList.contains("tv") || prevMoreOpen ? "open" : ""}>
+      <details class="month-more" ${prevMoreOpen ? "open" : ""}>
       <summary>График и подробности месяца</summary>
       <div class="hero">
         <div>
@@ -417,7 +503,6 @@
     const more = document.querySelector("#month .month-more");
     more.addEventListener("toggle", () => {
       if (more.open) animate(more);
-      if (document.body.classList.contains("tv")) fitTv();
     });
   }
 
@@ -485,7 +570,7 @@
   }
 
   /* ================= «Я — …»: только моя строка и мои задачи ================= */
-  // Выбор хранится в браузере человека. В ТВ всегда показывается вся команда.
+  // Выбор хранится в браузере человека.
   let me = "";
   let showAllTeam = false;
   try { me = localStorage.getItem("pult-me") || ""; } catch (e) {}
@@ -497,7 +582,7 @@
       .sort((a, b) => a.name.localeCompare(b.name, "ru"));
   }
   function myGroup(sp, tp) {
-    if (!me || showAllTeam || document.body.classList.contains("tv")) return "";
+    if (!me || showAllTeam) return "";
     if (sp.managers.some((m) => m.id === me)) return "sales";
     if (tp && tp.managers.some((m) => m.id === me)) return "tenders";
     return "";
@@ -553,7 +638,7 @@
 
   function tenderRow(m) {
     const id = "t-" + m.id;
-    const isSingle = !showAllTeam && me === m.id && !document.body.classList.contains("tv");
+    const isSingle = !showAllTeam && me === m.id;
     return `<div class="trow body tender" role="row" tabindex="0" aria-expanded="${isSingle ? "true" : "false"}" aria-controls="${id}">
         <div class="who"><span class="mono-av">${esc(m.initials)}</span><div><div class="nm">${esc(m.name)}</div><div class="rl">${m.tasksCountText || ""}</div></div></div>
         ${NA_CELL("Дозвонился")}${NA_CELL("КП")}${miniCell("Подписал", m.contracts)}${debtsCell(m.debts)}
@@ -590,7 +675,7 @@
     const kp = miniCell("КП", m.proposals);
     const c = miniCell("Подписал", m.contracts);
     const id = "d-" + m.id;
-    const isSingle = !showAllTeam && me === m.id && !document.body.classList.contains("tv");
+    const isSingle = !showAllTeam && me === m.id;
     return `<div class="trow body" role="row" tabindex="0" aria-expanded="${isSingle ? "true" : "false"}" aria-controls="${id}">
         <div class="who"><span class="mono-av">${esc(m.initials)}</span><div><div class="nm">${esc(m.name)}</div><div class="rl">${m.tasksCountText}</div></div></div>
         ${calls}${kp}${c}${debtsCell(m.debts)}
@@ -746,7 +831,7 @@
         <div><span class="label">Средний разговор</span><div class="v">${st.calls ? fmt1(st.avg) : "—"}<small>${st.calls ? "мин" : ""}</small></div></div>
         <div><span class="label">${st.normLabel}</span><div class="v">${st.normValue}<small>${st.normSub}</small></div></div>
       </div>
-      <details class="calls-more"${document.body.classList.contains("tv") || callsMoreOpen ? " open" : ""}>
+      <details class="calls-more"${callsMoreOpen ? " open" : ""}>
       <summary>График звонков и кто как звонит</summary>
       <div class="calls-grid">
         <div>
@@ -768,11 +853,10 @@
     wireCallsTip();
     const more = document.querySelector("#calls .calls-more");
     // Выбор человека запоминаем по клику на заголовок (Enter и пробел тоже дают click):
-    // программное раскрытие в ТВ и перерисовка при смене периода его не меняют.
+    // программное раскрытие и перерисовка при смене периода его не меняют.
     more.querySelector("summary").addEventListener("click", () => { callsMoreOpen = !more.open; });
     more.addEventListener("toggle", () => {
       if (more.open) animate(more);
-      if (document.body.classList.contains("tv")) fitTv();
     });
     animate(document.getElementById("calls"));
   }
@@ -1005,12 +1089,11 @@
     try { if (fromUser) localStorage.setItem("pult-period", p); } catch (e) {}
   }
   btns.forEach((b) => b.addEventListener("click", () => setPeriod(b.dataset.p, true)));
-  addEventListener("resize", () => { moveInd(); if (typeof moveSecInd === "function") moveSecInd(); });
+  addEventListener("resize", () => { moveInd(); if (typeof moveSecInd === "function") moveSecInd(); scheduleXScroll(); });
   addEventListener("keydown", (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.target.closest("input, textarea, select") || e.target.isContentEditable) return;
     if (e.key === "1") setPeriod("day", true); else if (e.key === "2") setPeriod("week", true); else if (e.key === "3") setPeriod("month", true);
-    else if (e.key === "t" || e.key === "T" || e.key === "е" || e.key === "Е") toggleTv();
   });
 
   /* ================= tabs ================= */
@@ -1022,8 +1105,6 @@
   const tabLinks = [...document.querySelectorAll(".sections a[data-t]")];
   const tabPanes = {
     pult: document.getElementById("tab-pult"),
-    ip: document.getElementById("tab-ip"),
-    kt: document.getElementById("tab-kt"),
     "plans-ip": document.getElementById("tab-plans-ip"),
     "plans-kt": document.getElementById("tab-plans-kt"),
     "radar-ip": document.getElementById("tab-radar-ip"),
@@ -1041,9 +1122,6 @@
   }
   const secInd = document.querySelector(".sections .ind");
   const periodsNav = document.getElementById("periodsNav");
-  const marketMonths = document.getElementById("marketMonths");
-  const selectedMarketMonth = { ip: null, kt: null };
-  const renderedMarketMonth = { ip: null, kt: null };
   const planMonths = document.getElementById("planMonths");
   const competitorsMonths = document.getElementById("competitorsMonths");
   const selectedCompetitorsPeriod = { "competitors-ip": "all", "competitors-kt": "all" };
@@ -1098,26 +1176,13 @@
     try { return decodeURIComponent(raw); } catch (e) { return raw; }
   }
   let currentTab = "pult";
-  let preTvTab = "pult";
-  let preTvMonth = currentMonth;
-  let preTvPeriod = "day";
-  const hasTvParam = () => new URLSearchParams(location.search).get("tv") === "1";
-  function setTvUrlParam(on) {
-    if (!history.replaceState || location.protocol === "about:") return;
-    try {
-      const url = new URL(location.href);
-      if (on) url.searchParams.set("tv", "1");
-      else url.searchParams.delete("tv");
-      history.replaceState(null, "", url.toString());
-    } catch (e) {}
-  }
-  // Разделы: «Сегодня», «Радар», «Выручка» (страница реестра), «Планы», «Рынок» и «Конкуренты».
-  // Внутри «Радара», «Планов», «Рынка» и «Конкурентов» товар (ИП или КТ) выбирается переключателем и сохраняется при переходе между ними.
+  // Разделы: «Сегодня», «Радар», «Выручка» (страница реестра), «Планы» и «Конкуренты»; «Рынок» — отдельная страница.
+  // Внутри «Радара», «Планов» и «Конкурентов» товар (ИП или КТ) выбирается переключателем и сохраняется при переходе между ними.
   let product = "ip";
   const productSwitch = document.getElementById("productSwitch");
-  const sectionOf = tab => tab === "pult" ? "pult" : isRadarTab(tab) ? "radar" : isPlansTab(tab) ? "plans" : isCompetitorsTab(tab) ? "competitors" : "market";
-  const productOf = tab => tab === "kt" || tab === "plans-kt" || tab === "radar-kt" || tab === "competitors-kt" ? "kt" : "ip";
-  const tabFor = (section, prod) => section === "radar" ? "radar-" + prod : section === "plans" ? "plans-" + prod : section === "competitors" ? "competitors-" + prod : section === "market" ? prod : "pult";
+  const sectionOf = tab => tab === "pult" ? "pult" : isRadarTab(tab) ? "radar" : isPlansTab(tab) ? "plans" : isCompetitorsTab(tab) ? "competitors" : "pult";
+  const productOf = tab => tab === "plans-kt" || tab === "radar-kt" || tab === "competitors-kt" ? "kt" : "ip";
+  const tabFor = (section, prod) => section === "radar" ? "radar-" + prod : section === "plans" ? "plans-" + prod : section === "competitors" ? "competitors-" + prod : "pult";
   // Менеджеру не показываем пустой продукт КТ: если у него нет ни карточек радара, ни планов по технике,
   // переключатель товара скрывается, а прямые ссылки на КТ-разделы ведут на «Сегодня».
   const radarGroupHasCards = (group) => Boolean(group) && ["submitToday", "discussion", "secondChance", "missed"].some((key) => Array.isArray(group[key]) && group[key].length > 0);
@@ -1134,7 +1199,6 @@
     productSwitch.querySelectorAll('button[data-product="kt"]').forEach((button) => button.remove());
   }
   function routeToPult(month, replaceHash) {
-    if (document.body.classList.contains("tv")) return;
     const targetMonth = typeof month === "string" && (month === currentMonth || hasClosedMonth(month)) ? month : (selectedMonth || currentMonth);
     selectMonth(targetMonth);
     setTab("pult", false);
@@ -1150,77 +1214,24 @@
     syncNavOverflow(nav, a);
   }
 
-  function marketBase(tab) {
-    return tab === "ip" ? PAYLOAD.market?.ip : PAYLOAD.market?.kt;
-  }
-  function validMarketMonth(tab, month) {
-    const base = marketBase(tab);
-    return window.__marketMonths(base).includes(month) ? month : base?.month;
-  }
-  function renderMarketMonths(tab) {
-    if (!marketMonths) return;
-    const isMarket = tab === "ip" || tab === "kt";
-    const months = isMarket ? window.__marketMonths(marketBase(tab)) : [];
-    marketMonths.hidden = months.length === 0;
-    const multipleYears = new Set(months.map(m => m.slice(0, 4))).size > 1;
-    marketMonths.innerHTML = months.map(month => {
-      const name = MONTHS[Number(month.slice(5)) - 1];
-      const label = name[0].toUpperCase() + name.slice(1);
-      const fullLabel = `${label} ${month.slice(0, 4)}`;
-      return `<button type="button" data-month="${month}" title="${fullLabel}" aria-pressed="${month === selectedMarketMonth[tab]}">${multipleYears ? fullLabel : label}</button>`;
-    }).join("");
-  }
   function renderTabContent(tab) {
     if (isCompetitorsTab(tab)) {
       if (window.__renderCompetitorsTab) window.__renderCompetitorsTab(tab, PAYLOAD.competitors, tabPanes[tab], selectedCompetitorsPeriod[tab]);
+      scheduleXScroll();
       return;
     }
     if (isRadarTab(tab)) {
       if (window.__renderRadarTab) window.__renderRadarTab(tab, PAYLOAD.radar, tabPanes[tab]);
+      scheduleXScroll();
       return;
     }
     if (isPlansTab(tab)) {
       window.__renderPlansTab(tab, PAYLOAD.plans, tabPanes[tab], selectedPlanMonth[tab]);
+      scheduleXScroll();
       return;
     }
-    if ((tab !== "ip" && tab !== "kt") || !window.__renderMarketTab) return;
-    const month = selectedMarketMonth[tab];
-    if (renderedMarketMonth[tab] === month) return;
-    if (io) tabPanes[tab].querySelectorAll(".reveal").forEach(el => io.unobserve(el));
-    window.__renderMarketTab(tab, PAYLOAD.market, tabPanes[tab], month);
-    renderedMarketMonth[tab] = month;
+    scheduleXScroll();
   }
-  function selectMarketMonth(month) {
-    if (currentTab !== "ip" && currentTab !== "kt") return;
-    month = validMarketMonth(currentTab, month);
-    if (month === selectedMarketMonth[currentTab]) return;
-    selectedMarketMonth[currentTab] = month;
-    renderTabContent(currentTab);
-    if (marketMonths) marketMonths.querySelectorAll("button[data-month]").forEach(button => {
-      button.setAttribute("aria-pressed", String(button.dataset.month === month));
-    });
-    animate(tabPanes[currentTab]);
-    observe();
-    history.replaceState(null, "", `#${currentTab}/${month}`);
-  }
-  if (marketMonths) marketMonths.addEventListener("click", e => {
-    const button = e.target.closest("button[data-month]");
-    if (button) selectMarketMonth(button.dataset.month);
-  });
-  ["ip", "kt"].forEach(tab => {
-    const pane = tabPanes[tab];
-    if (!pane) return;
-    pane.addEventListener("click", e => {
-      const month = e.target.closest(".months .col[data-m], .mlabels > span[data-m]");
-      if (month) selectMarketMonth(month.dataset.m);
-    });
-    pane.addEventListener("keydown", e => {
-      if ((e.key === "Enter" || e.key === " ") && e.target.matches(".months .col[data-m], .mlabels > span[data-m]")) {
-        e.preventDefault();
-        selectMarketMonth(e.target.dataset.m);
-      }
-    });
-  });
 
   function renderPlanMonths(tab) {
     if (!planMonths) return;
@@ -1260,6 +1271,7 @@
     selectedPlanMonth[currentTab] = month;
     renderTabContent(currentTab);
     renderPlanMonths(currentTab);
+    scheduleXScroll();
     observe();
     history.replaceState(null, "", `#${currentTab}/${month}`);
   }
@@ -1288,11 +1300,26 @@
     const periods = window.__competitorsMonths(competitorsBase(tab));
     const months = periods.filter(p => p !== "all");
     const multipleYears = new Set(months.map(m => m.slice(0, 4))).size > 1;
+    const fullMonth = m => `${MONTHS[Number(m.slice(5)) - 1]} ${m.slice(0, 4)}`;
+    const fullMonthLower = m => fullMonth(m).toLowerCase();
+    const allLabel = (() => {
+      if (!months.length) return "Весь период";
+      const firstM = months[0], lastM = months[months.length - 1];
+      if (firstM === lastM) return fullMonth(firstM);
+      const fIdx = Number(firstM.slice(5)) - 1, lIdx = Number(lastM.slice(5)) - 1;
+      const fy = firstM.slice(0, 4), ly = lastM.slice(0, 4);
+      return multipleYears
+        ? `${MONTHS_SHORT[fIdx]}${NB}${fy.slice(2)}–${MONTHS_SHORT[lIdx]}${NB}${ly.slice(2)}`
+        : `${MONTHS_SHORT[fIdx]}–${MONTHS_SHORT[lIdx]} ${fy}`;
+    })();
+    const allTitle = months.length
+      ? `Весь период: ${months.length === 1 ? fullMonthLower(months[0]) : `${fullMonthLower(months[0])} – ${fullMonthLower(months[months.length - 1])}`}`
+      : "Весь период";
     competitorsMonths.innerHTML = periods.map(p => {
-      if (p === "all") return `<button type="button" data-month="all" aria-pressed="${p === selectedCompetitorsPeriod[tab]}">${multipleYears ? "Весь период" : "Весь год"}</button>`;
+      if (p === "all") return `<button type="button" data-month="all" title="${esc(allTitle)}" aria-pressed="${p === selectedCompetitorsPeriod[tab]}">${allLabel}</button>`;
       const mIdx = Number(p.slice(5)) - 1;
       const year = p.slice(0, 4);
-      const fullLabel = `${MONTHS[mIdx]} ${year}`;
+      const fullLabel = `${MONTHS[mIdx]} ${year}`.toLowerCase();
       const label = multipleYears ? `${MONTHS_SHORT[mIdx]}${NB}${year.slice(2)}` : MONTHS_SHORT[mIdx];
       return `<button type="button" data-month="${p}" title="${fullLabel}" aria-label="${fullLabel}" aria-pressed="${p === selectedCompetitorsPeriod[tab]}">${label}</button>`;
     }).join("");
@@ -1305,6 +1332,7 @@
     selectedCompetitorsPeriod[currentTab] = period;
     renderTabContent(currentTab);
     renderCompetitorsMonths(currentTab);
+    scheduleXScroll();
     observe();
     history.replaceState(null, "", `#${currentTab}/${period}`);
   }
@@ -1345,15 +1373,6 @@
     } else if (isRadarTab(tab)) {
       if (srcLabel) srcLabel.textContent = "CRM Битрикс24 · радар лотов";
       if (foot) foot.innerHTML = `<span>Источник: сделки лотов (воронка 43) и планов (9, 41, 29) Битрикс24</span>`;
-    } else if (tab === "ip" || tab === "kt") {
-      const mk = PAYLOAD.market;
-      const mkUpd = formatAlmatyDateTime(mk?.updatedAt);
-      if (srcLabel) {
-        if (mk?.stale && mkUpd) srcLabel.textContent = `госзакупки · zakup.gov.kz · не обновлены с ${mkUpd}`;
-        else if (mkUpd) srcLabel.textContent = `госзакупки · zakup.gov.kz · обновлено ${mkUpd}`;
-        else srcLabel.textContent = "госзакупки · zakup.gov.kz · Дата обновления неизвестна";
-      }
-      if (foot) foot.innerHTML = `<span>Источник: API госзакупок, договоры по дате подписания</span><span>Обновляется раз в день, утром</span>`;
     } else {
       if (srcLabel) {
         if (P.closedMonth) {
@@ -1369,7 +1388,7 @@
           srcLabel.textContent = `CRM Битрикс24${build ? ` · сборка ${build}` : ""}${opPart}`;
         }
       }
-      if (foot) foot.innerHTML = `<span>Источник: Битрикс24 · ft3.bitrix24.kz</span><span>Обновляется каждый час с 09:00 до 19:00 в будни · клавиши 1 2 3 и T</span>`;
+      if (foot) foot.innerHTML = `<span>Источник: Битрикс24 · ft3.bitrix24.kz</span><span>Обновляется каждый час с 09:00 до 19:00 в будни · клавиши 1 2 3</span>`;
     }
   }
 
@@ -1377,13 +1396,6 @@
     if (!tabAvailable(tab)) tab = "pult";
     if (isPlansTab(tab)) selectedPlanMonth[tab] = normalizePlanMonth(tab, marketMonth !== undefined && marketMonth !== null ? marketMonth : selectedPlanMonth[tab]);
     if (isCompetitorsTab(tab)) selectedCompetitorsPeriod[tab] = validCompetitorsPeriod(tab, marketMonth !== undefined && marketMonth !== null ? marketMonth : selectedCompetitorsPeriod[tab]);
-    if (tab === "ip" || tab === "kt") {
-      selectedMarketMonth[tab] = validMarketMonth(tab, marketMonth !== undefined && marketMonth !== null ? marketMonth : selectedMarketMonth[tab]);
-    }
-    if (document.body.classList.contains("tv") && tab !== "pult") {
-      preTvTab = tab;
-      tab = "pult";
-    }
     currentTab = tab;
     if (tab !== "pult") product = productOf(tab);
     tabLinks.forEach((link) => {
@@ -1412,12 +1424,12 @@
     }
     moveSecInd();
     renderTabContent(tab);
-    renderMarketMonths(tab);
     renderPlanMonths(tab);
     renderCompetitorsMonths(tab);
 
     updateSourceLabels(tab);
     renderLiveBadge();
+    scheduleXScroll();
 
     if (tab === "pult") {
       setTimeout(moveInd, 0);
@@ -1426,7 +1438,7 @@
     if (fromUser) {
       try { localStorage.setItem("pult-tab", tab); } catch (e) {}
       if (history.replaceState) {
-        history.replaceState(null, "", `#${tab === "pult" ? "pult/" + selectedMonth : isRadarTab(tab) ? tab : tab + "/" + (isPlansTab(tab) ? selectedPlanMonth[tab] : isCompetitorsTab(tab) ? selectedCompetitorsPeriod[tab] : selectedMarketMonth[tab])}`);
+        history.replaceState(null, "", `#${tab === "pult" ? "pult/" + selectedMonth : isRadarTab(tab) ? tab : tab + "/" + (isPlansTab(tab) ? selectedPlanMonth[tab] : selectedCompetitorsPeriod[tab])}`);
       } else {
         location.hash = tab;
       }
@@ -1446,18 +1458,6 @@
 
   function applyHashRoute(parsed) {
     const { tab, month, q } = parsed;
-    if (document.body.classList.contains("tv")) {
-      if (tab === "ip" || tab === "kt" || isPlansTab(tab) || isRadarTab(tab) || isCompetitorsTab(tab)) {
-        if (tabAvailable(tab)) setTab(tab, false, month || null);
-        else if (history.replaceState) { try { history.replaceState(null, "", "#pult/" + selectedMonth); } catch (e) {} }
-      } else if (tab === "pult") {
-        preTvTab = "pult";
-        preTvMonth = month === currentMonth || hasClosedMonth(month) ? month : currentMonth;
-      } else if (tab && history.replaceState) {
-        try { history.replaceState(null, "", "#pult/" + selectedMonth); } catch (e) {}
-      }
-      return;
-    }
     if (tab === "pult") {
       selectMonth(month || currentMonth);
       setTab("pult", false);
@@ -1477,7 +1477,7 @@
       const deep = radarDeepLinkQuery(parsed);
       if (deep && window.__applyRadarDeepLink) window.__applyRadarDeepLink(tab, deep);
       setTab(tab, false, null);
-    } else if (tab === "ip" || tab === "kt" || isCompetitorsTab(tab)) {
+    } else if (isCompetitorsTab(tab)) {
       setTab(tab, false, month || null);
     } else {
       routeToPult(null, true);
@@ -1487,88 +1487,6 @@
     applyHashRoute(parseHash(location.hash));
   });
 
-  /* ================= TV ================= */
-  let tvTimer = null;
-  let tvReloadTimer = null;
-  const SCENES = ["month", "sales", "calls", "signals"].filter((id) => document.getElementById(id));
-  function showScene(i) {
-    SCENES.forEach((id, k) => document.getElementById(id).classList.toggle("scene", k === i));
-    document.getElementById("scenes").innerHTML = SCENES.map((_, k) => `<i class="${k === i ? "on" : ""}"></i>`).join("");
-    const el = document.getElementById(SCENES[i]); if (el) { el.classList.add("in"); animate(el); }
-    fitTv();
-    scrollTo(0, 0);
-  }
-  function fitTv() {
-    const page = document.querySelector(".page");
-    if (!page) return;
-    page.style.zoom = 1; page.style.paddingLeft = page.style.paddingRight = "";
-    if (!document.body.classList.contains("tv")) return;
-    const bar = document.querySelector(".bar");
-    const barIn = document.querySelector(".bar-in");
-    const avail = innerHeight - (bar ? bar.offsetHeight : 64) - 8;
-    const z = Math.max(0.7, Math.min(1.45, avail / page.scrollHeight, innerWidth / 1400));
-    page.style.zoom = z;
-    const gutter = parseFloat(barIn ? getComputedStyle(barIn).paddingLeft : "40") || 40;
-    page.style.paddingLeft = page.style.paddingRight = gutter / z + "px";
-  }
-  addEventListener("resize", fitTv);
-  function toggleTv() {
-    const on = document.body.classList.toggle("tv");
-    if (on) {
-      preTvTab = currentTab;
-      preTvMonth = selectedMonth;
-      preTvPeriod = period;
-    }
-    setTvUrlParam(on);
-    const more = document.querySelector("#month .month-more");
-    if (more) more.open = on;
-    const callsMore = document.querySelector("#calls .calls-more");
-    if (callsMore) callsMore.open = on || callsMoreOpen;
-    // В ТВ — вся команда, после выхода снова «Я — …».
-    renderMonth();
-    renderSignals();
-    renderSales(period);
-    const errors = document.querySelector("#signals .outcome-mismatches");
-    if (errors) errors.open = false;
-    const searchModal = document.getElementById("searchModal");
-    if (searchModal && searchModal.open) searchModal.close();
-    const tvBtn = document.getElementById("tvBtn");
-    if (tvBtn) tvBtn.textContent = on ? "Выйти из ТВ" : "Режим ТВ";
-    clearInterval(tvTimer);
-    clearTimeout(tvReloadTimer);
-    tvReloadTimer = null;
-    const bar = document.getElementById("tvCycle");
-    SCENES.forEach((id) => { const el = document.getElementById(id); if (el) el.classList.remove("scene"); });
-    fitTv();
-    if (on) {
-      selectMonth(currentMonth);
-      if (currentTab !== "pult") setTab("pult", false);
-      if (period !== "day") setPeriod("day");
-      let i = 0, t0 = Date.now(); const every = 15000;
-      showScene(i);
-      tvTimer = setInterval(() => {
-        const p = (Date.now() - t0) / every; if (bar) bar.style.width = Math.min(100, p * 100) + "%";
-        if (p >= 1) { i = (i + 1) % SCENES.length; showScene(i); t0 = Date.now(); }
-      }, 200);
-      // В ТВ-режиме (киоск) сохраняем прежнюю перезагрузку раз в 15 минут; при выходе из ТВ таймер снимается.
-      tvReloadTimer = setTimeout(() => {
-        if (document.body.classList.contains("tv")) location.reload();
-      }, 15 * 60 * 1000);
-    } else {
-      if (bar) bar.style.width = "0";
-      const targetTab = Object.prototype.hasOwnProperty.call(tabPanes, preTvTab) ? preTvTab : "pult";
-      if (targetTab === "pult") {
-        if (preTvMonth && preTvMonth !== selectedMonth) selectMonth(preTvMonth);
-        if (!P.closedMonth && preTvPeriod && preTvPeriod !== period) setPeriod(preTvPeriod, false);
-        setTab("pult", true);
-      } else {
-        setTab(targetTab, true);
-      }
-      requestAnimationFrame(() => { moveInd(); moveSecInd(); });
-    }
-  }
-  const tvBtn = document.getElementById("tvBtn");
-  if (tvBtn) tvBtn.addEventListener("click", toggleTv);
   const refreshBtn = document.getElementById("refreshBtn");
   if (refreshBtn) refreshBtn.addEventListener("click", () => location.reload());
 
@@ -1593,7 +1511,7 @@
     return typeof active.matches === "function" && active.matches("input, textarea, select");
   }
   function autoRefreshTick() {
-    if (autoRefreshDone || document.body.classList.contains("tv")) return;
+    if (autoRefreshDone) return;
     if (document.hidden) {
       autoRefreshDone = true;
       location.reload();
@@ -1618,7 +1536,6 @@
     return `<option value="${esc(key)}" ${available ? "" : "disabled"}>${MONTHS[Number(key.slice(5)) - 1]} ${key.slice(0, 4)}${available ? "" : " · недоступен"}</option>`;
   }).join("");
   function selectMonth(key) {
-    if (document.body.classList.contains("tv")) key = currentMonth;
     if (key !== currentMonth && !hasClosedMonth(key)) key = currentMonth;
     selectedMonth = key;
     P = key === currentMonth ? PAYLOAD : PAYLOAD.closedMonths[key];
@@ -1638,14 +1555,18 @@
     renderLiveBadge();
     animate(document.getElementById("month"));
     observe();
+    scheduleXScroll();
   }
   monthSelect.addEventListener("change", () => {
     selectMonth(monthSelect.value);
     history.replaceState(null, "", `#pult/${selectedMonth}`);
   });
   function measureBars() {
-    document.documentElement.style.setProperty("--bar-height", document.querySelector(".bar").offsetHeight + "px");
-    document.documentElement.style.setProperty("--period-height", document.querySelector(".dateline").offsetHeight + "px");
+    const barEl = document.querySelector(".bar");
+    const periodEl = document.querySelector(".dateline");
+    document.documentElement.style.setProperty("--bar-height", (barEl ? barEl.offsetHeight : 0) + "px");
+    const stickyPeriod = periodEl && getComputedStyle(periodEl).position === "sticky";
+    document.documentElement.style.setProperty("--period-height", (stickyPeriod ? periodEl.offsetHeight : 0) + "px");
   }
   const barsObserver = new ResizeObserver(() => {
     measureBars();
@@ -1658,6 +1579,7 @@
   if (sectionsNavEl) barsObserver.observe(sectionsNavEl);
   if (periodsNav) barsObserver.observe(periodsNav);
   measureBars();
+  scheduleXScroll();
 
   const meSelect = document.getElementById("meSelect");
   const people = VIEWER ? [{ id: VIEWER.managerId, name: VIEWER.name }] : teamPeople();
@@ -1756,36 +1678,6 @@
         }
       }
 
-      for (const [tabKey, group] of [["ip", root.market?.ip], ["kt", root.market?.kt]]) {
-        if (!group) continue;
-        const addCust = (c) => {
-          if (!c || !c.name) return;
-          items.push({
-            type: "market",
-            title: c.name,
-            bin: String(c.bin || ""),
-            manager: "",
-            amount: c.sum || 0,
-            context: `Рынок ${tabKey.toUpperCase()} · Заказчик`,
-            tab: tabKey
-          });
-        };
-        const addSupp = (s) => {
-          if (!s || !s.name) return;
-          items.push({
-            type: "market",
-            title: s.name,
-            bin: String(s.bin || ""),
-            manager: "",
-            amount: s.sum || 0,
-            context: `Рынок ${tabKey.toUpperCase()} · Поставщик${s.us ? " (мы)" : ""}`,
-            tab: tabKey
-          });
-        };
-        (group.customers || []).forEach(addCust);
-        (group.suppliers || []).forEach(addSupp);
-      }
-
       // 5. Radar lots (including missed)
       if (root.radar) {
         for (const prodKey of ["ip", "kt"]) {
@@ -1828,7 +1720,6 @@
     let searchItems = null;
 
     function openModal() {
-      if (document.body.classList.contains("tv")) return;
       if (!searchItems) searchItems = buildSearchIndex();
       modal.showModal();
       input.value = "";
@@ -1902,8 +1793,6 @@
         applyHashRoute(parsed);
       } else if (item.type === "deal" && item.url) {
         window.open(item.url, "_blank", "noopener");
-      } else if (item.type === "market") {
-        setTab(item.tab, true);
       }
     }
 
@@ -1950,7 +1839,6 @@
     });
 
     window.addEventListener("keydown", (e) => {
-      if (document.body.classList.contains("tv")) return;
       const isInput = e.target.closest("input, textarea, select") || e.target.isContentEditable;
       if (!isInput && e.key === "/") {
         e.preventDefault();
@@ -1992,6 +1880,5 @@
   }
 
   observe();
-  if (hasTvParam()) toggleTv();
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { moveInd(); moveSecInd(); });
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { moveInd(); moveSecInd(); scheduleXScroll(); });
 })();

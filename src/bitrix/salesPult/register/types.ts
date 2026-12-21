@@ -37,6 +37,8 @@ export interface RegisterContract {
   group: ProductGroup;
   kind: string;
   qty: number;
+  /** Договор целиком состоит из партнёрских строк (`partner: true`). */
+  partner?: boolean;
 }
 
 export interface RegisterManagerSummary {

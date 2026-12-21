@@ -196,13 +196,13 @@ describe("вид менеджера: данные", () => {
       expect(shell, `${name}: suppliers`).toContain('href="./suppliers.html"');
     }
     // Менеджеру остаются доступные разделы: «Сегодня», «Радар», «Планы», «Рынок», «Выручка», «Поставщики».
-    for (const keep of ['href="#pult"', 'href="#radar-ip"', 'href="#plans-ip"', 'href="#ip"', 'href="./reg.html"']) {
+    for (const keep of ['href="#pult"', 'href="#radar-ip"', 'href="#plans-ip"', 'href="./market.html"', 'href="./reg.html"']) {
       expect(pages.index, keep).toContain(keep);
     }
-    for (const keep of ['href="./#pult"', 'href="./#radar-ip"', 'href="./#plans-ip"', 'href="./#ip"', 'href="./reg.html"']) {
+    for (const keep of ['href="./#pult"', 'href="./#radar-ip"', 'href="./#plans-ip"', 'href="./market.html"', 'href="./reg.html"']) {
       expect(pages.reg, keep).toContain(keep);
     }
-    // Данные отдела и рынка остаются в payload (решение владельца), чистится только разметка меню.
+    // Данные отдела остаются в payload, рынок вынесен на отдельную market.html, чистится только разметка меню.
     expect(v.pult.targets).toEqual(s.payload.targets);
     expect(v.pult.dynamics).toEqual(s.payload.dynamics);
     expect(v.pult.contractSource).toBeDefined();

@@ -56,13 +56,11 @@ async function capture(name, htmlFile, w, h, query = "", scrollSelector = null, 
   await page.goto(url);
   await page.waitForTimeout(600);
 
-  if (!query.includes("tv=1")) {
-    for (let y = 0; y < 8000; y += 500) {
-      await page.evaluate((yy) => window.scrollTo(0, yy), y);
-      await page.waitForTimeout(40);
-    }
-    await page.evaluate(() => window.scrollTo(0, 0));
+  for (let y = 0; y < 8000; y += 500) {
+    await page.evaluate((yy) => window.scrollTo(0, yy), y);
+    await page.waitForTimeout(40);
   }
+  await page.evaluate(() => window.scrollTo(0, 0));
   await page.waitForTimeout(1200);
 
   if (scrollSelector) {
@@ -82,11 +80,10 @@ async function capture(name, htmlFile, w, h, query = "", scrollSelector = null, 
 }
 
 if (realHtmlPath) {
-  // Real payload screenshots: 1440x900 (top, sales), 390x844, 1920x1080 tv=1
+  // Real payload screenshots: 1440x900 (top, sales), 390x844
   await capture("1-реальные-1440-верх", realHtmlPath, 1440, 900);
   await capture("2-реальные-1440-sales", realHtmlPath, 1440, 900, "", "#sales");
   await capture("3-реальные-390-телефон", realHtmlPath, 390, 844, "", null, 2);
-  await capture("4-реальные-1920-ТВ", realHtmlPath, 1920, 1080, "?tv=1");
 }
 
 // Midday fixture screenshot: 1440x900

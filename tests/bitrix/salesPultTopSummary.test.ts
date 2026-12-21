@@ -69,11 +69,12 @@ describe('Д4а: верх главной',()=>{
         expect(await details.locator('.split-row').count()).toBe(m.split.length);
         await page.locator('#burnWrap .hit').nth(10).hover();
         expect(await page.locator('#burnTip').getAttribute('class')).toContain('on');
+        // ТВ-режим удалён (W2-I): клавиша «T» не переключает сцены и не закрывает подробности месяца.
         await page.keyboard.press('t');
-        expect(await page.locator('#month').getAttribute('class')).toContain('scene');
+        expect(await page.locator('#month').getAttribute('class') || '').not.toContain('scene');
+        expect(await page.locator('#tvBtn, #scenes, .tv-cycle').count()).toBe(0);
         expect(await page.locator('#burnWrap svg').isVisible()).toBe(true);
-        await page.keyboard.press('t');
-        expect(await details.getAttribute('open')).toBeNull();
+        expect(await details.getAttribute('open')).not.toBeNull();
       }finally{await page.close();}
     },15000);
     it(`folds mismatch list into one red urgent row and supports keyboard at ${width}`,async()=>{
@@ -104,10 +105,15 @@ describe('Д4а: верх главной',()=>{
         expect(layout.ratio).toBeGreaterThanOrEqual(0.95);
         expect(layout.nextTop).not.toBeNull();
         expect(layout.nextTop!).toBeGreaterThanOrEqual(layout.listBottom-1);
+        // ТВ-режим удалён (W2-I): «T» больше не трогает список; клавиатура закрывает и снова открывает его.
         await page.keyboard.press('t');
+        expect(await details.getAttribute('open')).not.toBeNull();
+        await details.locator('summary').focus();
+        await page.keyboard.press('Enter');
         expect(await details.getAttribute('open')).toBeNull();
-        await details.locator('summary').evaluate(el=>(el as HTMLElement).click());
-        expect(await details.getAttribute('open')).toBeNull();
+        await details.locator('summary').focus();
+        await page.keyboard.press('Enter');
+        expect(await details.getAttribute('open')).not.toBeNull();
       }finally{await page.close();}
     },15000);
   }

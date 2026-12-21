@@ -176,7 +176,9 @@
     renderAllContractsPanel(groupSlug);
 
     try {
-      const url = `./market/${groupSlug}/${encodeURIComponent(month)}.json`;
+      const path = typeof location !== "undefined" ? location.pathname : "";
+      const base = /\/market\/$/.test(path) ? "../market/" : "./market/";
+      const url = `${base}${groupSlug}/${encodeURIComponent(month)}.json`;
       const res = await fetch(url, controller ? { signal: controller.signal, credentials: "same-origin" } : { credentials: "same-origin" });
 
       if (st.reqId !== reqId || !st.open || st.month !== month || !pane.isConnected || isPaneHiddenTab(pane)) {

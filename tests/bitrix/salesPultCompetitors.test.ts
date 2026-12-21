@@ -157,7 +157,7 @@ describe("Вкладка «Конкуренты» в браузере и вар�
   afterAll(async () => { await browser?.close(); });
 
   for (const width of [1440, 375]) {
-    it(`renders all 7 blocks, switches ИП/КТ and months without horizontal scroll at ${width}px`, async () => {
+    it(`renders up to 3 compressed blocks, switches ИП/КТ and months without horizontal scroll at ${width}px`, async () => {
       const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
       const errors: string[] = [];
       page.on("pageerror", (e) => errors.push(e.message));
@@ -170,20 +170,20 @@ describe("Вкладка «Конкуренты» в браузере и вар�
         expect(await page.locator("#productSwitch").isVisible()).toBe(true);
         expect(await page.locator("#competitorsMonths").isVisible()).toBe(true);
 
-        // Список «Наших отклонений» свёрнут под <details> (сводка — в «Потерях по причинам»)
-        await paneIp.locator("details.comp-rej-d > summary").click();
+        // W2-I: раздел сжат до 2–3 плотных блоков без пустых блоков и дублей
+        expect(await paneIp.locator(".block-head .idx").allInnerTexts()).toEqual(["01", "02", "03"]);
         const textIp = await paneIp.innerText();
         expect(textIp).toContain("Потери по причинам");
-        expect(textIp).toContain("Итоги");
-        expect(textIp).toContain("Конкуренты");
-        expect(textIp).toContain("Где мы встречались");
-        expect(textIp).toContain("Наши отклонения");
-        expect(textIp).toContain("Цены");
-        expect(textIp).toContain("Шаблоны ТС");
+        expect(textIp).toContain("Кто забирает лоты");
+        expect(textIp).toContain("Цены против F3");
         expect(textIp).toContain("Соперник Альфа");
-        expect(textIp).toContain("цена ниже победителя");
-        expect(textIp).toContain("Шаблон «Демо»");
+        expect(textIp).toContain("при цене ниже победителя");
         expect(textIp).toContain("Данные конкурентов не обновлены");
+        expect(textIp).not.toContain("Где мы встречались");
+        expect(textIp).not.toContain("Наши отклонения");
+        expect(textIp).not.toContain("Шаблоны ТС");
+        expect(textIp).not.toContain("Шаблон «Демо»");
+        expect(textIp).not.toContain("Итоги");
 
         // Expand competitor row
         await paneIp.locator(".comp-table details.cust-d > summary").first().click();
@@ -209,7 +209,7 @@ describe("Вкладка «Конкуренты» в браузере и вар�
     }, 25000);
   }
 
-  it("limits Конкуренты and Где мы встречались to 15 rows (+ always our companies) with «показать всех», fixes quotes/0.0%/₸/month labels", async () => {
+  it("limits «Кто забирает лоты» to 15 rows (+ always our companies) with «показать всех», fixes quotes/₸/month labels", async () => {
     const cfg = loadCompetitorsConfig({ templatesConfigPath: "tests/fixtures/kz/spec-templates.demo.json" });
     const ourBin = [...cfg.ourBins][0];
     const lots: CompetitorLot[] = [];
@@ -275,13 +275,13 @@ describe("Вкладка «Конкуренты» в браузере и вар�
       await page.waitForSelector("#tab-competitors-ip.on .comp-hero");
 
       const pane = page.locator("#tab-competitors-ip");
-      await pane.locator("details.comp-rej-d > summary").click();
       const text = await pane.innerText();
       // Quote normalization
       expect(text).toContain('ТОО "VArMA Tech"');
       expect(text).not.toContain('""VArMA Tech""');
-      // Equal price phrasing instead of 0,0%
-      expect(text).toContain("равна цене победителя");
+      // Причины потерь — без устаревшей формулировки «цена равна победителю»
+      expect(text).toContain("ниже цены победителя");
+      expect(text).not.toContain("равна цене победителя");
       expect(text).not.toContain("на 0,0%");
       // Non-breaking space before tenge symbol in HTML
       const html = await pane.innerHTML();
@@ -295,11 +295,7 @@ describe("Вкладка «Конкуренты» в браузере и вар�
       // Expand button shows all 21 rows
       await pane.locator('[data-comp-more="competitors"]').click();
       expect(await pane.locator(".comp-table details.cust-d").count()).toBe(21);
-
-      // Head-to-head initially 15 rows + expand button shows all 20
-      expect(await pane.locator(".comp-h2h details.cust-d").count()).toBe(15);
-      await pane.locator('[data-comp-more="h2h"]').click();
-      expect(await pane.locator(".comp-h2h details.cust-d").count()).toBe(20);
+      expect(await pane.locator('[data-comp-more="h2h"]').count()).toBe(0);
 
       // Month labels stay inside chart bounds
       const labelOverflow = await page.evaluate(() => {

@@ -96,8 +96,32 @@ export interface PlanTotals {
 }
 /** Закупки ушедших сотрудников: в таблице менеджеров их строк нет, в итогах страницы они есть. */
 export interface PlanFormerManagersItem { people: number; count: number; sum: number; openCount: number; openSum: number }
+/** Сумма и количество планов в непересекающейся части разреза. */
+export interface PlanShareSlice { sum: number; count: number }
+/**
+ * Непересекающийся разрез планов: inWork + won + lost + cancelled === total по сумме и количеству.
+ * Внутри inWork: inWorkNew + inWorkPublished + inWorkOther === inWork;
+ * inWorkWithLot + inWorkWithoutLot === inWorkPublished; cancelledFailed + cancelledOther === cancelled.
+ */
+export interface PlanCutView {
+  inWork: PlanShareSlice;
+  won: PlanShareSlice;
+  lost: PlanShareSlice;
+  cancelled: PlanShareSlice;
+  cancelledFailed: PlanShareSlice;
+  cancelledOther: PlanShareSlice;
+  inWorkNew: PlanShareSlice;
+  inWorkPublished: PlanShareSlice;
+  inWorkWithLot: PlanShareSlice;
+  inWorkWithoutLot: PlanShareSlice;
+  inWorkOther: PlanShareSlice;
+}
+/** Воронка «План → Лот → Победа» без КП и заявок: все планы → вышли в лот → забрали мы. */
+export interface PlanFunnelView { plans: PlanShareSlice; lots: PlanShareSlice; won: PlanShareSlice }
 export interface PlansGroupSliceView {
   total: PlanTotals;
+  cut: PlanCutView;
+  funnel: PlanFunnelView;
   managers: PlanManagerItem[];
   /** Есть, только если в срезе есть закупки ушедших сотрудников. */
   formerManagers?: PlanFormerManagersItem;

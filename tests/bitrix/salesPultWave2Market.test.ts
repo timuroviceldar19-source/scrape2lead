@@ -16,7 +16,7 @@ import { loadMarketConfig } from "../../src/kz/market/config.js";
 import { EDUCATION_CODE } from "../../src/kz/market/educationImport.js";
 import type { EducationVerdict } from "../../src/kz/market/educationVerdicts.js";
 import type { MarketMonthContractsPayload, MarketUnit } from "../../src/kz/market/types.js";
-import { renderPultHtml, type SalesPultPayload, type RegisterPagePayload } from "../../src/bitrix/salesPult/site.js";
+import { renderPultHtml, renderMarketHtml, type SalesPultPayload, type RegisterPagePayload } from "../../src/bitrix/salesPult/site.js";
 import { parseGateConfig } from "../../src/bitrix/salesPult/gate/config.js";
 import { clearJwksCache } from "../../src/bitrix/salesPult/gate/accessJwt.js";
 import { handleGateRequest } from "../../src/bitrix/salesPult/gate/handler.js";
@@ -305,27 +305,36 @@ describe("волна 2: помесячные JSON рынка, выкладка, 
         contracts: []
       });
 
-      // Замер размеров: index.html vs месячный JSON
+      // Замер размеров: market.html vs месячный JSON; основной index.html рынок не содержит вовсе
       const basePult: SalesPultPayload = JSON.parse(fs.readFileSync("tests/fixtures/sales-pult/midday.json", "utf8"));
-      const htmlWithoutFullList = renderPultHtml({ ...basePult, market: marketView });
-      const htmlWithHypotheticalEmbedded = renderPultHtml({
-        ...basePult,
+      const marketPageBase = {
+        asOfDate: basePult.asOfDate,
+        generatedAt: basePult.generatedAt,
+        portal: basePult.portal,
+        pultUrl: basePult.pultUrl
+      };
+      const htmlWithoutFullList = renderMarketHtml({ ...marketPageBase, market: marketView });
+      const htmlWithHypotheticalEmbedded = renderMarketHtml({
+        ...marketPageBase,
         market: { ...marketView, embeddedContractsForMeasure: octIp.contracts } as unknown as typeof marketView
       });
+      const mainHtml = renderPultHtml({ ...basePult, market: marketView });
       const indexBytes = Buffer.byteLength(htmlWithoutFullList, "utf8");
       const embeddedBytes = Buffer.byteLength(htmlWithHypotheticalEmbedded, "utf8");
       const monthJsonBytes = fs.statSync(path.join(outDir, "market/ip/2026-10.json")).size;
-      console.log(`[Замер] index.html (без полного списка): ${indexBytes} байт; с гипотетическим полным списком в __PAYLOAD__: ${embeddedBytes} байт; один месячный JSON (66 договоров): ${monthJsonBytes} байт`);
+      console.log(`[Замер] market.html (без полного списка): ${indexBytes} байт; с гипотетическим полным списком в __PAYLOAD__: ${embeddedBytes} байт; один месячный JSON (66 договоров): ${monthJsonBytes} байт`);
       expect(htmlWithoutFullList).not.toContain("Заказчик ИП-01");
       expect(htmlWithHypotheticalEmbedded).toContain("Заказчик ИП-01");
       expect(indexBytes).toBeLessThan(embeddedBytes);
       expect(monthJsonBytes).toBeGreaterThan(500);
+      expect(mainHtml).not.toContain("Заказчик ИП-01");
+      expect(mainHtml).not.toContain('"market":');
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it("pult-variants копирует market/ в _r/all/market и _r/m<ID>/market, но не в tv", () => {
+  it("pult-variants копирует market/ и страницы рынка в _r/all, rop, rto и _r/m<ID>, но не в tv", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "market-variants-"));
     try {
       const src = path.join(dir, "src");
@@ -347,6 +356,16 @@ describe("волна 2: помесячные JSON рынка, выкладка, 
       fs.writeFileSync(path.join(src, "plan-deals.json"), "[]");
       fs.writeFileSync(path.join(src, "market/ip/2026-10.json"), '{"group":"ИП","month":"2026-10","total":{"contracts":0,"sum":0,"qty":0},"contracts":[]}');
       fs.writeFileSync(path.join(src, "market/kt/2026-10.json"), '{"group":"КТ","month":"2026-10","total":{"contracts":0,"sum":0,"qty":0},"contracts":[]}');
+      const marketView = buildMarketView(makeSyntheticUnits(), "2026-11-10", cfg, undefined, "2026-11-10", {});
+      const marketPagePayload = {
+        asOfDate: basePult.asOfDate,
+        generatedAt: basePult.generatedAt,
+        portal: basePult.portal,
+        pultUrl: basePult.pultUrl,
+        market: marketView
+      };
+      fs.writeFileSync(path.join(src, "market.html"), renderMarketHtml(marketPagePayload), "utf8");
+      fs.writeFileSync(path.join(src, "payload-market.json"), JSON.stringify(marketPagePayload), "utf8");
 
       const cfgPath = path.join(dir, "gate-config.json");
       fs.writeFileSync(
@@ -358,6 +377,8 @@ describe("волна 2: помесячные JSON рынка, выкладка, 
               aud: AUD,
               users: {
                 "boss@example.test": "all",
+                "rop@example.test": "rop",
+                "rto@example.test": "rto",
                 "mgr@example.test": `manager:${firstMgrId}`,
                 "tv@example.test": "tv"
               }
@@ -367,11 +388,25 @@ describe("волна 2: помесячные JSON рынка, выкладка, 
       );
 
       const built = deployPultVariants(src, out, cfgPath);
-      expect(built).toEqual(["all", `m${firstMgrId}`]);
-      expect(fs.existsSync(path.join(out, "_r/all/market/ip/2026-10.json"))).toBe(true);
-      expect(fs.existsSync(path.join(out, "_r/all/market/kt/2026-10.json"))).toBe(true);
-      expect(fs.existsSync(path.join(out, `_r/m${firstMgrId}/market/ip/2026-10.json`))).toBe(true);
-      expect(fs.existsSync(path.join(out, `_r/m${firstMgrId}/market/kt/2026-10.json`))).toBe(true);
+      expect(built).toEqual(["all", "rop", "rto", `m${firstMgrId}`]);
+      for (const variant of ["all", "rop", "rto", `m${firstMgrId}`]) {
+        expect(fs.existsSync(path.join(out, "_r", variant, "market.html")), variant).toBe(true);
+        expect(fs.existsSync(path.join(out, "_r", variant, "payload-market.json")), variant).toBe(true);
+        expect(fs.existsSync(path.join(out, "_r", variant, "market/ip/2026-10.json")), variant).toBe(true);
+        expect(fs.existsSync(path.join(out, "_r", variant, "market/kt/2026-10.json")), variant).toBe(true);
+      }
+      const marketHtmlSrc = fs.readFileSync(path.join(src, "market.html"), "utf8");
+      expect(fs.readFileSync(path.join(out, "_r/all/market.html"), "utf8")).toBe(marketHtmlSrc);
+      // Менеджеру страница рынка отдаётся без тупиковых пунктов меню («Финансы», «Фин. отчёты», «Конкуренты»).
+      const mgrMarket = fs.readFileSync(path.join(out, `_r/m${firstMgrId}/market.html`), "utf8");
+      for (const dead of ['<a href="./fin.html"', '<a href="./fin-reports.html"', '<a href="./#competitors-ip"', '<a href="./#competitors-kt"']) {
+        expect(mgrMarket).not.toContain(dead);
+      }
+      for (const keep of ['<a href="./market.html"', '<a href="./reg.html"', '<a href="./#pult"', '<a href="./#plans-ip"', '<a href="./suppliers.html"']) {
+        expect(mgrMarket).toContain(keep);
+      }
+      expect(fs.readFileSync(path.join(out, "_r/all/index.html"), "utf8")).not.toContain('"market":');
+      expect(fs.readFileSync(path.join(out, `_r/m${firstMgrId}/index.html`), "utf8")).not.toContain('"market":');
       expect(fs.existsSync(path.join(out, "_r/tv"))).toBe(false);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -502,7 +537,8 @@ describe("волна 2: Playwright UI для «Все договоры за ме
   let server: http.Server;
   let baseUrl: string;
   let dir: string;
-  let htmlPath: string;
+  let indexPath: string;
+  let marketPath: string;
   let monthData: { ip: Record<string, MarketMonthContractsPayload>; kt: Record<string, MarketMonthContractsPayload> };
   let routeOverride: ((reqPath: string, res: http.ServerResponse) => boolean) | null = null;
 
@@ -518,21 +554,24 @@ describe("волна 2: Playwright UI для «Все договоры за ме
 
     const basePult: SalesPultPayload = JSON.parse(fs.readFileSync("tests/fixtures/sales-pult/midday.json", "utf8"));
     basePult.market = marketView;
-    const html = renderPultHtml(basePult);
-    htmlPath = path.join(dir, "index.html");
-    fs.writeFileSync(htmlPath, html, "utf8");
-
-    const stalePult: SalesPultPayload = {
-      ...basePult,
-      market: buildMarketView(units, "2026-11-10", cfg, undefined, "2026-11-01", {})
+    indexPath = path.join(dir, "index.html");
+    fs.writeFileSync(indexPath, renderPultHtml(basePult), "utf8");
+    const marketPageBase = {
+      asOfDate: basePult.asOfDate,
+      generatedAt: basePult.generatedAt,
+      portal: basePult.portal,
+      pultUrl: basePult.pultUrl
     };
-    fs.writeFileSync(path.join(dir, "stale.html"), renderPultHtml(stalePult), "utf8");
+    const renderMarket = (market: SalesPultPayload["market"]) =>
+      renderMarketHtml({ ...marketPageBase, market: market ?? null });
+    marketPath = path.join(dir, "market.html");
+    fs.writeFileSync(marketPath, renderMarket(marketView), "utf8");
 
-    const unknownPult: SalesPultPayload = {
-      ...basePult,
-      market: { ...marketView, updatedAt: undefined, stale: false }
-    };
-    fs.writeFileSync(path.join(dir, "unknown.html"), renderPultHtml(unknownPult), "utf8");
+    const staleMarket = buildMarketView(units, "2026-11-10", cfg, undefined, "2026-11-01", {});
+    fs.writeFileSync(path.join(dir, "stale.html"), renderMarket(staleMarket), "utf8");
+
+    const unknownMarket = { ...marketView, updatedAt: undefined, stale: false };
+    fs.writeFileSync(path.join(dir, "unknown.html"), renderMarket(unknownMarket), "utf8");
 
     // Вид менеджера
     const mgrId = basePult.groups[0].managers[0].id;
@@ -546,7 +585,12 @@ describe("волна 2: Playwright UI для «Все договоры за ме
 
       if (reqPath === "/" || reqPath === "/index.html") {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-        res.end(fs.readFileSync(htmlPath, "utf8"));
+        res.end(fs.readFileSync(indexPath, "utf8"));
+        return;
+      }
+      if (reqPath === "/market.html" || reqPath === "/market" || reqPath === "/market/") {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end(fs.readFileSync(marketPath, "utf8"));
         return;
       }
       if (reqPath === "/stale.html" || reqPath === "/unknown.html" || reqPath === "/manager.html") {
@@ -581,26 +625,31 @@ describe("волна 2: Playwright UI для «Все договоры за ме
     if (dir) fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  async function openPage(urlPath: string, width = 1440): Promise<{ page: Page; errors: string[] }> {
+  async function openPage(
+    urlPath: string,
+    width = 1440,
+    beforeGoto?: (page: Page) => void
+  ): Promise<{ page: Page; errors: string[] }> {
     const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message));
     await page.route("https://fonts.**/*", (route) => route.abort());
+    if (beforeGoto) beforeGoto(page);
     await page.goto(urlPath.startsWith("file://") ? urlPath : `${baseUrl}${urlPath}`);
     return { page, errors };
   }
 
   it("открытие/закрытие с клавиатуры, возврат фокуса, ленивая загрузка, порционная выдача, сверка и проверка на 1440/375 px", async () => {
     const marketRequests: string[] = [];
-    const { page, errors } = await openPage("/", 1440);
-    page.on("request", (req) => {
-      const p = new URL(req.url()).pathname;
-      if (p.startsWith("/market/")) marketRequests.push(p);
+    const { page, errors } = await openPage("/market.html#ip/2026-10", 1440, (p) => {
+      p.on("request", (req) => {
+        const pathname = new URL(req.url()).pathname;
+        if (pathname.startsWith("/market/")) marketRequests.push(pathname);
+      });
     });
     try {
-      // Главная страница «Сегодня» и стартовый «Рынок» не запрашивают полный список договоров до открытия пользователем
+      // Отдельная страница рынка не запрашивает полный список договоров до открытия пользователем
       expect(marketRequests).toEqual([]);
-      await page.locator('.sections a[data-t="market"]').click();
       await page.waitForSelector("#tab-ip [data-market-all-toggle]");
       expect(marketRequests).toEqual([]);
 
@@ -670,7 +719,7 @@ describe("волна 2: Playwright UI для «Все договоры за ме
 
   it("пустой месяц, ошибка + повтор и состояния свежести (stale / неизвестна)", async () => {
     // 1. Пустой месяц (2026-11 из educationPending)
-    const { page, errors } = await openPage("/#ip/2026-11", 1440);
+    const { page, errors } = await openPage("/market.html#ip/2026-11", 1440);
     try {
       await page.locator("#tab-ip [data-market-all-toggle]").click();
       await page.waitForFunction(() =>
@@ -722,7 +771,7 @@ describe("волна 2: Playwright UI для «Все договоры за ме
   }, 30_000);
 
   it("file:// и 404 показывают «доступен только краткий список»", async () => {
-    const fileRes = await openPage(`${pathToFileURL(htmlPath).href}#ip/2026-10`, 1440);
+    const fileRes = await openPage(`${pathToFileURL(marketPath).href}#ip/2026-10`, 1440);
     try {
       await fileRes.page.locator("#tab-ip [data-market-all-toggle]").click();
       await fileRes.page.waitForSelector("#tab-ip .market-all-state");
@@ -740,7 +789,7 @@ describe("волна 2: Playwright UI для «Все договоры за ме
       }
       return false;
     };
-    const missingRes = await openPage("/#kt/2026-10", 1440);
+    const missingRes = await openPage("/market.html#kt/2026-10", 1440);
     try {
       await missingRes.page.locator("#tab-kt [data-market-all-toggle]").click();
       await missingRes.page.waitForFunction(() =>
@@ -754,7 +803,7 @@ describe("волна 2: Playwright UI для «Все договоры за ме
   }, 30_000);
 
   it("защита от гонок: медленный ответ старого месяца/направления не перезаписывает новый выбор", async () => {
-    const { page, errors } = await openPage("/#ip/2026-10", 1440);
+    const { page, errors } = await openPage("/market.html#ip/2026-10", 1440);
     try {
       // 1. Смена месяца во время медленного ответа (2026-10 -> 2026-09)
       let slowIpOctResponded = false;
@@ -807,9 +856,9 @@ describe("волна 2: Playwright UI для «Все договоры за ме
     }
   }, 30_000);
 
-  it("КТ работает с клавиатуры без переполнения на 375 px, роль manager видит Рынок, в ТВ Рынок скрыт", async () => {
+  it("КТ работает с клавиатуры без переполнения на 375 px, роль manager видит Рынок, ТВ удалён и Рынок не скрывает", async () => {
     // КТ на 375 px
-    const ktRes = await openPage("/#kt/2026-10", 375);
+    const ktRes = await openPage("/market.html#kt/2026-10", 375);
     try {
       const toggleBtn = ktRes.page.locator("#tab-kt [data-market-all-toggle]");
       await toggleBtn.focus();
@@ -823,7 +872,7 @@ describe("волна 2: Playwright UI для «Все договоры за ме
     }
 
     // Роль manager
-    const mgrRes = await openPage("/manager.html#ip/2026-10", 1440);
+    const mgrRes = await openPage("/market.html#ip/2026-10", 1440);
     try {
       await mgrRes.page.locator("#tab-ip [data-market-all-toggle]").click();
       await mgrRes.page.waitForSelector("#tab-ip .market-all-rows .r:not(.head)");
@@ -833,14 +882,20 @@ describe("волна 2: Playwright UI для «Все договоры за ме
       await mgrRes.page.close();
     }
 
-    // ТВ-режим: «Рынок» не виден
-    const tvRes = await openPage("/#ip/2026-10", 1440);
+    // ТВ-режим удалён: «Рынок» и разделы остаются видимыми, клавиша T и ?tv=1 ничего не скрывают
+    const tvRes = await openPage("/market.html#ip/2026-10", 1440);
     try {
-      await tvRes.page.locator("#tvBtn").click();
-      expect(await tvRes.page.evaluate(() => document.body.classList.contains("tv"))).toBe(true);
-      expect(await tvRes.page.locator("#tab-ip").isVisible()).toBe(false);
-      expect(await tvRes.page.locator("#tab-kt").isVisible()).toBe(false);
-      expect(await tvRes.page.locator(".sections").isVisible()).toBe(false);
+      expect(await tvRes.page.locator("#tvBtn, #scenes, .tv-cycle").count()).toBe(0);
+      await tvRes.page.keyboard.press("t");
+      expect(await tvRes.page.evaluate(() => document.body.classList.contains("tv"))).toBe(false);
+      expect(await tvRes.page.locator("#tab-ip").isVisible()).toBe(true);
+      expect(await tvRes.page.locator(".sections").isVisible()).toBe(true);
+      // Прямой вход с ?tv=1 — обычная страница без body.tv и сцен
+      await tvRes.page.goto(`${baseUrl}/market.html?tv=1#ip/2026-10`);
+      expect(await tvRes.page.evaluate(() => document.body.classList.contains("tv"))).toBe(false);
+      expect(await tvRes.page.locator("#tvBtn, #scenes, .tv-cycle").count()).toBe(0);
+      expect(await tvRes.page.locator("#tab-ip").isVisible()).toBe(true);
+      expect(await tvRes.page.locator(".sections").isVisible()).toBe(true);
       expect(tvRes.errors).toEqual([]);
     } finally {
       await tvRes.page.close();

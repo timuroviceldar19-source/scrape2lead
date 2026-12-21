@@ -209,8 +209,10 @@
       ? opMarginRow.years[yrIdx]
       : (rev ? op / rev : null);
     const rosVal = rosRow && rosRow.years[yrIdx] != null ? rosRow.years[yrIdx] : (rev ? net / rev : null);
+    const rosFromFile = Boolean(rosRow && rosRow.years[yrIdx] != null);
+    const netDupRows = netRow && netRow.code ? R.rows.filter((r) => r.code === netRow.code).length : 0;
 
-    return { revRow, grossRow, opRow, netRow, rev, gross, op, net, marginVal, markupVal, opMarginVal, rosVal };
+    return { revRow, grossRow, opRow, netRow, rev, gross, op, net, marginVal, markupVal, opMarginVal, rosVal, rosFromFile, netDupRows };
   }
 
   function renderReportSwitcher() {
@@ -289,13 +291,23 @@
     const tileHtml = (label, value, sub, bad) =>
       `<div class="fr-tile${bad ? " is-bad" : ""}"><span class="label">${label}</span><div class="v">${big(value)}</div><div class="sub">${sub}</div></div>`;
 
+    // ROS не пересчитываем: показываем значение из файла (или честный расчёт) и подписываем базу.
+    const rosBase = k.rosVal != null ? (() => {
+      const parts = [k.rosFromFile ? "база ROS: строка ROS файла" : "расчёт: чистая прибыль / выручка"];
+      if (k.netRow) {
+        parts.push(`прибыль по строке ${esc(k.netRow.code)} — <b>${money(k.net)}</b>${k.netDupRows > 1 ? ` (первая из ${k.netDupRows} строк ${esc(k.netRow.code)} в файле, до «Расходов 2025 года»)` : ""}`);
+      }
+      if (k.revRow) parts.push(`выручка 010 — <b>${money(k.rev)}</b>`);
+      return parts.join("; ");
+    })() : "";
+
     return `<section class="block" id="fr-summary">
       <div class="block-head"><h2><span class="idx">01</span>Ключевые показатели · ${esc(entry.name)} · ${esc(yearLabel(yr))}</h2><span class="meta">${esc(entry.name)}${R.unitLabel ? ` · ${esc(R.unitLabel)}` : ""}</span></div>
       <div class="fr-tiles">
         ${tileHtml("Выручка", k.rev, prevNote(k.revRow) || "строка 010", false)}
         ${tileHtml("Валовая прибыль", k.gross, `${k.marginVal != null ? `маржа <b>${pct(k.marginVal)}</b>` : ""}${k.markupVal != null ? ` · наценка <b>${pct(k.markupVal)}</b>` : ""}${prevYr ? `<br>${prevNote(k.grossRow)}` : ""}`, k.gross < 0)}
         ${tileHtml("Операционная прибыль", k.op, `${k.opMarginVal != null ? `рентабельность <b class="${k.opMarginVal < 0 ? "bad" : ""}">${pct(k.opMarginVal)}</b>` : ""}${prevYr ? `<br>${prevNote(k.opRow)}` : ""}`, k.op < 0)}
-        ${tileHtml("Чистая прибыль", k.net, `${k.rosVal != null ? `ROS <b class="${k.rosVal < 0 ? "bad" : ""}">${pct(k.rosVal)}</b>` : ""}${prevYr ? `<br>${prevNote(k.netRow)}` : ""}`, k.net < 0)}
+        ${tileHtml("Чистая прибыль", k.net, `${k.rosVal != null ? `ROS <b class="${k.rosVal < 0 ? "bad" : ""}">${pct(k.rosVal)}</b>${rosBase ? `<br><span class="fr-base">${rosBase}</span>` : ""}` : ""}${prevYr ? `<br>${prevNote(k.netRow)}` : ""}`, k.net < 0)}
       </div>
     </section>`;
   }
@@ -416,11 +428,124 @@
     return html;
   }
 
+  function cellText(value, isPercent) {
+    if (value == null || (isPercent ? Math.abs(value) < 0.00005 : Math.abs(value) < 0.5)) return "—";
+    return isPercent ? pct(value) : amt(value);
+  }
+
+  function safePeriodLabel(y) {
+    return monthsCaption(y && y.months) || String(y && y.year ? y.year : "");
+  }
+
+  function shortMonthLabel(ym) {
+    const mi = Number(String(ym).slice(5, 7)) - 1;
+    return `${MONTHS_GEN_SHORT[mi] || ym} ${String(ym).slice(0, 4)}`;
+  }
+
+  function companyReports() {
+    return REPORTS.map((rep, idx) => ({ rep, idx, id: companyId(rep, idx), name: companyName(rep, idx) }))
+      .filter((x) => !x.rep.isConsolidated);
+  }
+
+  function findCompanyForLabel(label, companies) {
+    const key = norm(label);
+    if (!key) return null;
+    return companies.find(({ rep, idx, name }) => {
+      const variants = [rep.organization, rep.sheetName, rep.id, name].map(norm).filter(Boolean);
+      return variants.some((v) => v === key || v.includes(key) || key.includes(v));
+    }) || null;
+  }
+
+  // Сверка консолидации с компаниями по уже имеющимся числам (без пересчёта и без выдумывания статей ВГО).
+  function buildConsolidationIssues(R, companies) {
+    const yearIssues = [];
+    const seenCodes = new Set();
+    for (const row of R.rows) {
+      if (!/^\d{3}$/.test(row.code || "") || seenCodes.has(row.code)) continue;
+      seenCodes.add(row.code);
+      for (let yi = 0; yi < (R.years || []).length; yi++) {
+        const yr = R.years[yi];
+        const consVal = row.years ? row.years[yi] : null;
+        if (consVal == null) continue;
+        let sum = 0;
+        let matched = false;
+        for (const { rep } of companies) {
+          const crow = findRow(rep, row.code);
+          if (!crow) continue;
+          const ci = (rep.years || []).findIndex((cy) => String(cy.year) === String(yr.year));
+          if (ci < 0 || crow.years?.[ci] == null) continue;
+          sum += crow.years[ci];
+          matched = true;
+        }
+        if (matched && Math.abs(consVal - sum) >= 0.5) {
+          yearIssues.push({ code: row.code, year: yr, cons: consVal, sum, diff: consVal - sum });
+        }
+      }
+    }
+
+    const monthIssues = [];
+    const seenMonth = new Set();
+    for (const row of R.rows) {
+      if (!/^\d{3}$/.test(row.code || "") || !row.breakdownKey) continue;
+      const sec = R.breakdowns[row.breakdownKey];
+      if (!sec) continue;
+      for (const item of sec.items || []) {
+        const co = findCompanyForLabel(item.label, companies);
+        if (!co) continue;
+        const crow = findRow(co.rep, row.code);
+        if (!crow || !crow.months || !item.months) continue;
+        const months = Object.keys(item.months).filter((ym) => ym in crow.months).sort().reverse();
+        for (const ym of months) {
+          const key = `${row.code}|${norm(item.label)}|${ym}`;
+          if (seenMonth.has(key)) continue;
+          const iv = item.months[ym] || 0;
+          const cv = crow.months[ym] || 0;
+          if (Math.abs(iv - cv) < 0.5) continue;
+          seenMonth.add(key);
+          monthIssues.push({
+            code: row.code,
+            companyLabel: item.label,
+            companyId: co.id,
+            ym,
+            cons: iv,
+            companyVal: cv
+          });
+        }
+      }
+    }
+    return { yearIssues, monthIssues };
+  }
+
+  function renderConsolidationNote(entry) {
+    const R = entry.report;
+    if (!R.isConsolidated) return "";
+    const companies = companyReports();
+    if (!companies.length) {
+      return `<section class="fr-disclosure" id="fr-consolidation-note" role="note" aria-label="Сверка консолидации с компаниями">
+        <p><b>Консолидация ≠ сумме компаний — требуется сверка.</b> В файле нет отдельных ОПиУ компаний для сверки; консолидированные строки показаны как есть, без пересчёта.</p>
+      </section>`;
+    }
+    const issues = buildConsolidationIssues(R, companies);
+    const yearTxt = issues.yearIssues.map((x) =>
+      `строка ${esc(x.code)} (${esc(safePeriodLabel(x.year))}): в консолидации ${amt(x.cons)}, сумма ОПиУ компаний ${amt(x.sum)} (расхождение ${amt(x.diff)})`
+    ).join("; ");
+    const monthExamples = issues.monthIssues.slice(0, 3).map((x) =>
+      `${esc(x.companyLabel)}, строка ${esc(x.code)}, ${esc(shortMonthLabel(x.ym))}: в консолидации ${amt(x.cons)}, в ОПиУ компании ${amt(x.companyVal)}`
+    ).join("; ");
+    const monthCount = issues.monthIssues.length;
+    return `<section class="fr-disclosure" id="fr-consolidation-note" role="note" aria-label="Сверка консолидации с компаниями">
+      <p><b>Консолидация ≠ сумме компаний — требуется сверка.</b> Консолидированные строки «${esc(entry.name)}» не равны сумме ОПиУ компаний (${esc(companies.map((c) => c.name).join(", "))})${yearTxt ? `: ${yearTxt}` : ""}.</p>
+      ${monthExamples ? `<p>Расхождения по компаниям и месяцам (всего ${plural(monthCount, ["расхождение", "расхождения", "расхождений"])}): ${monthExamples}${monthCount > 3 ? `; и ещё ${plural(monthCount - 3, ["расхождение", "расхождения", "расхождений"])}` : ""}.</p>` : ""}
+      <p class="fr-disclosure-sub">Причины расхождений в файле не расшифрованы; строки не суммируются и не пересчитываются.</p>
+    </section>`;
+  }
+
   function renderTable(entry) {
     const R = entry.report;
     const cols = activeColumns(R);
     const yearsDesc = [...R.years].reverse();
     const hasOpen = openSections.size > 0;
+    const colSpan = cols.length + 1;
 
     let chips = `<div class="chips" role="group" aria-label="Период ОПиУ">
       <button type="button" data-fr-mode="years" aria-pressed="${viewMode === "years" ? "true" : "false"}">Годовая статика</button>
@@ -429,8 +554,59 @@
       ).join("")}
     </div>`;
 
+    // Повторные строки итога (тот же код и подпись, например 200/500): одна строка в таблице, вторая — пояснением.
+    const firstByKey = new Map();
+    const dupOf = new Map();
+    for (const row of R.rows) {
+      if (!/^\d{3}$/.test(row.code || "")) continue;
+      const key = `${row.code}|${norm(row.label)}`;
+      const first = firstByKey.get(key);
+      if (first) dupOf.set(row, first);
+      else firstByKey.set(key, row);
+    }
+
+    // «Расходы YYYY года» — отдельная база прошлого года, стоящая в колонке текущего года.
+    const priorRows = [];
+    for (const row of R.rows) {
+      const m = /^Расходы\s+(\d{4})\s+года$/i.exec(String(row.label || "").trim());
+      if (!m) continue;
+      const nonzero = cols.map((c) => ({ label: c.label, value: c.readRow(row) }))
+        .filter((x) => Math.abs(Number(x.value) || 0) >= 0.5);
+      const ownIdx = R.years.findIndex((y) => String(y.year) === m[1]);
+      priorRows.push({ row, labelYear: m[1], nonzero, ownVal: ownIdx >= 0 ? row.years?.[ownIdx] : null });
+    }
+    const priorByRow = new Map(priorRows.map((x) => [x.row, x]));
+    const priorRowLabel = priorRows.length ? priorRows[0].row.label : "";
+    const lastColLabel = cols[cols.length - 1]?.label || "";
+    const sepDone = new Set();
+
     let tbody = "";
     for (const row of R.rows) {
+      if (dupOf.has(row)) {
+        const first = dupOf.get(row);
+        const firstVals = cols.map((c) => `${esc(c.label)}: ${esc(cellText(c.readRow(first), first.isPercent))}`).join(" · ");
+        const dupVals = cols.map((c) => `${esc(c.label)}: ${esc(cellText(c.readRow(row), row.isPercent))}`).join(" · ");
+        const hasBd = Boolean(row.breakdownKey && R.breakdowns[row.breakdownKey]);
+        const dupOpen = hasBd && openSections.has(row.breakdownKey);
+        const reason = priorRowLabel
+          ? `Вторая строка ${esc(row.code)} «${esc(row.label)}» в файле — другая база (после «${esc(priorRowLabel)}»).`
+          : `Повтор строки ${esc(row.code)} «${esc(row.label)}» в файле.`;
+        tbody += `<tr class="fr-dup-note" data-dup-code="${esc(row.code)}"><td colspan="${colSpan}">
+          <b>${reason}</b> В файле: ${dupVals}. Не суммируется с первой строкой ${esc(row.code)} (${firstVals}) — в таблице одна строка итога, вторая показана только как пояснение; требуется сверка.
+          ${hasBd ? `<div><button type="button" class="btn fr-dup-toggle" data-sec-toggle="${esc(row.breakdownKey)}" aria-expanded="${dupOpen ? "true" : "false"}">${dupOpen ? "Скрыть" : "Показать"} расшифровку второй строки ${esc(row.code)}</button></div>` : ""}
+        </td></tr>`;
+        if (dupOpen) tbody += renderBreakdownRows(R, row, cols);
+        continue;
+      }
+
+      const prior = priorByRow.get(row);
+      if (prior && !sepDone.has(prior)) {
+        sepDone.add(prior);
+        const colLabels = prior.nonzero.map((x) => x.label).join(", ");
+        const ownTxt = prior.ownVal == null ? "нет данных" : (Math.abs(prior.ownVal) < 0.5 ? "0" : amt(prior.ownVal));
+        tbody += `<tr class="fr-prior-sep"><td colspan="${colSpan}"><b>Расходы прошлого года (${esc(prior.labelYear)})</b> — в файле сумма стоит в колонке «${esc(colLabels)}» (в ${esc(prior.labelYear)} — ${esc(ownTxt)}); это отдельная база, не смешивается с ${esc(lastColLabel)}, требуется сверка.</td></tr>`;
+      }
+
       const hasBreakdown = Boolean(row.breakdownKey && R.breakdowns[row.breakdownKey]);
       const isOpen = hasBreakdown && openSections.has(row.breakdownKey);
       const sec = hasBreakdown ? R.breakdowns[row.breakdownKey] : null;
@@ -438,17 +614,22 @@
       if (row.isBold) cls.push("is-bold");
       if (row.isPercent) cls.push("is-pct");
       if (hasBreakdown) cls.push("is-expandable");
+      if (prior) cls.push("is-prior-year");
 
       const codeBadge = /^\d{3}$/.test(row.code) ? `<span class="fr-code">${esc(row.code)}</span>` : "";
       const activeCount = sec ? sec.items.filter((it) => itemHasNonZero(it, cols)).length : 0;
       const countBadge = hasBreakdown && activeCount > 0 ? `<span class="fr-pill">${activeCount}</span>` : "";
 
-      const firstCell = hasBreakdown
+      const priorBadge = prior
+        ? `<span class="fr-year-badge">${esc(prior.labelYear)} год · сумма в колонке «${esc(prior.nonzero.map((x) => x.label).join(", "))}» (в ${esc(prior.labelYear)} — ${Math.abs(Number(prior.ownVal) || 0) < 0.5 ? "0" : esc(cellText(prior.ownVal, false))}) · отдельная база, не смешивать с ${esc(lastColLabel)} — требуется сверка</span>`
+        : "";
+      const toggleBtn = hasBreakdown
         ? `<button type="button" class="fr-toggle" data-sec-toggle="${esc(row.breakdownKey)}" aria-expanded="${isOpen ? "true" : "false"}">
             <span class="fr-chev" aria-hidden="true">▸</span>
             <span>${codeBadge}${esc(row.label)}${countBadge}</span>
           </button>`
         : `${codeBadge}${esc(row.label)}`;
+      const firstCell = prior ? `<div class="fr-prior-cell">${toggleBtn}${priorBadge}</div>` : toggleBtn;
 
       const cells = cols.map((c) => formatCell(c.readRow(row), row.isPercent, c.isTotal)).join("");
       tbody += `<tr class="${cls.join(" ")}"${hasBreakdown ? ` data-sec-row="${esc(row.breakdownKey)}"` : ""}><td>${firstCell}</td>${cells}</tr>`;
@@ -790,7 +971,7 @@
     if (R.warnings && R.warnings.length) {
       html += `<section class="block" id="f-warnings"><div class="note-warn">Сверка расшифровки ОПиУ (${esc(entry.name)}): ${R.warnings.map(esc).join("; ")}.</div></section>`;
     }
-    html += renderCompanyBanner(entry) + renderSummary(entry) + renderTable(entry);
+    html += renderCompanyBanner(entry) + renderSummary(entry) + renderConsolidationNote(entry) + renderTable(entry);
     el.innerHTML = html;
     syncTableOverflow();
   }

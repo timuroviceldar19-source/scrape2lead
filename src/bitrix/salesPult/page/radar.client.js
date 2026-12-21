@@ -164,6 +164,75 @@
     document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshLiveBadges(); });
   }
 
+  // Карточки последнего рендера для кнопки «Скопировать для чата»: текст собирается в момент клика,
+  // чтобы «Запас времени» был актуальным. Ключ включает вкладку/тип/колонку, чтобы не было коллизий.
+  const radarCopyCards = new Map();
+  function registerCopyCard(card, groupKey) {
+    const key = `${groupKey}:${card.sourceType || "lot"}:${card.id}:${card.column || ""}`;
+    radarCopyCards.set(key, card);
+    return key;
+  }
+  function formatDeadline(endAt) {
+    const ms = parseAlmatyEnd(endAt);
+    if (ms === null) return "";
+    const iso = new Date(ms + ALMATY_OFFSET_MS).toISOString();
+    const hasTime = /\d{2}:\d{2}/.test(String(endAt).slice(10));
+    return `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}${hasTime ? ` ${iso.slice(11, 16)}` : ""}`;
+  }
+  function reserveText(card, nowMs) {
+    if (card.column === "secondChance") return "закупка не состоялась";
+    if (card.column === "missed") return "срок подачи истёк";
+    const msLeft = msLeftOf(card, nowMs);
+    if (msLeft == null) return "не указан";
+    if (msLeft <= 0) return "приём окончен";
+    const totalMin = Math.max(1, Math.floor(msLeft / 60_000));
+    const days = Math.floor(totalMin / 1440);
+    const hours = Math.floor((totalMin % 1440) / 60);
+    const minutes = totalMin % 60;
+    if (days > 0) return `осталось ${days} д${hours ? ` ${hours} ч` : ""}`;
+    if (hours > 0) return `осталось ${hours} ч${minutes ? ` ${minutes} мин` : ""}`;
+    return `осталось ${minutes} мин`;
+  }
+  function buildChatCopyText(card, nowMs = Date.now()) {
+    const lotLabel = card.sourceType === "plan"
+      ? `План №${card.planNumber || card.id}`
+      : `Лот ${card.lotNumber || "—"}`;
+    const deadline = formatDeadline(card.endAt);
+    const lotUrl = safeHttps(card.lotUrl) || safeHttps(card.announceUrl) || safeHttps(card.dealUrl);
+    const customer = card.customerName || "не указан";
+    const customerBin = card.customerBin && !customer.includes(String(card.customerBin))
+      ? ` (БИН ${card.customerBin})`
+      : "";
+    return [
+      `${lotLabel} — ${card.itemName || card.title || ""}`.trim(),
+      `Заказчик: ${customer}${customerBin}`,
+      `Сумма: ${money(card.sum)}`,
+      `Срок подачи: ${deadline ? `${deadline} (Алматы)` : card.column === "secondChance" ? "закупка не состоялась" : "не указан"}`,
+      `Запас времени: ${reserveText(card, nowMs)}`,
+      `Ссылка: ${lotUrl || "нет"}`
+    ].join("\n");
+  }
+  async function copyTextToClipboard(text) {
+    let copied = false;
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      } catch { /* Попробуем запасной способ через выделение. */ }
+    }
+    if (!copied) {
+      const field = document.createElement("textarea");
+      field.value = text;
+      field.readOnly = true;
+      field.style.cssText = "position:fixed;top:0;left:0;opacity:0";
+      document.body.append(field);
+      field.select();
+      try { copied = document.execCommand("copy"); } catch { /* Игнорируем отказ браузера. */ }
+      field.remove();
+    }
+    return copied;
+  }
+
   function renderCard(card, hintsFor, groupKey) {
     const hints = hintsFor?.(card, card.qty > 0 ? card.sum / card.qty : 0);
 
@@ -172,6 +241,7 @@
     const lotLabel = card.sourceType === "plan" ? "План ЭГЗ ↗" : "Лот ЭГЗ ↗";
     const end = liveEnd(card);
     const searchKeys = [card.lotNumber, card.planNumber, ...(card.linkedPlans || []).map((p) => p.planNumber)].filter(Boolean).join(" ");
+    const copyKey = registerCopyCard(card, groupKey);
 
     return `
       <div class="radar-card" data-deal-id="${esc(card.id)}" data-search-keys="${esc(searchKeys)}"${end ? ` data-end="${esc(end)}"` : ""}>
@@ -198,6 +268,10 @@
           <div class="radar-links">
             ${card.dealUrl ? link(card.dealUrl, dealLabel) : ""}
             ${lotLink ? `${card.dealUrl ? " · " : ""}${link(lotLink, lotLabel)}` : ""}
+          </div>
+          <div class="radar-card-copy" style="flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;">
+            <button type="button" class="btn radar-copy-btn" data-radar-copy="${esc(copyKey)}" style="padding:3px 8px;font-size:11px;line-height:1.3;">Скопировать для чата</button>
+            <span class="radar-copy-status" aria-live="polite" style="font-size:11px;color:var(--ink-2);"></span>
           </div>
         </div>
       </div>
@@ -250,6 +324,7 @@
     const lotLink = card.lotUrl || card.announceUrl;
     const closedAt = formatClosedAt(card.endAt);
     const searchKeys = [card.lotNumber, card.planNumber, ...(card.linkedPlans || []).map((p) => p.planNumber)].filter(Boolean).join(" ");
+    const copyKey = registerCopyCard(card, groupKey);
     return `
       <li class="radar-missed-row" data-deal-id="${esc(card.id)}" data-search-keys="${esc(searchKeys)}">
         <div class="radar-missed-main">
@@ -261,6 +336,10 @@
           ${closedAt ? `<span class="radar-badge bad">приём закрыт ${esc(closedAt)}</span>` : ""}
           <span class="radar-mgr">${esc(card.managerName)}</span>
           <span class="radar-links">${card.dealUrl ? link(card.dealUrl, `Сделка #${card.id} ↗`) : ""}${lotLink ? `${card.dealUrl ? " · " : ""}${link(lotLink, "Лот ЭГЗ ↗")}` : ""}</span>
+          <span class="radar-copy-wrap" style="display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;">
+            <button type="button" class="btn radar-copy-btn" data-radar-copy="${esc(copyKey)}" style="padding:3px 8px;font-size:11px;line-height:1.3;">Скопировать для чата</button>
+            <span class="radar-copy-status" aria-live="polite" style="font-size:11px;color:var(--ink-2);"></span>
+          </span>
         </div>
         ${renderPlanOrigin(card, groupKey)}
       </li>
@@ -384,7 +463,13 @@
     }
 
     const filterByMgrMethod = (card) => {
-      if (state.managerId && String(card.managerId) !== state.managerId) return false;
+      if (state.managerId) {
+        const ownManager = String(card.managerId || "") === state.managerId;
+        // Сводный лот принадлежит команде: менеджер, чей план входит в лот, тоже должен его видеть.
+        const linkedManager = Boolean(card.isConsolidated) && Array.isArray(card.linkedPlans)
+          && card.linkedPlans.some((p) => String(p.managerId || "") === state.managerId);
+        if (!ownManager && !linkedManager) return false;
+      }
       if (state.method && card.method !== state.method) return false;
       return true;
     };
@@ -409,24 +494,57 @@
       const baseSubmit = group.submitToday.filter(filterByMgrMethod);
       const baseDisc = group.discussion.filter(filterByMgrMethod);
       const baseSecond = group.secondChance.filter(filterByMgrMethod);
+      const baseMissed = missedAll.filter(filterByMgrMethod);
 
       const todayCards = baseSubmit.filter(c => c.isToday);
       const within48hCards = baseSubmit.filter(c => c.isToday || c.isWithin48h);
 
-      let submitCards = baseSubmit.filter(matchesSearch);
+      const foundSubmitBase = baseSubmit.filter(matchesSearch);
+      let submitCards = foundSubmitBase;
       if (state.timeFilter === "today") {
         submitCards = submitCards.filter(c => c.isToday);
       } else if (state.timeFilter === "48h") {
         submitCards = submitCards.filter(c => c.isToday || c.isWithin48h);
       }
-      const discCards = baseDisc.filter(matchesSearch);
-      const secondCards = baseSecond.filter(matchesSearch);
-      const baseMissed = missedAll.filter(filterByMgrMethod);
+      const foundDisc = baseDisc.filter(matchesSearch);
+      const foundSecond = baseSecond.filter(matchesSearch);
+      const foundMissed = baseMissed.filter(matchesSearch);
+
+      const query = (state.searchQuery || "").trim();
+      const isSearch = query.length > 0;
+
+      if (isSearch) {
+        // В режиме поиска KPI считаются по найденным карточкам (все колонки, включая пропущенные).
+        const foundToday = foundSubmitBase.filter(c => c.isToday);
+        const foundWithin48h = foundSubmitBase.filter(c => c.isToday || c.isWithin48h);
+        return {
+          missedCount: foundMissed.length,
+          missedSum: sumOf(foundMissed),
+          missedCards: foundMissed,
+          todayCount: foundToday.length,
+          todaySum: sumOf(foundToday),
+          within48hCount: foundWithin48h.length,
+          within48hSum: sumOf(foundWithin48h),
+          totalCount: submitCards.length + foundDisc.length + foundSecond.length,
+          totalSum: sumOf(submitCards) + sumOf(foundDisc) + sumOf(foundSecond),
+          discCount: foundDisc.length,
+          discSum: sumOf(foundDisc),
+          secondCount: foundSecond.length,
+          secondSum: sumOf(foundSecond),
+          submitCards,
+          discCards: foundDisc,
+          secondCards: foundSecond,
+          submitColTitle: submitColTitles[state.timeFilter] || "Все в приёме",
+          isSearch: true,
+          searchQuery: query,
+          foundAny: submitCards.length + foundDisc.length + foundSecond.length + foundMissed.length > 0
+        };
+      }
 
       return {
         missedCount: baseMissed.length,
         missedSum: sumOf(baseMissed),
-        missedCards: baseMissed.filter(matchesSearch),
+        missedCards: baseMissed,
         todayCount: todayCards.length,
         todaySum: sumOf(todayCards),
         within48hCount: within48hCards.length,
@@ -438,13 +556,17 @@
         secondCount: baseSecond.length,
         secondSum: sumOf(baseSecond),
         submitCards,
-        discCards,
-        secondCards,
-        submitColTitle: submitColTitles[state.timeFilter] || "Все в приёме"
+        discCards: foundDisc,
+        secondCards: foundSecond,
+        submitColTitle: submitColTitles[state.timeFilter] || "Все в приёме",
+        isSearch: false,
+        searchQuery: "",
+        foundAny: true
       };
     };
 
     const renderKpisHtml = (d) => `
+      ${d.isSearch ? `<div class="radar-kpi-caption" role="status" style="grid-column:1/-1;margin:0;padding:8px 12px;border:1px solid var(--rule-2);border-radius:8px;background:var(--sheet);font:500 12px var(--mono);color:var(--ink-2);min-width:0;overflow-wrap:anywhere;">Найдено по запросу: «${esc(d.searchQuery)}»</div>` : ""}
       <div class="tile">
         <span class="label">В работе на радаре</span>
         <div class="v">${fmt(d.totalCount)}${NB}<small>${lotWord(d.totalCount)}</small></div>
@@ -483,6 +605,7 @@
     `;
 
     const renderGridHtml = (d) => `
+      ${d.isSearch && !d.foundAny ? `<p class="radar-empty muted" role="status" style="grid-column:1/-1;margin:0;font-size:13px;">Ничего не найдено</p>` : ""}
       ${renderColumn("submitToday", d.submitColTitle, "01", d.submitCards, state, state.hintsFor, groupKey)}
       ${renderColumn("discussion", "Успеть с замечанием", "02", d.discCards, state, state.hintsFor, groupKey)}
       ${renderColumn("secondChance", "Второй шанс", "03", d.secondCards, state, state.hintsFor, groupKey)}
@@ -551,6 +674,7 @@
     `;
 
     container.innerHTML = html;
+    if (window.__enhanceXScroll) window.__enhanceXScroll(container);
 
     const kpisEl = container.querySelector(".radar-kpis");
     const gridEl = container.querySelector(".radar-grid");
@@ -561,7 +685,8 @@
       if (!missedEl) return;
       missedEl.innerHTML = renderMissed(d.missedCount, d.missedCards, state.missedOpen, groupKey);
       const details = missedEl.querySelector("details.radar-missed");
-      if (details) details.addEventListener("toggle", () => { state.missedOpen = details.open; });
+      if (details) details.addEventListener("toggle", () => { state.missedOpen = details.open; if (window.__enhanceXScroll) window.__enhanceXScroll(missedEl); });
+      if (window.__enhanceXScroll) window.__enhanceXScroll(missedEl);
     };
     renderMissedBlock(initialData);
     ensureLiveTimer();
@@ -578,6 +703,7 @@
       if (kpisEl) kpisEl.innerHTML = renderKpisHtml(d);
       if (gridEl) gridEl.innerHTML = renderGridHtml(d);
       renderMissedBlock(d);
+      if (window.__enhanceXScroll) window.__enhanceXScroll(container);
     };
 
     const syncPressedChips = () => {
@@ -592,6 +718,20 @@
       });
     };
 
+    // ?q= и текущий ?f= в hash: replaceState без новой записи истории и без перерисовки input (курсор/выделение целы).
+    const syncHashQuery = () => {
+      const q = (state.searchQuery || "").trim();
+      const params = new URLSearchParams();
+      if (q) params.set("q", q);
+      if (state.timeFilter === "today" || state.timeFilter === "48h") params.set("f", state.timeFilter);
+      const qs = params.toString();
+      const next = `#${tab}${qs ? `?${qs}` : ""}`;
+      if (window.location.hash === next) return;
+      try {
+        history.replaceState(null, "", next);
+      } catch { /* file:// или запрет истории: поиск продолжает работать. */ }
+    };
+
     // Wire search input: update only the columns without touching the input element, preserving cursor & selection
     const searchInput = container.querySelector(".radar-search-input");
     if (searchInput) {
@@ -604,19 +744,39 @@
       searchInput.addEventListener("input", () => {
         state.searchQuery = searchInput.value;
         const d = computeViewData();
+        if (kpisEl) kpisEl.innerHTML = renderKpisHtml(d);
         if (gridEl) gridEl.innerHTML = renderGridHtml(d);
         renderMissedBlock(d);
+        if (window.__enhanceXScroll) window.__enhanceXScroll(container);
+        syncHashQuery();
       });
     }
 
     // Wire clicks on filters and expand buttons
     container.onclick = (e) => {
+      const copyBtn = e.target.closest("button[data-radar-copy]");
+      if (copyBtn) {
+        e.preventDefault();
+        const card = radarCopyCards.get(copyBtn.dataset.radarCopy || "");
+        const statusEl = copyBtn.closest(".radar-card, .radar-missed-row")?.querySelector(".radar-copy-status");
+        if (!card) {
+          if (statusEl) statusEl.textContent = "Не удалось скопировать";
+          return;
+        }
+        const text = buildChatCopyText(card);
+        copyTextToClipboard(text).then((copied) => {
+          if (statusEl) statusEl.textContent = copied ? "Скопировано" : "Не удалось скопировать";
+        });
+        return;
+      }
+
       const expandBtn = e.target.closest("button[data-radar-expand]");
       if (expandBtn) {
         const col = expandBtn.dataset.radarExpand;
         state.expandedCol[col] = true;
         const d = computeViewData();
         if (gridEl) gridEl.innerHTML = renderGridHtml(d);
+        if (window.__enhanceXScroll) window.__enhanceXScroll(container);
         return;
       }
 
@@ -642,6 +802,7 @@
         state.timeFilter = timeBtn.dataset.radarTime || "all";
         syncPressedChips();
         updateDynamicContent();
+        syncHashQuery();
         return;
       }
     };

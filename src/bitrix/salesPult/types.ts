@@ -49,6 +49,14 @@ export type PultViewer =
   | { kind: "rop" }
   | { kind: "rto" };
 
+/** Компактная выжимка рынка для подсказок «Планов» и «Радара» (полный рынок — на market.html). */
+export interface MarketHintKind { kind: string; med: number; usMed: number | null }
+export interface MarketHintCustomer { bin: string; name: string; us: number }
+export interface PultMarketHints {
+  ip?: { kinds: MarketHintKind[]; customers: MarketHintCustomer[]; suppliers: [] } | null;
+  kt?: { kinds: MarketHintKind[]; customers: MarketHintCustomer[]; suppliers: [] } | null;
+}
+
 export interface SalesPultPayload {
   /** Вариант для одного человека: страница закрепляет «Я — …» и прячет недоступные разделы. */
   viewer?: PultViewer;
@@ -69,6 +77,7 @@ export interface SalesPultPayload {
   dynamics: DayDynamic[];
   holidays?: string[];
   market?: MarketView | null;
+  marketHints?: PultMarketHints;
   competitors?: CompetitorsView | null;
   /** Склад 1С штуками по видам товара, без сумм и названий (`stock/availability.ts`). */
   stock?: import("./stock/availability.js").StockAvailability | null;

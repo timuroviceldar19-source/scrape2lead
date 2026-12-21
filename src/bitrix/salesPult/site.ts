@@ -45,10 +45,14 @@ import {
 import type { RegisterView } from "./register/types.js";
 import type { FinanceView } from "./finance/types.js";
 import type { OpiuView } from "./finance/opiuTypes.js";
+import type { MarketView } from "../../kz/market/types.js";
+import type { PultMarketHints, MarketHintKind, MarketHintCustomer } from "./types.js";
+export type { PultMarketHints } from "./types.js";
 
 const pultHtml = fs.readFileSync(new URL("./page/pult.html", import.meta.url), "utf8");
 const regHtml = fs.readFileSync(new URL("./page/reg.html", import.meta.url), "utf8");
 const finHtml = fs.readFileSync(new URL("./page/fin.html", import.meta.url), "utf8");
+const marketHtml = fs.readFileSync(new URL("./page/market.html", import.meta.url), "utf8");
 const finCss = fs.readFileSync(new URL("./page/fin.css", import.meta.url), "utf8");
 const finClientJs = fs.readFileSync(new URL("./page/fin.client.js", import.meta.url), "utf8");
 const finReportsHtml = fs.readFileSync(new URL("./page/fin-reports.html", import.meta.url), "utf8");
@@ -59,13 +63,15 @@ const pultClientJs = fs.readFileSync(new URL("./page/pult.client.js", import.met
 const registerClientJs = fs.readFileSync(new URL("./page/register.client.js", import.meta.url), "utf8");
 const regRunnerClientJs = fs.readFileSync(new URL("./page/reg.client.js", import.meta.url), "utf8");
 const marketClientJs = fs.readFileSync(new URL("./page/market.client.js", import.meta.url), "utf8");
+const marketPageRunnerClientJs = fs.readFileSync(new URL("./page/market.page.client.js", import.meta.url), "utf8");
 
 const plansClientJs = fs.readFileSync(new URL("./page/plans.client.js", import.meta.url), "utf8");
 const radarClientJs = fs.readFileSync(new URL("./page/radar.client.js", import.meta.url), "utf8");
 const competitorsClientJs = fs.readFileSync(new URL("./page/competitors.client.js", import.meta.url), "utf8");
 const stockClientJs = fs.readFileSync(new URL("./page/stock.client.js", import.meta.url), "utf8");
-const pultPageClientJs = `${marketClientJs}\n${stockClientJs}\n${plansClientJs}\n${radarClientJs}\n${competitorsClientJs}\n${pultClientJs}`;
+const pultPageClientJs = `${stockClientJs}\n${plansClientJs}\n${radarClientJs}\n${competitorsClientJs}\n${pultClientJs}`;
 const regPageClientJs = `${registerClientJs}\n${regRunnerClientJs}`;
+const marketPageClientJs = `${marketClientJs}\n${marketPageRunnerClientJs}`;
 
 const PLACEHOLDER_RE = /\/\*__CSS__\*\/|__PAYLOAD__|__VIEW__|__INSIGHTS__|\/\*__CLIENT_JS__\*\//g;
 
@@ -95,6 +101,16 @@ export interface FinReportsPagePayload {
   opiu: OpiuView;
 }
 
+/** Страница «Рынок»: отдельная от главного пульта, чтобы не утяжелять его PAYLOAD. */
+export interface MarketPagePayload {
+  viewer?: import("./types.js").PultViewer;
+  asOfDate: string;
+  generatedAt: string;
+  portal?: string;
+  pultUrl?: string;
+  market: MarketView | null;
+}
+
 export function buildSignals(payload: SalesPultPayload): SignalItem[] {
   return buildPultSignals(payload);
 }
@@ -108,20 +124,93 @@ export function buildPultPageView(payload: SalesPultPayload): PultPageView {
   ) };
 }
 
-export function renderPultHtml(payload: SalesPultPayload): string {
-  const safePayload = { ...payload };
-  if ("register" in safePayload) {
-    delete (safePayload as Record<string, unknown>).register;
+/**
+ * Компактная выжимка рынка для подсказок «Планов» и «Радара» (покупал у нас / медиана побед).
+ * Полный рынок живёт на market.html; в основном PAYLOAD остаются только факты покупок и цены по видам.
+ */
+export function buildPultMarketHints(market: MarketView | null | undefined): PultMarketHints | undefined {
+  if (!market) return undefined;
+  const compactGroup = (group: MarketView["ip"] | MarketView["kt"]) => {
+    if (!group) return null;
+    const kinds: MarketHintKind[] = [];
+    for (const row of group.kinds || []) {
+      if (!row?.kind) continue;
+      kinds.push({ kind: row.kind, med: row.med, usMed: row.usMed ?? null });
+    }
+    const seen = new Set<string>();
+    const customers: MarketHintCustomer[] = [];
+    const addPurchase = (bin: unknown, name: unknown, us: number) => {
+      const b = typeof bin === "string" ? bin.trim() : "";
+      const n = typeof name === "string" ? name.trim() : "";
+      if (!b && !n) return;
+      const key = JSON.stringify([b, n]);
+      if (seen.has(key)) return;
+      seen.add(key);
+      customers.push({ bin: b, name: n, us });
+    };
+    const addSlice = (slice: MarketView["ip"] | MarketView["kt"]) => {
+      if (!slice) return;
+      for (const c of slice.customers || []) {
+        if (Number(c.us) > 0 || (c.contractList || []).some(item => item.us)) {
+          addPurchase(c.bin, c.name, Number(c.us) > 0 ? Number(c.us) : 1);
+        }
+      }
+      for (const supplier of slice.suppliers || []) {
+        if (!supplier.us) continue;
+        for (const item of supplier.contractList || []) {
+          addPurchase((item as unknown as { customerBin?: unknown }).customerBin, item.customer, 1);
+        }
+      }
+    };
+    addSlice(group);
+    for (const [key, view] of Object.entries(group.monthViews || {})) {
+      if (key !== "all") addSlice(view as MarketView["ip"] | MarketView["kt"]);
+    }
+    return { kinds, customers, suppliers: [] as [] };
+  };
+  const ip = compactGroup(market.ip);
+  const kt = compactGroup(market.kt);
+  if (!ip && !kt) return undefined;
+  return { ...(ip ? { ip } : {}), ...(kt ? { kt } : {}) };
+}
+
+function sanitizePultPayload(payload: SalesPultPayload): SalesPultPayload {
+  const clone = { ...payload } as Record<string, unknown>;
+  delete clone.register;
+  delete clone.market;
+  if ("market" in (payload as unknown as Record<string, unknown>) && !("marketHints" in clone)) {
+    const hints = buildPultMarketHints(payload.market);
+    if (hints) clone.marketHints = hints;
   }
+  if (payload.closedMonths && typeof payload.closedMonths === "object") {
+    const closedMonths: Record<string, unknown> = {};
+    for (const [key, month] of Object.entries(payload.closedMonths)) {
+      if (!month || typeof month !== "object") {
+        closedMonths[key] = month;
+        continue;
+      }
+      const clean = { ...(month as unknown as Record<string, unknown>) };
+      delete clean.register;
+      delete clean.market;
+      if ("market" in (month as unknown as Record<string, unknown>) && !("marketHints" in clean)) {
+        const hints = buildPultMarketHints((month as unknown as { market?: MarketView | null }).market);
+        if (hints) clean.marketHints = hints;
+      }
+      closedMonths[key] = clean;
+    }
+    clone.closedMonths = closedMonths;
+  }
+  return clone as unknown as SalesPultPayload;
+}
+
+export function renderPultHtml(payload: SalesPultPayload): string {
+  const safePayload = sanitizePultPayload(payload);
   return renderPultHtmlWithView(safePayload, buildPultPageView(safePayload));
 }
 
 /** Страница из готового представления: вариант роли считает его сам из полного пульта. */
 export function renderPultHtmlWithView(payload: SalesPultPayload, view: PultPageView): string {
-  const safePayload = { ...payload };
-  if ("register" in safePayload) {
-    delete (safePayload as Record<string, unknown>).register;
-  }
+  const safePayload = sanitizePultPayload(payload);
   const replacements: Record<string, string> = {
     "/*__CSS__*/": pultCss,
     "__PAYLOAD__": safeJson(safePayload),
@@ -169,6 +258,16 @@ export function renderFinReportsHtml(payload: FinReportsPagePayload): string {
   };
 
   return finReportsHtml.replace(PLACEHOLDER_RE, (match) => replacements[match] ?? match);
+}
+
+export function renderMarketHtml(payload: MarketPagePayload): string {
+  const replacements: Record<string, string> = {
+    "/*__CSS__*/": pultCss,
+    "__PAYLOAD__": safeJson(payload),
+    "/*__CLIENT_JS__*/": marketPageClientJs
+  };
+
+  return marketHtml.replace(PLACEHOLDER_RE, (match) => replacements[match] ?? match);
 }
 
 export {

@@ -367,7 +367,7 @@ export function buildManagerVariant(input: ManagerVariantInput): ManagerVariant 
 const DEAD_LINKS_RE = /<a\b[^>]*\bhref="(?:\.\/fin(?:-reports)?\.html|(?:\.\/)?#competitors-(?:ip|kt))"[^>]*>[\s\S]*?<\/a>/g;
 const DEAD_PANES_RE = /<div\b[^>]*\bid="tab-competitors-(?:ip|kt)"[^>]*>\s*<\/div>/g;
 
-function stripManagerDeadLinks(html: string): string {
+export function stripManagerDeadLinks(html: string): string {
   return html.replace(DEAD_LINKS_RE, "").replace(DEAD_PANES_RE, "");
 }
 

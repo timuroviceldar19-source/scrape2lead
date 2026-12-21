@@ -69,7 +69,7 @@ describe('Д4б: одна таблица «Команда» и свёрнута�
         expect(errors).toEqual([]);
       }finally{await page.close();}
     },15000);
-    it(`keeps calls analytics collapsed, remembers it across periods and opens it in TV at ${width}`,async()=>{
+    it(`keeps calls analytics collapsed, remembers it across periods and is unaffected by key T (TV removed) at ${width}`,async()=>{
       const payload=sample(),page=await browser.newPage({viewport:{width,height:1000},reducedMotion:'reduce'});
       try{
         await page.setContent(renderPultHtml(payload));
@@ -91,10 +91,11 @@ describe('Д4б: одна таблица «Команда» и свёрнута�
         expect(await page.locator('#calls .calls-more').getAttribute('open')).toBeNull();
         expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
         await page.keyboard.press('t');
-        expect(await page.locator('#scenes i').count()).toBe(4);
-        expect(await page.locator('#calls .calls-more').getAttribute('open')).not.toBeNull();
-        expect(await page.locator('#month .hero').isVisible()).toBe(true);
-        expect(await page.locator('#month .month-tiles').isVisible()).toBe(false);
+        expect(await page.evaluate(()=>document.body.classList.contains('tv'))).toBe(false);
+        expect(await page.locator('#tvBtn, #scenes, .tv-cycle').count()).toBe(0);
+        expect(await page.locator('#scenes i').count()).toBe(0);
+        expect(await page.locator('#calls .calls-more').getAttribute('open')).toBeNull();
+        expect(await page.locator('#month .month-tiles').isVisible()).toBe(true);
         await page.keyboard.press('t');
         expect(await page.locator('#calls .calls-more').getAttribute('open')).toBeNull();
         expect(await page.locator('#month .month-tiles').isVisible()).toBe(true);
@@ -121,7 +122,9 @@ describe('Д4б: одна таблица «Команда» и свёрнута�
       expect(await page.locator('#sales .trow.group').count()).toBe(1);
       expect(await page.locator('#sales .trow.body.tender').count()).toBe(0);
       await page.keyboard.press('t');
-      expect(await page.locator('#scenes i').count()).toBe(4);
+      expect(await page.evaluate(()=>document.body.classList.contains('tv'))).toBe(false);
+      expect(await page.locator('#tvBtn, #scenes, .tv-cycle').count()).toBe(0);
+      expect(await page.locator('#scenes i').count()).toBe(0);
       expect(errors).toEqual([]);
     }finally{await page.close();}
   });

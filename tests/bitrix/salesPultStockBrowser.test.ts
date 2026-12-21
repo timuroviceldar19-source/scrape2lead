@@ -58,7 +58,7 @@ async function gotoTab(page: Page, url: string, tab: string) {
 
 describe("склад на карточках Радара и в открытых планах", () => {
   for (const width of [375, 1440]) {
-    it(`теги склада: точный, частичный, по виду; ТВ их прячет; на ${width}`, async () => {
+    it(`теги склада: точный, частичный, по виду; ТВ удалён и теги не скрывает; на ${width}`, async () => {
       const url = writePage(renderPultHtml(pultPayload()));
       const { page, errors } = await openPage(width);
       try {
@@ -81,9 +81,11 @@ describe("склад на карточках Радара и в открытых
         expect(await page.locator(card("5101")).isVisible()).toBe(true);
         expect(await noOverflow(page)).toBe(true);
 
-        await page.evaluate(() => document.body.classList.add("tv"));
-        expect(await page.locator(card("5101")).evaluate((el) => getComputedStyle(el).display)).toBe("none");
-        await page.evaluate(() => document.body.classList.remove("tv"));
+        await page.keyboard.press("t");
+        expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(false);
+        expect(await page.locator("#tvBtn, #scenes, .tv-cycle").count()).toBe(0);
+        expect(await page.locator(card("5101")).isVisible()).toBe(true);
+        expect(await page.locator(card("5101")).evaluate((el) => getComputedStyle(el).display)).not.toBe("none");
 
         await gotoTab(page, url, "radar-kt");
         expect(await tagText(page, '#tab-radar-kt .radar-card[data-deal-id="5106"] .stock-tag')).toBe("склад: 30 шт · ≈ по виду");

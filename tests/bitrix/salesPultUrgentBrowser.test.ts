@@ -8,10 +8,11 @@ describe('Д3: urgent and register in browser', () => {
   beforeAll(async()=>{browser=await chromium.launch({headless:true});});
   afterAll(async()=>{await browser?.close();});
   for(const width of [1440,375]) {
-    it(`keeps signals TV scene and has no overflow at ${width}`,async()=>{
+    it(`renders signals without TV scene and has no overflow at ${width}`,async()=>{
       const {payload}=fixture();
       payload.outcomeMismatches=[{id:'777',title:'Выдуманная сделка',amount:100,managerId:'888',managerName:'Тестовый владелец',outcome:'won:test'}];
       const page=await browser.newPage({viewport:{width,height:900}});
+      const errors:string[]=[]; page.on('pageerror',e=>errors.push(e.message));
       try {
         await page.clock.install();
         await page.setContent(renderPultHtml(payload));
@@ -21,11 +22,17 @@ describe('Д3: urgent and register in browser', () => {
         expect(await page.locator('.mismatch-row .mgr').innerText()).toContain('Тестовый владелец');
         expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
         await page.keyboard.press('t');
-        await expect.poll(()=>page.locator('#scenes i').count()).toBe(4);
+        expect(await page.evaluate(()=>document.body.classList.contains('tv'))).toBe(false);
+        expect(await page.locator('#tvBtn, #scenes, .tv-cycle').count()).toBe(0);
+        expect(await page.locator('#scenes i').count()).toBe(0);
         await page.clock.fastForward(15_100);
         await page.clock.fastForward(15_100);
         await page.clock.fastForward(15_100);
-        await expect.poll(()=>page.locator('#signals').evaluate(el=>el.classList.contains('scene'))).toBe(true);
+        expect(await page.locator('#signals').isVisible()).toBe(true);
+        await expect.poll(()=>page.locator('#signals').evaluate(el=>el.classList.contains('scene'))).toBe(false);
+        expect(await page.locator('.scene').count()).toBe(0);
+        expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+        expect(errors).toEqual([]);
       } finally {await page.close();}
     });
     it(`renders escaped reconciliation inside 04 with links and empty state at ${width}`,async()=>{

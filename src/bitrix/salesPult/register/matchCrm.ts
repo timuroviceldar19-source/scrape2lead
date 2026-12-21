@@ -85,9 +85,11 @@ export function groupRegisterContracts(rows: RegisterRow[]): RegisterContract[] 
         channel: r.channel,
         group: r.group,
         kind: r.kind,
-        qty: r.qty
+        qty: r.qty,
+        partner: r.partner === true
       });
     } else {
+      existing.partner = existing.partner === true && r.partner === true;
       existing.sale += r.sale;
       if (existing.val !== null && r.val !== null) {
         existing.val += r.val;
@@ -150,6 +152,8 @@ export interface SettledUnmatched {
   extra: CrmWonDeal[];
   /** Сделки, чей договор уже в ОП, но учтён по другой сделке или на другого менеджера. */
   repeats: Array<{ deal: CrmWonDeal; contract: RegisterContract }>;
+  /** Сделки по товарам, поглощённые бюджетом уже учтённого договора (crmExtra). */
+  parts: Array<{ deal: CrmWonDeal; contract: RegisterContract }>;
   /** Договоры ОП без сделки того же заказчика. */
   missing: RegisterContract[];
 }
@@ -170,10 +174,12 @@ export function settleUnmatched(
   for (const m of result.matched) budget.set(m.contract, (budget.get(m.contract) ?? 0) - m.deal.amount);
   const extra: CrmWonDeal[] = [];
   const repeats: SettledUnmatched["repeats"] = [];
+  const parts: SettledUnmatched["parts"] = [];
   for (const deal of result.extra) {
     const part = contracts.find((c) => (budget.get(c) ?? 0) >= deal.amount && sharesCustomerAndManager(c, deal, aliases));
     if (part) {
       budget.set(part, (budget.get(part) ?? 0) - deal.amount);
+      parts.push({ deal, contract: part });
       continue;
     }
     const repeated = contracts.find((c) => checkAmountMatch(c.sale, deal.amount) && sharesCustomer(c, deal));
@@ -183,7 +189,7 @@ export function settleUnmatched(
   const missing = result.missing.filter((c) =>
     !result.extra.some((d) => sharesCustomerAndManager(c, d, aliases)) && !repeats.some((r) => r.contract === c)
   );
-  return { extra, repeats, missing };
+  return { extra, repeats, parts, missing };
 }
 
 function checkAmountMatch(contractSale: number, dealAmount: number): boolean {

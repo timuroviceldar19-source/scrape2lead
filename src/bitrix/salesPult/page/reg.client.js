@@ -16,6 +16,112 @@
   }
   const regEl = document.getElementById("tab-reg");
 
+  /* ---------- W2-H: горизонтальная прокрутка ---------- */
+  const XS_SELECTOR = ".table-scroll, .fin-scroll, .fr-table-wrap, .table-wrap, .comp-chart, .plans-months-scroll, .months-scroll, .chips, .mlabels, .plan-quick-filters, [data-xscroll-container]";
+  const XS_HINT_SELECTOR = ".table-scroll, .fin-scroll, .fr-table-wrap, .table-wrap";
+  const escHtml = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] || c));
+  function xscrollLabel(el) {
+    const labelled = el.closest("[aria-label]");
+    if (labelled && labelled !== el) return labelled.getAttribute("aria-label");
+    const sec = el.closest("section, .block");
+    const h = sec ? sec.querySelector("h2, h3, .block-head") : null;
+    if (h) {
+      const t = (h.textContent || "").replace(/\s+/g, " ").trim();
+      if (t) return t.slice(0, 80);
+    }
+    return "Прокручиваемая область";
+  }
+  function syncXScrollState(el) {
+    const over = el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 2;
+    el.classList.toggle("at-end", !over || el.scrollLeft + el.clientWidth >= el.scrollWidth - 2);
+    el.dataset.xscrollOver = over ? "1" : "0";
+  }
+  function enhanceXScroll(root) {
+    const scope = root && root.querySelectorAll ? root : document;
+    const all = [];
+    if (scope !== document && scope.matches && scope.matches(XS_SELECTOR)) all.push(scope);
+    scope.querySelectorAll(XS_SELECTOR).forEach((el) => all.push(el));
+    all.forEach((el) => {
+      if (el.classList.contains("sections") || el.classList.contains("periods") || el.classList.contains("skip-link")) return;
+      if (el.closest(".dateline, dialog, .sr-only, [hidden]")) return;
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden") return;
+      const scrollable = cs.overflowX === "auto" || cs.overflowX === "scroll";
+      const over = scrollable && el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 2;
+      const hint = el.nextElementSibling && el.nextElementSibling.classList && el.nextElementSibling.classList.contains("xscroll-hint") ? el.nextElementSibling : null;
+      if (!over) {
+        el.classList.remove("is-xscroll", "at-end");
+        el.dataset.xscrollOver = "0";
+        if (el.dataset.xscrollAddedTabindex) { el.removeAttribute("tabindex"); delete el.dataset.xscrollAddedTabindex; }
+        if (el.dataset.xscrollAddedRole) { el.removeAttribute("role"); delete el.dataset.xscrollAddedRole; }
+        if (el.dataset.xscrollAddedLabel) { el.removeAttribute("aria-label"); delete el.dataset.xscrollAddedLabel; }
+        if (hint) hint.remove();
+        return;
+      }
+      el.classList.add("is-xscroll");
+      if (!el.dataset.xscrollBound) {
+        el.dataset.xscrollBound = "1";
+        el.addEventListener("scroll", () => syncXScrollState(el), { passive: true });
+      }
+      const tag = el.tagName ? el.tagName.toLowerCase() : "";
+      const focusable = el.hasAttribute("tabindex") || /^(a|button|input|select|textarea|summary)$/.test(tag);
+      if (!focusable) { el.setAttribute("tabindex", "0"); el.dataset.xscrollAddedTabindex = "1"; }
+      if (!el.hasAttribute("role")) { el.setAttribute("role", "region"); el.dataset.xscrollAddedRole = "1"; }
+      if (!el.hasAttribute("aria-label")) { el.setAttribute("aria-label", xscrollLabel(el)); el.dataset.xscrollAddedLabel = "1"; }
+      syncXScrollState(el);
+      if (el.matches(XS_HINT_SELECTOR) && !el.closest(".dateline, dialog")) {
+        const text = "→ таблицу можно прокрутить";
+        if (!hint) {
+          const p = document.createElement("p");
+          p.className = "xscroll-hint";
+          p.setAttribute("aria-hidden", "true");
+          p.textContent = text;
+          el.insertAdjacentElement("afterend", p);
+        } else if (hint.textContent !== text) hint.textContent = text;
+      }
+    });
+  }
+  let xscrollRaf = 0;
+  function scheduleXScroll() {
+    if (xscrollRaf) return;
+    xscrollRaf = requestAnimationFrame(() => { xscrollRaf = 0; enhanceXScroll(regEl || document); });
+  }
+
+  /* ---------- W2-H: содержание страницы реестра ---------- */
+  function buildToc() {
+    if (!regEl) return;
+    const secs = [...regEl.querySelectorAll("section[id^='r-']")].filter((sec) => sec.querySelector("h2"));
+    let toc = regEl.querySelector(":scope > nav.page-toc");
+    if (secs.length < 2) { if (toc) toc.remove(); return; }
+    const sig = secs.map((sec) => sec.id).join(",");
+    if (toc && toc.dataset.tocSig === sig) return;
+    if (!toc) {
+      toc = document.createElement("nav");
+      toc.className = "toc page-toc";
+      toc.setAttribute("aria-label", "Содержание страницы");
+      regEl.insertBefore(toc, regEl.firstChild);
+    }
+    toc.dataset.tocSig = sig;
+    toc.innerHTML = `<details class="toc-details"><summary>Содержание</summary><div class="toc-list">${secs.map((sec) => {
+      const h = sec.querySelector("h2");
+      const label = (h ? h.textContent : sec.id).replace(/^\s*\d+\s*/, "").replace(/\s+/g, " ").trim();
+      return `<button type="button" data-toc-target="${escHtml(sec.id)}">${escHtml(label)}</button>`;
+    }).join("")}</div></details>`;
+  }
+  function scrollToRegTarget(target) {
+    if (!target) return;
+    syncStickyHeights();
+    const revealSec = target.closest(".reveal");
+    if (revealSec) {
+      revealSec.classList.add("in");
+      animate(revealSec);
+    }
+    const barBottom = document.querySelector(".bar")?.getBoundingClientRect().bottom || 0;
+    const stickyBottom = Math.max(barBottom, 0) + stickyPeriodHeight();
+    const top = Math.max(0, window.scrollY + target.getBoundingClientRect().top - stickyBottom - 16);
+    window.scrollTo({ top, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+  }
+
   function animate(root) {
     if (!root) return;
     root.querySelectorAll("[data-w]").forEach((b) => { b.style.width = b.dataset.w + "%"; });
@@ -94,6 +200,8 @@
     animate(regEl);
     observe();
     syncStickyHeights();
+    buildToc();
+    scheduleXScroll();
   }
   addEventListener("hashchange", renderMonth);
   renderMonth();
@@ -145,6 +253,7 @@
     resizeChart?.();
     moveInd();
     syncStickyHeights();
+    scheduleXScroll();
   });
   if (document.fonts && document.fonts.ready) {
     document.fonts.ready.then(() => {
@@ -158,21 +267,23 @@
   }, 0);
 
   document.addEventListener("click", (e) => {
+    const tocBtn = e.target.closest("[data-toc-target]");
+    if (tocBtn && regEl && regEl.contains(tocBtn)) {
+      e.preventDefault();
+      const target = document.getElementById(tocBtn.dataset.tocTarget);
+      if (target) {
+        scrollToRegTarget(target);
+        const details = tocBtn.closest("details");
+        if (details) details.open = false;
+      }
+      return;
+    }
     const anchor = e.target.closest('a[href^="#r-"]');
     if (anchor && regEl && regEl.contains(anchor)) {
       const target = document.getElementById(anchor.getAttribute("href").slice(1));
       if (target) {
         e.preventDefault();
-        syncStickyHeights();
-        const revealSec = target.closest(".reveal");
-        if (revealSec) {
-          revealSec.classList.add("in");
-          animate(revealSec);
-        }
-        const barBottom = document.querySelector(".bar")?.getBoundingClientRect().bottom || 0;
-        const stickyBottom = Math.max(barBottom, 0) + stickyPeriodHeight();
-        const top = Math.max(0, window.scrollY + target.getBoundingClientRect().top - stickyBottom - 16);
-        window.scrollTo({ top, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+        scrollToRegTarget(target);
       }
       return;
     }
@@ -184,6 +295,12 @@
       if (row.nextElementSibling) row.nextElementSibling.classList.toggle("open", open);
     }
   });
+
+  document.addEventListener("click", () => { setTimeout(scheduleXScroll, 0); }, true);
+  if (regEl && typeof MutationObserver !== "undefined") {
+    const mo = new MutationObserver(() => scheduleXScroll());
+    mo.observe(regEl, { childList: true, subtree: true });
+  }
 
   document.addEventListener("keydown", (e) => {
     if (e.target.closest("a, button")) return;

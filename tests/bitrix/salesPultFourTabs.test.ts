@@ -48,14 +48,11 @@ describe('Д5: четыре вкладки вместо шести',()=>{
         expect(await page.locator('#tab-plans-kt').getAttribute('class')).toContain('on');
         expect(await page.evaluate(()=>location.hash)).toBe('#plans-kt/all');
         expect(await active(page)).toBe('Планы');
-        await page.locator('.sections [data-t="market"]').click();
-        expect(await page.locator('#tab-kt').getAttribute('class')).toContain('on');
-        expect(await active(page)).toBe('Рынок');
-        expect(await pressed(page)).toBe('kt');
-        expect(await page.evaluate(()=>location.hash)).toMatch(/^#kt\//);
+        expect(await page.locator('.sections a[href="./market.html"]').count()).toBe(1);
         await page.locator('#productSwitch [data-product="ip"]').click();
-        expect(await page.locator('#tab-ip').getAttribute('class')).toContain('on');
+        expect(await page.locator('#tab-plans-ip').getAttribute('class')).toContain('on');
         expect(await pressed(page)).toBe('ip');
+        expect(await active(page)).toBe('Планы');
         const links=await page.locator('.sections a').evaluateAll(es=>es.map(e=>{const r=e.getBoundingClientRect();return {l:r.left,r:r.right};}));
         expect(links.every(b=>b.l>=0&&b.r<=width)).toBe(true);
         const buttons=await page.locator('#productSwitch button').evaluateAll(es=>es.map(e=>{const r=e.getBoundingClientRect();return {l:r.left,r:r.right};}));
@@ -68,20 +65,28 @@ describe('Д5: четыре вкладки вместо шести',()=>{
       }finally{await page.close();}
     },20000);
   }
-  it('opens a product tab from the address and hides the switch in TV',async()=>{
+  it('opens a product tab from the address and TV hotkey no longer hides the switch',async()=>{
     const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pult-tabs-'));
     const file=path.join(dir,'index.html');
     fs.writeFileSync(file,renderPultHtml(payload()));
     const page=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce'});
+    const errors:string[]=[]; page.on('pageerror',e=>errors.push(e.message));
     try{
       await page.goto(`${pathToFileURL(file).href}#plans-kt`);
       expect(await active(page)).toBe('Планы');
       expect(await pressed(page)).toBe('kt');
       await page.evaluate(()=>{location.hash='kt';});
-      await expect.poll(()=>active(page)).toBe('Рынок');
-      expect(await pressed(page)).toBe('kt');
+      await expect.poll(()=>active(page)).toBe('Сегодня');
+      expect(await page.locator('#tab-pult').getAttribute('class')).toContain('on');
+      expect(new URL(page.url()).hash).toMatch(/^#pult\//);
+      await page.locator('.sections [data-t="plans"]').click();
+      expect(await page.locator('#productSwitch').isVisible()).toBe(true);
       await page.keyboard.press('t');
-      expect(await page.locator('#productSwitch').isVisible()).toBe(false);
+      expect(await page.evaluate(()=>document.body.classList.contains('tv'))).toBe(false);
+      expect(new URL(page.url()).searchParams.get('tv')).toBeNull();
+      expect(await page.locator('#tvBtn,#scenes,.tv-cycle').count()).toBe(0);
+      expect(await page.locator('#productSwitch').isVisible()).toBe(true);
+      expect(errors).toEqual([]);
     }finally{await page.close();fs.rmSync(dir,{recursive:true,force:true});}
   });
   it('uses the same four sections on the register page with «Выручка» active',async()=>{
@@ -93,7 +98,7 @@ describe('Д5: четыре вкладки вместо шести',()=>{
       await page.setContent(renderRegisterHtml(reg));
       expect(await navTexts(page)).toEqual(['Сегодня','Радар','Выручка','Финансы','Фин. отчёты','Планы','Рынок','Конкуренты','Поставщики']);
       expect(await active(page)).toBe('Выручка');
-      expect(await page.locator('.sections a').evaluateAll(es=>es.map(e=>e.getAttribute('href')))).toEqual(['./#pult','./#radar-ip','./reg.html','./fin.html','./fin-reports.html','./#plans-ip','./#ip','./#competitors-ip','./suppliers.html']);
+      expect(await page.locator('.sections a').evaluateAll(es=>es.map(e=>e.getAttribute('href')))).toEqual(['./#pult','./#radar-ip','./reg.html','./fin.html','./fin-reports.html','./#plans-ip','./market.html','./#competitors-ip','./suppliers.html']);
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
     }finally{await page.close();}
   });

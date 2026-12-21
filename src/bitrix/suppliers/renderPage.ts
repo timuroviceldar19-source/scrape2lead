@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import type { SuppliersCatalogPayload } from "./types.js";
+import type { SuppliersCatalogPayload, UsdKztRateSource } from "./types.js";
 
 const suppliersHtml = fs.readFileSync(new URL("./page/suppliers.html", import.meta.url), "utf8");
 const suppliersCss = fs.readFileSync(new URL("./page/suppliers.css", import.meta.url), "utf8");
@@ -9,6 +9,9 @@ export interface SuppliersPageMeta {
   readonly generatedAt: string;
   readonly asOfDate: string;
   readonly usdKztRate: number;
+  readonly usdKztRateSource?: UsdKztRateSource;
+  readonly usdKztRateSourceLabel?: string;
+  readonly usdKztRateAsOf?: string;
   readonly portal?: string;
   readonly totalOffers: number;
   readonly countsByCategory: SuppliersCatalogPayload["countsByCategory"];
@@ -32,6 +35,9 @@ export function renderSuppliersHtml(payload: SuppliersCatalogPayload): string {
     generatedAt: payload.generatedAt,
     asOfDate: payload.asOfDate,
     usdKztRate: payload.usdKztRate,
+    ...(payload.usdKztRateSource ? { usdKztRateSource: payload.usdKztRateSource } : {}),
+    ...(payload.usdKztRateSourceLabel ? { usdKztRateSourceLabel: payload.usdKztRateSourceLabel } : {}),
+    ...(payload.usdKztRateAsOf ? { usdKztRateAsOf: payload.usdKztRateAsOf } : {}),
     ...(payload.portal ? { portal: payload.portal } : {}),
     totalOffers: payload.totalOffers,
     countsByCategory: payload.countsByCategory,

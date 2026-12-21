@@ -3,16 +3,16 @@
   --sheet: #ffffff;
   --ink: #0f172a;
   --ink-2: #475569;
-  --ink-3: #64748b;
-  --ink-4: #94a3b8;
+  --ink-3: #556273;
+  --ink-4: #5f6b7c;
   --rule: #f1f5f9;
   --rule-2: #e2e8f0;
   --rule-3: #cbd5e1;
-  --good: #16a34a;
+  --good: #15803d;
   --good-t: #f0fdf4;
-  --warn: #d97706;
+  --warn: #b45309;
   --warn-t: #fffbeb;
-  --bad: #dc2626;
+  --bad: #b91c1c;
   --bad-t: #fef2f2;
   /* Текст на светлых плашках (*-t): контраст не ниже 4,5:1 для мелкого шрифта. Точки и полосы — яркие токены выше. */
   --good-ink: #15803d;
@@ -98,7 +98,6 @@ a { color: inherit; }
   text-decoration: none;
   color: var(--ink);
 }
-body.tv .account-bar { display: none !important; }
 .dateline { display: flex; justify-content: space-between; gap: 16px; padding: 18px 0 10px; flex-wrap: wrap; }
 .monthtrack { position: relative; height: 3px; border-radius: 99px; background: var(--rule-2); margin-bottom: 8px; }
 .monthtrack span { position: absolute; inset: 0 auto 0 0; border-radius: 99px; background: var(--ink); width: 0; transition: width 1.6s var(--ease); }
@@ -122,9 +121,9 @@ section.block { border-top: 1px solid var(--rule-2); margin-top: 48px; padding-t
 .sig b { font-weight: 500; }
 .sig .num { font-size: 14px; }
 
-/* ---------- утренний пульс (над «01»; в ТВ и закрытом месяце скрыт) ---------- */
+/* ---------- утренний пульс (над «01»; в закрытом месяце скрыт) ---------- */
 #pulse { border-top: 0; margin-top: 18px; padding-top: 0; }
-#pulse[hidden], body.tv #pulse { display: none !important; }
+#pulse[hidden] { display: none !important; }
 .pulse-head { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 16px; flex-wrap: wrap; margin-bottom: 10px; }
 .pulse-head h2 { margin: 0; font-weight: 500; font-size: 17px; letter-spacing: -0.015em; }
 .pulse-head .meta { font: 400 12px var(--mono); color: var(--ink-3); }
@@ -233,7 +232,6 @@ section.block { border-top: 1px solid var(--rule-2); margin-top: 48px; padding-t
 .manager-urgent + .debt-list { margin-top: 30px; }
 .debt-list [hidden] { display: none; }
 .debt-more { margin: 12px 0; padding: 6px 10px; font: inherit; cursor: pointer; }
-body.tv .debt-button { pointer-events: none; }
 .debts .clean { color: var(--ink-3); }
 .debts .clean::before { display: none; }
 .chev { width: 28px; height: 28px; display: grid; place-items: center; color: var(--ink-3); transition: transform .35s var(--ease); }
@@ -317,23 +315,6 @@ body.tv .debt-button { pointer-events: none; }
 
 footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--rule-2); display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; font: 400 12px var(--mono); color: var(--ink-3); }
 
-/* ---------- TV ---------- */
-body.tv .bar-in, body.tv .page { max-width: none; }
-body.tv .page { padding-bottom: 12px; }
-body.tv .periods { visibility: hidden; }
-body.tv section.block { display: none; margin-top: 18px; border-top: 0; }
-body.tv section.block.scene { display: block; animation: scene .9s var(--ease); }
-body.tv footer, body.tv .detail, body.tv .old-tasks, body.tv .debt-list, body.tv .chev, body.tv .filters, body.tv .more { display: none !important; }
-body.tv .trow.body { cursor: default; }
-@keyframes scene { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
-.scenes { display: none; gap: 8px; align-items: center; }
-body.tv .scenes { display: flex; }
-.scenes i { width: 22px; height: 2px; background: var(--rule-2); }
-.scenes i.on { background: var(--ink); }
-body.tv .tv-cycle { display: block; }
-.tv-cycle { display: none; height: 2px; background: var(--rule); position: fixed; left: 0; right: 0; bottom: 0; }
-.tv-cycle span { display: block; height: 100%; width: 0; background: var(--ink); }
-
 /* ---------- responsive ---------- */
 @media (max-width: 1100px) {
   .hero, .calls-grid { grid-template-columns: 1fr; gap: 36px; }
@@ -353,7 +334,6 @@ body.tv .tv-cycle { display: block; }
   .periods button { padding: 12px 8px; flex: 1; }
   .periods .kbd { display: none; }
   .live .ago { display: none; }
-  .btn.tvb { display: none; }
   .signals { grid-template-columns: 1fr; }
   .readout .v { font-size: 18px; }
   .readout .v small { display: block; margin-top: 4px; }
@@ -417,7 +397,6 @@ body.tv .tv-cycle { display: block; }
   /* на 641–960 все 9 пунктов помещаются в одну строку без маски-обрезания */
   .sections a { padding: 12px 8px; }
 }
-body.tv .bar-in { grid-template-columns: auto minmax(0, 1fr); height: 60px; padding-top: 0; row-gap: 0; }
 .tab { display: none; }
 .tab.on { display: block; }
 .src { font: 400 12px var(--mono); color: var(--ink-3); }
@@ -428,9 +407,6 @@ body.tv .bar-in { grid-template-columns: auto minmax(0, 1fr); height: 60px; padd
 .dateline .periods { align-items: baseline; }
 .dateline .periods button { padding: 4px 10px; font-size: 13px; }
 .dateline .periods .ind { bottom: -2px; }
-
-/* TV mode extensions */
-body.tv .sections, body.tv #periodsNav { display: none !important; }
 
 /* общие строки-таблицы (Реестр и Рынок) */
 .rows { margin-top: 6px; }
@@ -672,11 +648,9 @@ section[id], #closedNotice, #r-missing, #r-reconciliation { scroll-margin-top: c
 }
 .urgent-jump:hover { background: #b91c1c; color: #ffffff; border-color: #b91c1c; }
 .urgent-jump-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
-body.tv .urgent-jump { display: none !important; }
 .month-picker { display: flex; align-items: center; gap: 6px; font-size: 12px; }
 .month-picker select { font: inherit; background: var(--sheet); color: var(--ink); border: 1px solid var(--rule-3); padding: 6px; max-width: 180px; }
 [hidden] { display: none !important; }
-body.tv .month-picker { display: none; }
 @media (max-width: 760px) {
   .dateline { gap: 6px; padding: 8px 0; }
   .dateline:not(:has(#periodsNav:not([hidden]):not(.radar-mode))) { position: static; }
@@ -692,7 +666,7 @@ body.tv .month-picker { display: none; }
 .year-sep { width: 1px; height: 18px; background: var(--rule-3); margin: 0 4px; flex: 0 0 auto; align-self: center; }
 #r-history .r[aria-current="true"] { background: var(--paper, #f1efe7); box-shadow: inset 3px 0 #141414; }
 
-#marketMonths[hidden], body.tv #marketMonths { display: none !important; }
+#marketMonths[hidden] { display: none !important; }
 .market-months { margin-bottom: 0; }
 .months .col[data-m], .mlabels > span[data-m] { cursor: pointer; }
 .months .col[aria-current="true"] { background: rgba(20,20,20,.06); box-shadow: inset 0 -2px var(--ink); }
@@ -730,7 +704,6 @@ body.tv .month-picker { display: none; }
 .plans-table .r > span, .plans-customers .r > span, .plan-list-row > span { min-width: 0; overflow-wrap: anywhere; }
 .plans-customers .cust .cust-list .r, .plans-summary .share .cust-list .r { grid-template-columns: 70px minmax(0, 1fr) 60px 150px; align-items: start; gap: 12px; }
 .plans-months { overflow-x: auto; }
-body.tv #planMonths { display: none !important; }
 @media (max-width: 1320px) {
   .plans-summary .hero { grid-template-columns: 1fr; }
 }
@@ -783,7 +756,6 @@ body.tv #planMonths { display: none !important; }
 }
 
 /* Фильтры относятся только к открытой таблице и прокручиваются со страницей. */
-body.tv .plan-filters, body.tv .plan-quick-filters { display: none !important; }
 .plan-quick-filters.chips { flex-wrap: nowrap; overflow-x: auto; min-width: 0; margin: 10px 0 4px; padding: 2px 2px 6px; }
 .plan-quick-filters button { flex: 0 0 auto; white-space: nowrap; }
 .plans-table .win-hints, .radar-card .win-hints { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
@@ -791,12 +763,11 @@ body.tv .plan-filters, body.tv .plan-quick-filters { display: none !important; }
 .plans-table .win-price, .radar-card .win-price { display: block; font: 400 11px/1.4 var(--mono); margin-top: 3px; overflow-wrap: anywhere; }
 .plans-table .win-price.good, .radar-card .win-price.good { color: var(--good); }
 .plans-table .win-price.bad, .radar-card .win-price.bad { color: var(--bad); }
-/* Склад 1С на карточке и в строке плана (stock.client.js): штуки без цен; на ТВ не нужен. */
+/* Склад 1С на карточке и в строке плана (stock.client.js): штуки без цен. */
 .stock-tag { position: relative; max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
 .radar-card .stock-tag { align-self: flex-start; }
 .plans-table .stock-tag { display: block; width: fit-content; margin-top: 5px; }
 .stock-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
-body.tv .stock-tag { display: none !important; }
 .plan-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px; margin: 8px 0 24px; }
 .plan-filter-group { min-width: 0; margin: 0; padding: 0; border: 0; }
 .plan-filter-group legend { font: 12px var(--mono); margin-bottom: 8px; color: var(--ink-2); }
@@ -841,12 +812,6 @@ body.tv .stock-tag { display: none !important; }
 .mismatch-toggle { flex-shrink: 0; text-decoration: underline; font: 400 12px var(--mono); }
 .mismatch-content { padding: 12px 0 4px; }
 .mismatch-content .box-desc { font-size: 13px; line-height: 1.5; color: var(--ink-2); margin-bottom: 12px; }
-body.tv .month-more > summary, body.tv .calls-more > summary { display: none; }
-body.tv .month-more { margin-top: 0; }
-/* В ТВ большая цифра графика уже показывает договоры, выручку и прогноз — плитки её не повторяют. */
-body.tv .month-tiles { display: none; }
-body.tv .outcome-mismatches > summary { cursor: default; }
-body.tv .outcome-mismatches .mismatch-toggle, body.tv .outcome-mismatches .mismatch-content { display: none; }
 @media (max-width: 1024px) {
   .month-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 }
@@ -878,7 +843,6 @@ body.tv .outcome-mismatches .mismatch-toggle, body.tv .outcome-mismatches .misma
 /* ---------- four sections: product switch for «Планы» and «Рынок» ---------- */
 .product-switch { margin-bottom: 0; align-self: center; }
 .product-switch button { font-size: 13px; padding: 6px 12px; }
-body.tv #productSwitch { display: none !important; }
 
 /* ---------- plans: «Кому проиграли» (класс .lost занят блоком рынка) ---------- */
 .plans-lost .lost-to > .r, .plans-lost .lost-to > .lost-d > .r { grid-template-columns: 28px minmax(0, 2.4fr) 70px 110px 120px 110px; gap: 12px; align-items: baseline; }
@@ -906,7 +870,6 @@ body.tv #productSwitch { display: none !important; }
 .me-picker { display: flex; align-items: center; gap: 6px; font-size: 12px; }
 .me-picker select { font: inherit; background: var(--sheet); color: var(--ink); border: 1px solid var(--rule-2); border-radius: 6px; padding: 6px 10px; max-width: 220px; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.02); }
 .team-all { margin-top: 16px; }
-body.tv .me-picker, body.tv .team-all { display: none; }
 @media (max-width: 760px) {
   .me-picker { flex-basis: 100%; }
   .me-picker select { flex: 1; max-width: none; }
@@ -926,7 +889,6 @@ body.tv .me-picker, body.tv .team-all { display: none; }
 .me-stat .stat-v { font: 400 clamp(18px, 1.8vw, 24px)/1.3 var(--mono); }
 .me-stat .stat-v span { font-size: .65em; color: var(--ink-3); }
 .me-stat .stat-sub { font: 400 12px var(--mono); color: var(--ink-2); line-height: 1.4; overflow-wrap: anywhere; }
-body.tv .me-summary { display: none !important; }
 @media (max-width: 760px) {
   .me-summary { padding: 14px; }
   .me-summary-grid { grid-template-columns: 1fr; gap: 12px; }
@@ -939,19 +901,16 @@ body.tv .me-summary { display: none !important; }
 .other-team-signals > summary::after { content: "показать"; text-decoration: underline; font-size: 12px; color: var(--ink-3); }
 .other-team-signals[open] > summary::after { content: "скрыть"; }
 .other-team-signals[open] > summary { margin-bottom: 8px; }
-body.tv .other-team-signals { display: none !important; }
 
 /* ---------- wow upgrade: copy for chat button ---------- */
 .copy-chat-btn { border: 1px solid var(--rule-2); background: var(--sheet); padding: 5px 10px; cursor: pointer; font: 500 11px var(--mono); letter-spacing: .02em; border-radius: 6px; color: var(--ink-2); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.02); transition: background .15s, color .15s, border-color .15s; }
 .copy-chat-btn:hover { background: var(--ink); color: #ffffff; border-color: var(--ink); }
 .mismatch-actions { margin-bottom: 12px; display: flex; justify-content: flex-end; }
 .detail-actions { margin-top: 12px; display: flex; justify-content: flex-end; }
-body.tv .copy-chat-btn, body.tv .mismatch-actions, body.tv .detail-actions { display: none !important; }
 
 /* ---------- wow upgrade: instant search modal & button ---------- */
 .search-btn { display: flex; align-items: center; gap: 6px; padding: 6px 10px; font-size: 12px; }
 .search-btn .kbd { font: 500 10px var(--mono); background: var(--paper); padding: 1px 5px; border-radius: 4px; color: var(--ink-2); }
-body.tv .search-btn, body.tv .search-modal { display: none !important; }
 
 .search-modal { border: 1px solid var(--rule-2); border-radius: 12px; background: var(--sheet); color: var(--ink); padding: 0; max-width: 620px; width: calc(100vw - 32px); box-shadow: 0 20px 48px rgba(15, 23, 42, 0.18); }
 .search-modal::backdrop { background: rgba(15, 23, 42, 0.45); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
@@ -969,7 +928,6 @@ body.tv .search-btn, body.tv .search-modal { display: none !important; }
 
 /* ---------- wow upgrade: plans search input ---------- */
 .plans-summary-actions { margin: 14px 0 18px; }
-body.tv .plans-summary-actions { display: none !important; }
 .plans-open, .plan-search-input { scroll-margin-top: calc(var(--bar-height, 64px) + var(--period-height, 100px) + 18px); }
 .plans-open .block-head { margin-bottom: 8px; }
 .plan-search-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 6px; }
@@ -977,7 +935,6 @@ body.tv .plans-summary-actions { display: none !important; }
 .plan-search-wrap button:disabled { opacity: .55; cursor: default; }
 .plan-search-input { width: 100%; max-width: 480px; height: 32px; padding: 4px 10px; font: 400 12px var(--display); background: var(--sheet); border: 1px solid var(--rule-2); border-radius: 6px; color: var(--ink); box-sizing: border-box; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.02); }
 .plan-search-input:focus { outline: 2px solid var(--ink); outline-offset: 1px; }
-body.tv .plan-search-wrap { display: none !important; }
 @media (max-width: 760px) {
   .plan-search-input { font-size: 16px; }
   .plans-open .plan-filters { margin: 6px 0 16px; }
@@ -1341,11 +1298,6 @@ body.tv .plan-search-wrap { display: none !important; }
 .radar-missed-foot .radar-links a { color: var(--ink-2); text-decoration: none; }
 .radar-missed-foot .radar-links a:hover { color: var(--ink); text-decoration: underline; }
 
-body.tv .radar-filters-bar,
-body.tv .radar-col-more {
-  display: none !important;
-}
-
 @media (max-width: 1360px) {
   .radar-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .radar-kpis .tile-submit-counters { grid-column: span 2; }
@@ -1390,7 +1342,7 @@ body.tv .radar-col-more {
 .rows .r.us, .cust-d summary.r.us { background: var(--good-t); }
 .comp-hero { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 32px; align-items: end; }
 .comp-hero > *, .comp-tpl-head > * { min-width: 0; }
-.comp-readout { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.comp-readout { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .comp-chart { min-width: 0; max-width: 100%; padding-bottom: 4px; }
 .comp-chart .months, .comp-chart .mlabels { display: grid; grid-template-columns: repeat(var(--m-count, 11), minmax(0, 1fr)); gap: 4px; }
 .comp-chart .mlabels span { min-width: 0; font-size: 9.5px; line-height: 1.3; overflow: visible; cursor: pointer; }
@@ -1479,7 +1431,6 @@ body.tv .radar-col-more {
 }
 .month-freshness .mf-v { color: var(--ink); }
 .month-freshness .mf-item.is-warn .mf-v { color: var(--warn); }
-body.tv .month-freshness { margin: 0 0 12px; padding: 6px 12px; gap: 6px 16px; font-size: 11px; }
 @media (max-width: 760px) {
   .month-freshness { padding: 9px 12px; gap: 6px 12px; font-size: 11px; }
 }
@@ -1502,7 +1453,6 @@ body.tv .month-freshness { margin: 0 0 12px; padding: 6px 12px; gap: 6px 16px; f
 .market-all-rows .r > * { min-width: 0; }
 .market-all-rows a.r:hover { background: rgba(255,255,255,.55); }
 .market-all-footer { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-body.tv .market-all-block { display: none !important; }
 @media (max-width: 1024px) {
   .market-all-rows .r.head { display: none; }
   .market-all-rows .r { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; }
@@ -1569,10 +1519,13 @@ body.tv .market-all-block { display: none !important; }
   color: var(--ink-2);
   text-decoration: none;
   font: 500 10.5px/1.3 var(--mono);
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  flex-wrap: wrap;
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
+  overflow: visible;
+  text-overflow: clip;
   transition: border-color .15s, color .15s;
 }
 a.plan-lot-badge:hover {
@@ -1606,7 +1559,7 @@ a.plan-lot-badge:hover {
   font: 600 9.5px/1.35 var(--mono);
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  opacity: 0.85;
+  opacity: 1;
   flex: none;
 }
 
@@ -1744,7 +1697,6 @@ a.plan-lot-badge:hover {
 .dept-head { display: flex; align-items: center; gap: 12px; margin: 0 0 12px; }
 .dept-head .dept-eyebrow { font: 500 12px/1.3 var(--mono); letter-spacing: .04em; color: var(--ink-2); white-space: nowrap; }
 .dept-head::after { content: ""; flex: 1 1 auto; min-width: 16px; height: 1px; background: var(--rule-2); }
-body.tv .dept-head { display: none !important; }
 @media (max-width: 1024px) {
   .month-tile--contracts { grid-column: 1 / -1; }
   .month-tile--main { padding: 18px 18px; }
@@ -1765,18 +1717,17 @@ body.tv .dept-head { display: none !important; }
 .refresh-btn:hover { background: var(--ink); color: #ffffff; border-color: var(--ink); }
 .refresh-btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .refresh-btn .refresh-ico { font-size: 13px; line-height: 1; color: currentColor; }
-body.tv .refresh-btn { display: none !important; }
 @media (max-width: 760px) {
   .refresh-btn { padding: 6px 8px; min-width: 32px; min-height: 32px; justify-content: center; }
   .refresh-btn .refresh-label { display: none; }
 }
 @media (max-width: 560px) {
-  body:not(.tv) .bar-right { flex-wrap: wrap; gap: 4px 6px; }
-  body:not(.tv) .bar-right .live { order: 3; flex: 0 0 100%; justify-content: flex-end; }
+  .bar-right { flex-wrap: wrap; gap: 4px 6px; }
+  .bar-right .live { order: 3; flex: 0 0 100%; justify-content: flex-end; }
 }
 @media (max-width: 480px) {
   /* На узком экране метка «Данные на HH:MM · сборка ДД.ММ» должна помещаться целиком даже в веб-шрифте. */
-  body:not(.tv) .live .live-mobile { font-size: 10px; letter-spacing: -0.01em; }
+  .live .live-mobile { font-size: 10px; letter-spacing: -0.01em; }
 }
 
 /* ---------- W1-J: доступность, noscript, печать ---------- */
@@ -1785,9 +1736,73 @@ body.tv .refresh-btn { display: none !important; }
 .skip-link:focus { top: 10px; outline: 2px solid var(--ink); outline-offset: 2px; }
 .noscript { margin: 12px 0; padding: 10px 14px; border: 1px solid var(--warn-ink); border-left: 3px solid var(--warn-ink); border-radius: 8px; background: var(--warn-t); color: var(--warn-ink); font: 500 13px/1.45 var(--display); }
 
+
+/* ---------- W2-H: мобильная полировка 375px и доступность ---------- */
+
+/* 1. Компактная липкая шапка на 375px: две строки разделов, метка свежести — отдельной строкой без обрезки. */
+@media (max-width: 480px) {
+  .bar-in { gap: 2px 8px; padding-top: 4px; }
+  .bar-right { gap: 2px 6px; }
+  .live { line-height: 1.15; }
+  .sections { gap: 0 4px; }
+  .sections a { display: inline-flex; align-items: center; min-height: 32px; padding: 6px 6px; font-size: 12px; line-height: 1.25; }
+}
+
+/* Дата и переключатели на телефоне — компактная полоса; липкая, пока в ней есть переключатели периода. */
+@media (max-width: 760px) {
+  .dateline { gap: 3px 8px; padding: 4px 0 4px; align-items: flex-start; }
+  .dateline .date-left { gap: 2px 8px; font-size: 11px; }
+  .dateline .date-left .label { font-size: 10px; line-height: 1.25; letter-spacing: .05em; }
+  .dateline .periods { width: 100%; flex-wrap: wrap; gap: 3px 4px; align-items: center; }
+  .dateline .periods button { padding: 6px 6px; flex: 1 1 0; min-height: 32px; font-size: 13px; }
+  .month-picker, .me-picker { flex: 1 1 calc(50% - 4px); min-width: 0; margin: 0; font-size: 11px; gap: 4px; }
+  .month-picker select, .me-picker select { flex: 1 1 auto; min-width: 0; width: 100%; max-width: none; min-height: 32px; padding: 4px 6px; }
+  .dateline .product-switch { margin: 0; }
+  .dateline .chips button { padding: 5px 8px; }
+  #planMonths, #marketMonths, #competitorsMonths, #registerMonths { width: 100%; padding: 2px 2px 4px; }
+}
+
+/* 3. Минимальная площадь нажатия основных интерактивных элементов — 32×32px. */
+.mark, .go { display: inline-flex; align-items: center; min-height: 32px; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; }
+button, [role="button"], summary, select, input[type="search"], input[type="text"] { min-height: 32px; }
+button { min-width: 32px; }
+.chips button, .periods button, .product-switch button { min-width: 32px; }
+.mlabels > span[data-m] { min-height: 32px; min-width: 32px; }
+.plan-lot-badge { min-height: 32px; }
+
+/* 2. Содержание длинных страниц (Выручка, Планы): кнопки без <a>, на широких экранах скрыто. */
+.toc { margin: 10px 0 0; }
+.toc-details { border: 1px solid var(--rule-2); border-radius: 8px; background: var(--sheet); }
+.toc-details > summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; padding: 6px 12px; cursor: pointer; list-style: none; font: 500 12px/1.3 var(--mono); letter-spacing: .04em; color: var(--ink-2); }
+.toc-details > summary::-webkit-details-marker { display: none; }
+.toc-details > summary::after { content: "▾"; color: var(--ink-3); transition: transform .2s var(--ease); }
+.toc-details[open] > summary::after { transform: rotate(180deg); }
+.toc-list { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 10px 10px; }
+.toc-list button { display: inline-flex; align-items: center; min-height: 32px; padding: 5px 10px; border: 1px solid var(--rule-2); border-radius: 6px; background: var(--paper); color: var(--ink-2); font: 500 12px/1.25 var(--mono); text-align: left; cursor: pointer; }
+.toc-list button:hover { border-color: var(--rule-3); color: var(--ink); }
+@media (min-width: 1024px) {
+  .toc { display: none; }
+}
+
+/* 5. Горизонтально прокручиваемые блоки: подсказка/тень у края и фокус с клавиатуры. */
+.xscroll-hint { margin: 4px 0 0; font: 400 11px/1.4 var(--mono); color: var(--ink-3); max-width: 100%; overflow-wrap: anywhere; }
+.is-xscroll { max-width: 100%; scrollbar-width: thin; }
+.is-xscroll:not(.at-end) { background-image: linear-gradient(to left, rgba(15, 23, 42, .16), rgba(15, 23, 42, 0) 18px); background-repeat: no-repeat; background-position: right center; background-size: 18px 100%; }
+.is-xscroll:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.plans-months { overflow-x: visible; }
+.plans-months-scroll, .months-scroll { overflow-x: auto; max-width: 100%; min-width: 0; padding-bottom: 2px; overscroll-behavior-x: contain; }
+.months-scroll .mlabels, .plans-months-scroll .mlabels { overflow-x: visible; }
+@media (max-width: 760px) {
+  .months-scroll .months, .months-scroll .mlabels,
+  .plans-months-scroll .months, .plans-months-scroll .mlabels,
+  .plans-months .months, .plans-months .mlabels { min-width: 444px; }
+  .comp-chart .months, .comp-chart .mlabels { min-width: calc(var(--m-count, 11) * 34px); }
+}
+
 @media print {
   .reveal { opacity: 1 !important; transform: none !important; }
-  .bar, .sections, .dateline, #periodsNav, .periods, .skip-link, .noscript, .monthtrack, .scenes, .tv-cycle, footer,
+  .bar, .sections, .dateline, #periodsNav, .periods, .skip-link, .noscript, .monthtrack, footer,
   .refresh-btn, .search-btn, button, .chips, .seg, input[type="search"] { display: none !important; }
   .page { max-width: none; padding: 0; }
   .block, .month-tile, .me-summary, .sig, .trow, .outcome-mismatches, .dept-head { break-inside: avoid; }
@@ -1797,3 +1812,7 @@ body.tv .refresh-btn { display: none !important; }
 
 
 
+
+@media print {
+  .toc, .xscroll-hint { display: none !important; }
+}

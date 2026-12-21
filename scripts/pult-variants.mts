@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { PultGateConfig } from "../src/bitrix/salesPult/gate/config.js";
-import { buildManagerVariant, renderManagerVariant } from "../src/bitrix/salesPult/variants/manager.js";
+import { buildManagerVariant, renderManagerVariant, stripManagerDeadLinks } from "../src/bitrix/salesPult/variants/manager.js";
 import { buildRopVariant, renderRopVariant } from "../src/bitrix/salesPult/variants/rop.js";
 import { buildRtoVariant, renderRtoVariant } from "../src/bitrix/salesPult/variants/rto.js";
 import type { SalesPultPayload } from "../src/bitrix/salesPult/types.js";
@@ -40,11 +40,27 @@ function copyMarketFiles(srcMarketDir: string, destMarketDir: string): number {
   return copied;
 }
 
-function copySuppliersFiles(srcDir: string, destVariantDir: string): void {
+function copySuppliersFiles(srcDir: string, destVariantDir: string, stripDeadLinks = false): void {
   for (const name of ["suppliers.html", "suppliers.json"]) {
     const src = path.join(srcDir, name);
-    if (fs.existsSync(src)) {
-      fs.mkdirSync(destVariantDir, { recursive: true });
+    if (!fs.existsSync(src)) continue;
+    fs.mkdirSync(destVariantDir, { recursive: true });
+    if (stripDeadLinks && name.endsWith(".html")) {
+      fs.writeFileSync(path.join(destVariantDir, name), stripManagerDeadLinks(fs.readFileSync(src, "utf8")), "utf8");
+    } else {
+      fs.copyFileSync(src, path.join(destVariantDir, name));
+    }
+  }
+}
+
+function copyMarketPageFiles(srcDir: string, destVariantDir: string, stripDeadLinks = false): void {
+  for (const name of ["market.html", "payload-market.json"]) {
+    const src = path.join(srcDir, name);
+    if (!fs.existsSync(src)) continue;
+    fs.mkdirSync(destVariantDir, { recursive: true });
+    if (stripDeadLinks && name.endsWith(".html")) {
+      fs.writeFileSync(path.join(destVariantDir, name), stripManagerDeadLinks(fs.readFileSync(src, "utf8")), "utf8");
+    } else {
       fs.copyFileSync(src, path.join(destVariantDir, name));
     }
   }
@@ -72,6 +88,7 @@ export function deployPultVariants(
   const marketSrcDir = path.join(srcDir, "market");
   copyMarketFiles(marketSrcDir, path.join(outDir, "_r", "all", "market"));
   copySuppliersFiles(srcDir, path.join(outDir, "_r", "all"));
+  copyMarketPageFiles(srcDir, path.join(outDir, "_r", "all"));
   const built = ["all"];
 
   const config = readJson<PultGateConfig | null>(configPath);
@@ -88,6 +105,11 @@ export function deployPultVariants(
         console.error("::error::[Роли] нет payload.json или payload-reg.json: варианты ролей не собрать");
         process.exit(1);
       }
+      // Главный payload.json больше не содержит рынок — для сборки вариантов подставляем его из market-страницы.
+      if (!pult.market) {
+        const marketPage = readJson<{ market?: SalesPultPayload["market"] }>(path.join(srcDir, "payload-market.json"));
+        if (marketPage?.market) pult.market = marketPage.market;
+      }
       // Склад читается из JSON: неверный формат (или лишние поля — суммы, компании) ролям без «Финансов» не отдаём.
       const stock = parsePayloadStock(pult.stock);
       if (stock.ok) pult.stock = stock.stock;
@@ -101,6 +123,7 @@ export function deployPultVariants(
         write("rop", "reg.html", ropPages.reg);
         copyMarketFiles(marketSrcDir, path.join(outDir, "_r", "rop", "market"));
         copySuppliersFiles(srcDir, path.join(outDir, "_r", "rop"));
+        copyMarketPageFiles(srcDir, path.join(outDir, "_r", "rop"));
         built.push("rop");
       }
       if (hasRto) {
@@ -108,6 +131,7 @@ export function deployPultVariants(
         write("rto", "index.html", rtoPages.index);
         copyMarketFiles(marketSrcDir, path.join(outDir, "_r", "rto", "market"));
         copySuppliersFiles(srcDir, path.join(outDir, "_r", "rto"));
+        copyMarketPageFiles(srcDir, path.join(outDir, "_r", "rto"));
         built.push("rto");
       }
       if (managerIds.length && reg) {
@@ -123,7 +147,9 @@ export function deployPultVariants(
           write(`m${managerId}`, "index.html", pages.index);
           write(`m${managerId}`, "reg.html", pages.reg);
           copyMarketFiles(marketSrcDir, path.join(outDir, "_r", `m${managerId}`, "market"));
-          copySuppliersFiles(srcDir, path.join(outDir, "_r", `m${managerId}`));
+          // Общие страницы «Поставщики» и «Рынок» кладём менеджеру без тупиковых «Финансы»/«Конкуренты».
+          copySuppliersFiles(srcDir, path.join(outDir, "_r", `m${managerId}`), true);
+          copyMarketPageFiles(srcDir, path.join(outDir, "_r", `m${managerId}`), true);
           built.push(`m${managerId}`);
         }
       }

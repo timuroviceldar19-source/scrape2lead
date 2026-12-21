@@ -5,7 +5,8 @@ import {
   type SupplierCategoryId,
   type SupplierFeedSummary,
   type SupplierOffer,
-  type SuppliersCatalogPayload
+  type SuppliersCatalogPayload,
+  type UsdKztRateSource
 } from "./types.js";
 
 export const DEFAULT_SUPPLIERS_FOLDER_ID = 83963;
@@ -100,6 +101,11 @@ export async function loadSuppliersCatalog(options: LoadSuppliersOptions): Promi
   const fetchFn = options.fetchFn ?? fetch;
   const now = options.now ? options.now() : new Date();
   let effectiveUsdRate = options.usdKztRate ?? DEFAULT_USD_KZT_RATE;
+  // Значение курса не меняем — только честно фиксируем, откуда оно взялось и на какую дату файла.
+  const rateIsManual = options.usdKztRate !== undefined;
+  let usdKztRateSource: UsdKztRateSource = rateIsManual ? "manual" : "default";
+  let usdKztRateSourceLabel = rateIsManual ? "задан при сборке" : "значение по умолчанию";
+  let usdKztRateAsOf: string | undefined;
 
   const children = await options.reader.listAllBatched<DiskFileItem>("disk.folder.getchildren", {
     id: Number(folderId)
@@ -158,6 +164,10 @@ export async function loadSuppliersCatalog(options: LoadSuppliersOptions): Promi
 
       if (parsed.detectedUsdKztRate && !options.usdKztRate) {
         effectiveUsdRate = parsed.detectedUsdKztRate;
+        usdKztRateSource = "supplier-pricelist";
+        usdKztRateSourceLabel = entry.supplierName;
+        // Собственной даты у курса в прайсе нет: показываем дату файла-источника на Диске.
+        usdKztRateAsOf = updatedAt;
       }
 
       allOffers.push(...parsed.offers);
@@ -192,6 +202,9 @@ export async function loadSuppliersCatalog(options: LoadSuppliersOptions): Promi
     generatedAt: now.toISOString(),
     asOfDate: toAlmatyDateString(now),
     usdKztRate: effectiveUsdRate,
+    usdKztRateSource,
+    usdKztRateSourceLabel,
+    ...(usdKztRateAsOf ? { usdKztRateAsOf } : {}),
     ...(options.portal ? { portal: options.portal } : {}),
     totalOffers: sortedOffers.length,
     countsByCategory: buildCategoryCounts(sortedOffers),

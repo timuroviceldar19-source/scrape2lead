@@ -1,5 +1,13 @@
 (function () {
   "use strict";
+
+  function stickyPeriodOffset() {
+    const bar = document.querySelector(".bar");
+    const dl = document.querySelector(".dateline");
+    const barBottom = bar ? Math.max(0, bar.getBoundingClientRect().bottom) : 0;
+    const dlSticky = dl && getComputedStyle(dl).position === "sticky";
+    return barBottom + (dlSticky ? dl.getBoundingClientRect().height : 0);
+  }
   const NB = "\u00a0";
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fmt = n => new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 }).format(n || 0);
@@ -39,6 +47,90 @@
     if (validYearAll(active)) return String(dealMonth || "").startsWith(`${active.slice(0, 4)}-`);
     return dealMonth === active;
   };
+  const PLAN_CUT_PARTS = ["inWork", "won", "lost", "cancelled", "cancelledFailed", "cancelledOther", "inWorkNew", "inWorkPublished", "inWorkWithLot", "inWorkWithoutLot", "inWorkOther"];
+  const emptyPlanCut = () => {
+    const cut = {};
+    for (const key of PLAN_CUT_PARTS) cut[key] = { sum: 0, count: 0 };
+    return cut;
+  };
+  const mergePlanCut = (target, source) => {
+    for (const key of PLAN_CUT_PARTS) {
+      const part = source && source[key];
+      if (!part) continue;
+      target[key].sum += Number(part.sum) || 0;
+      target[key].count += Number(part.count) || 0;
+    }
+    return target;
+  };
+  // Запасной разрез для срезов без cut (ручные/старые данные): только из легаси-полей total.
+  function legacyPlanCut(total) {
+    const cut = emptyPlanCut();
+    const t = total || {};
+    const closedSum = (t.wonSum || 0) + (t.lostSum || 0) + (t.cancelledSum || 0);
+    const closedCount = (t.wonCount || 0) + (t.lostCount || 0) + (t.cancelledCount || 0);
+    cut.won = { sum: t.wonSum || 0, count: t.wonCount || 0 };
+    cut.lost = { sum: t.lostSum || 0, count: t.lostCount || 0 };
+    cut.cancelled = { sum: t.cancelledSum || 0, count: t.cancelledCount || 0 };
+    cut.cancelledOther = { ...cut.cancelled };
+    cut.inWork = { sum: (t.sum || 0) - closedSum, count: (t.count || 0) - closedCount };
+    cut.inWorkPublished = { sum: t.publishedSum || 0, count: t.publishedCount || 0 };
+    cut.inWorkWithLot = { sum: t.withLotSum || 0, count: t.withLotCount || 0 };
+    cut.inWorkWithoutLot = { sum: t.publishedWithoutLotSum || 0, count: t.publishedWithoutLotCount || 0 };
+    cut.inWorkNew = { sum: t.newSum || 0, count: t.newCount || 0 };
+    cut.inWorkOther = {
+      sum: Math.max(0, cut.inWork.sum - cut.inWorkPublished.sum - cut.inWorkNew.sum),
+      count: Math.max(0, cut.inWork.count - cut.inWorkPublished.count - cut.inWorkNew.count)
+    };
+    return cut;
+  }
+  const planFunnelFromCut = (cut, total) => ({
+    plans: { sum: Number(total?.sum) || 0, count: Number(total?.count) || 0 },
+    lots: { ...(cut?.inWorkWithLot || { sum: 0, count: 0 }) },
+    won: { ...(cut?.won || { sum: 0, count: 0 }) }
+  });
+  const PLAN_SUMMARY_CSS = `
+.plans-summary .plans-outcomes.plans-cut { grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--rule-2); border-bottom: 0; }
+.plans-summary .plans-outcomes.plans-cut > .plan-cut-tile { padding: 14px 14px 12px 0; border-left: 1px solid var(--rule); border-top: 0; min-width: 0; }
+.plans-summary .plans-outcomes.plans-cut > .plan-cut-tile:first-child { padding-left: 0; border-left: 0; }
+.plans-summary .plans-outcomes.plans-cut .plan-cut-tile .v { font: 400 clamp(15px, 1.25vw, 18px)/1.25 var(--mono); letter-spacing: -0.03em; margin-top: 6px; white-space: normal; overflow-wrap: anywhere; }
+.plans-summary .plans-outcomes.plans-cut .plan-cut-tile .v small { font-size: 12px; color: var(--ink-3); letter-spacing: 0; }
+.plans-summary .plan-cut-sub { display: block; margin-top: 6px; font-size: 11px; line-height: 1.35; color: var(--ink-3); overflow-wrap: anywhere; }
+.plans-summary .plans-cut-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; margin: 10px 0 0; font-size: 12px; color: var(--ink-3); }
+.plans-summary .plan-new7-chip { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px 8px; border: 1px dashed var(--rule-3); border-radius: 99px; font: 400 11px/1.4 var(--mono); color: var(--ink-2); max-width: 100%; overflow-wrap: anywhere; }
+.plans-summary .plan-cut-check { font: 400 11.5px/1.4 var(--mono); color: var(--ink-2); overflow-wrap: anywhere; }
+.plans-summary .plans-open-parts { margin-top: 14px; }
+.plans-summary .plans-open-parts .plan-open-part { min-width: 0; overflow-wrap: anywhere; }
+.plans-summary .plans-open-parts .plan-open-part .v { white-space: normal; overflow-wrap: anywhere; }
+.plans-summary .plan-part-note { display: block; margin-top: 5px; font-size: 11px; line-height: 1.35; color: var(--ink-3); }
+.plans-summary .plan-lot-total { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--rule-2); }
+.plans-summary .plan-lot-label { display: block; font: 500 11px/1.2 var(--mono); letter-spacing: .05em; text-transform: uppercase; color: var(--ink-3); }
+.plans-summary .plan-lot-total .v { font-size: clamp(14px, 1.1vw, 16px); white-space: normal; overflow-wrap: anywhere; }
+.plans-summary .plan-lot-total .sub { display: block; margin-top: 3px; font-size: 11px; line-height: 1.35; color: var(--ink-3); overflow-wrap: anywhere; }
+.plans-summary .plan-win-total { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--rule-2); }
+.plans-summary .plan-win-total .label { display: block; }
+.plans-summary .plan-win-total .v { font-size: clamp(12px, 0.95vw, 14px); white-space: normal; overflow-wrap: anywhere; }
+.plans-summary .plan-win-total .v small { display: inline; margin-top: 0; }
+.plans-summary .plan-funnel { margin-top: 20px; border: 1px solid var(--rule-2); border-radius: 10px; padding: 14px 16px; background: var(--sheet); min-width: 0; }
+.plans-summary .plan-funnel-head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; justify-content: space-between; margin-bottom: 10px; }
+.plans-summary .plan-funnel-steps { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr); gap: 10px; align-items: stretch; }
+.plans-summary .plan-funnel-step { min-width: 0; overflow-wrap: anywhere; }
+.plans-summary .plan-funnel-name { font: 500 12px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
+.plans-summary .plan-funnel-step .v { font: 400 16px/1.25 var(--mono); letter-spacing: -0.02em; margin-top: 4px; white-space: normal; overflow-wrap: anywhere; }
+.plans-summary .plan-funnel-step .v small { font-size: 11px; color: var(--ink-3); }
+.plans-summary .plan-funnel-step .sub { display: block; margin-top: 3px; font-size: 11px; line-height: 1.35; color: var(--ink-3); }
+.plans-summary .plan-funnel-bar { height: 5px; border-radius: 99px; background: var(--rule-2); overflow: hidden; margin-top: 8px; }
+.plans-summary .plan-funnel-bar span { display: block; height: 100%; border-radius: 99px; background: var(--ink); }
+.plans-summary .plan-funnel-arrow { align-self: center; color: var(--ink-3); font-size: 16px; }
+@media (max-width: 760px) {
+  .plans-summary .plans-outcomes.plans-cut { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; }
+  .plans-summary .plans-outcomes.plans-cut > .plan-cut-tile { padding: 12px 0; border-left: 0; border-top: 1px solid var(--rule); }
+  .plans-summary .plans-outcomes.plans-cut > .plan-cut-tile:nth-child(-n+2) { border-top: 0; }
+  .plans-summary .plans-outcomes.plans-cut > .plan-cut-tile:nth-child(2n) { padding-left: 12px; border-left: 1px solid var(--rule); }
+  .plans-summary .plan-funnel-steps { grid-template-columns: 1fr; }
+  .plans-summary .plan-funnel-arrow { display: none; }
+  .plans-summary .plans-cut-meta { flex-direction: column; align-items: flex-start; }
+}
+`;
   function aggregateYearSlice(group, year) {
     const prefix = `${year}-`;
     const yearMonthKeys = [...new Set((group.months || []).map(m => m.m).filter(m => validMonth(m) && m.startsWith(prefix)))].sort();
@@ -50,6 +142,7 @@
       wonSum: 0, wonCount: 0, lostSum: 0, lostCount: 0, cancelledSum: 0, cancelledCount: 0,
       withLotCount: 0, withLotSum: 0, publishedWithoutLotCount: 0, publishedWithoutLotSum: 0
     };
+    const cut = emptyPlanCut();
     const mgrs = new Map(), methods = new Map(), kinds = new Map(), statuses = new Map(), customers = new Map(), comps = new Map(), seenLostIds = new Set();
     let former = null, lostCount = 0, unknownCount = 0;
     const customerKeys = new Set();
@@ -63,6 +156,7 @@
     };
     for (const s of slices) {
       for (const k of Object.keys(total)) total[k] += s.total?.[k] || 0;
+      mergePlanCut(cut, s.cut || legacyPlanCut(s.total));
       if (s.formerManagers) {
         former = former
           ? { people: Math.max(former.people, s.formerManagers.people || 0), count: former.count + (s.formerManagers.count || 0), sum: former.sum + (s.formerManagers.sum || 0), openCount: former.openCount + (s.formerManagers.openCount || 0), openSum: former.openSum + (s.formerManagers.openSum || 0) }
@@ -118,6 +212,8 @@
     const competitors = [...comps.values()].sort((a, b) => b.count - a.count || b.planSum - a.planSum).slice(0, 15);
     return {
       total,
+      cut,
+      funnel: planFunnelFromCut(cut, total),
       managers: bySum([...mgrs.values()]),
       ...(former ? { formerManagers: former } : {}),
       methods: bySum([...methods.values()]),
@@ -425,7 +521,9 @@
   }
 
   window.__buildWinHintsIndex = function (payload, key) {
-    const { plans, market, competitors } = payload || {};
+    const { plans, competitors } = payload || {};
+    // Рынок вынесен на market.html; для подсказок в основном PAYLOAD идёт компактная выжимка marketHints.
+    const market = payload?.marketHints || payload?.market;
     const { bought, lost } = buildCustomerIndices(plans, market, competitors);
     const findTemplate = buildTemplateIndex(competitors?.[key]);
     const findPrice = buildPriceIndex(competitors?.[key], market?.[key]);
@@ -607,6 +705,7 @@
       more.hidden = matches.length <= state.limit;
       copy.disabled = !matches.length;
       copyStatus.textContent = "";
+      if (window.__enhanceXScroll) window.__enhanceXScroll(open);
     }
 
     const search = open.querySelector(".plan-search-input");
@@ -660,7 +759,7 @@
       updateControls();
       updateResults();
       if (button.dataset.planFilter) {
-        const offset = (document.querySelector(".bar")?.getBoundingClientRect().height || 0) + (document.querySelector(".dateline")?.getBoundingClientRect().height || 0) + 16;
+        const offset = stickyPeriodOffset() + 16;
         const target = window.matchMedia("(max-width: 760px)").matches ? open.querySelector(".plan-quick-filters") : open;
         window.scrollTo({ top: scrollY + target.getBoundingClientRect().top - offset, behavior: "instant" });
       } else if (button === more) {
@@ -694,22 +793,12 @@
     const groupKey = base.group === "КТ" ? "kt" : "ip";
     const lotIndex = base.lotIndex || {};
     const title = key === "plans-ip" || key === "ИП" ? "интерактивных панелей" : "компьютерной техники";
-    const metric = (label, amount, count, cls = "") => `<div class="${cls}"><span class="label">${label}</span><div class="v">${money(amount)}<small>${NB}·${NB}${fmt(count)}${NB}шт.</small></div></div>`;
-    const withLotCount = total.withLotCount || 0;
-    const withLotSum = total.withLotSum || 0;
-    const publishedCount = total.publishedCount || 0;
-    const publishedSum = total.publishedSum || 0;
-    const pubNoLotCount = total.publishedWithoutLotCount || 0;
-    const pubNoLotSum = total.publishedWithoutLotSum || 0;
-    // Одна опубликованная база — плитка «Опубликовано / Договор»: вышли в лот + без лота.
-    const pubWithLotCount = Math.max(0, publishedCount - pubNoLotCount);
-    const pubWithLotSum = Math.max(0, publishedSum - pubNoLotSum);
-    const lotSubParts = [];
-    if (publishedCount > 0) lotSubParts.push(`${fmt(pubWithLotCount)} из ${fmt(publishedCount)} опубл. (${fmt(Math.round(pubWithLotCount / publishedCount * 100))}%)`);
-    if (pubNoLotCount > 0) lotSubParts.push(`без лота: ${fmt(pubNoLotCount)}${NB}опубл. · ${money(pubNoLotSum)}`);
-    const lotMainSum = publishedCount > 0 ? pubWithLotSum : withLotSum;
-    const lotMainCount = publishedCount > 0 ? pubWithLotCount : withLotCount;
-    const lotOutcomeTile = `<div class="plan-lot-total"><span class="label">Вышли в лот</span><div class="v">${money(lotMainSum)}<small>${NB}·${NB}${fmt(lotMainCount)}${NB}шт.</small></div>${lotSubParts.length ? `<span class="dim sub">${lotSubParts.join(" · ")}</span>` : ""}</div>`;
+    const cut = mergePlanCut(emptyPlanCut(), V.cut || legacyPlanCut(total));
+    const funnel = planFunnelFromCut(cut, total);
+    const sharePct = (part, whole) => whole > 0 ? Math.round(part / whole * 100) : 0;
+    const tileValue = slice => `${money(slice.sum)}<small>${NB}·${NB}${fmt(slice.count)}${NB}шт.</small>`;
+    const cutTotalSum = cut.inWork.sum + cut.won.sum + cut.lost.sum + cut.cancelled.sum;
+    const cutTotalCount = cut.inWork.count + cut.won.count + cut.lost.count + cut.cancelled.count;
     const decided = total.wonCount + total.lostCount;
     const totalShare = winShare(total.wonCount, total.lostCount);
     // До 10 решённых доля честно помечается «предварительно» с числом решённых, от 10 — прежняя полоска/процент.
@@ -718,6 +807,75 @@
       : decided < WIN_SHARE_MIN_DECIDED
         ? `<div class="plan-win-total"><span class="label">Доля побед</span><div class="v">предварительно<small> (${fmt(total.wonCount)} из ${fmt(decided)} решённых, ${fmt(totalShare)}%)</small></div></div>`
         : `<div class="plan-win-total"><span class="label">Доля побед</span><div class="v">${fmt(totalShare)}%<small>${total.wonSum + total.lostSum === 0 ? "" : `по сумме ${fmt(winShare(total.wonSum, total.lostSum))}% · `}из ${fmt(decided)} с итогом</small></div></div>`;
+    // Непересекающийся разрез: каждая закупка ровно в одной плитке верхнего уровня; сумма плиток = итог.
+    const cutTile = (key, label, slice, extra = "") => `<div class="plan-cut-tile" role="listitem" data-plan-cut="${key}" data-sum="${Number(slice.sum) || 0}" data-count="${Number(slice.count) || 0}"><span class="label">${label}</span><div class="v">${tileValue(slice)}</div>${extra}</div>`;
+    const cancelledNote = `<span class="dim sub plan-cut-sub"><span data-plan-sub="cancelledFailed" data-sum="${Number(cut.cancelledFailed.sum) || 0}" data-count="${Number(cut.cancelledFailed.count) || 0}">в т.ч. закупка не состоялась: ${money(cut.cancelledFailed.sum)} · ${fmt(cut.cancelledFailed.count)}${NB}шт.</span> · <span data-plan-sub="cancelledOther" data-sum="${Number(cut.cancelledOther.sum) || 0}" data-count="${Number(cut.cancelledOther.count) || 0}">отменена: ${money(cut.cancelledOther.sum)} · ${fmt(cut.cancelledOther.count)}${NB}шт.</span></span>`;
+    const cutTilesHtml = `<div class="readout plans-outcomes plans-cut" role="list" aria-label="Разрез планов: непересекающиеся доли" data-plan-cut-check-sum="${cutTotalSum}" data-plan-cut-check-count="${cutTotalCount}">
+      ${cutTile("inWork", "В работе", cut.inWork, '<span class="dim sub plan-cut-sub">= Ждут разбора + Опубликовано / Договор + прочие открытые</span>')}
+      ${cutTile("won", "Забрали мы (F3 + партнёр)", cut.won, totalWinShare)}
+      ${cutTile("lost", "Ушло конкурентам", cut.lost)}
+      ${cutTile("cancelled", "Отменено / изменено", cut.cancelled, cancelledNote)}
+    </div>`;
+    const pubSum = cut.inWorkPublished.sum;
+    const pubCount = cut.inWorkPublished.count;
+    const withLotSum = cut.inWorkWithLot.sum;
+    const withLotCount = cut.inWorkWithLot.count;
+    const noLotSum = cut.inWorkWithoutLot.sum;
+    const noLotCount = cut.inWorkWithoutLot.count;
+    // Одна доля опубликованного: вышли в лот + без лота = опубликованная база; процент — только в подписи базы.
+    const lotSubParts = [];
+    if (pubCount > 0) lotSubParts.push(`${fmt(withLotCount)} из ${fmt(pubCount)} опубл. (${fmt(sharePct(withLotCount, pubCount))}%)`);
+    if (noLotCount > 0) lotSubParts.push(`без лота: ${fmt(noLotCount)}${NB}опубл. · ${money(noLotSum)}`);
+    const openPartsHtml = `<div class="readout plans-open-parts" data-plan-open-parts aria-label="Подплитки внутри «В работе»">
+      <div class="plan-open-part" data-plan-part="inWorkNew" data-sum="${Number(cut.inWorkNew.sum) || 0}" data-count="${Number(cut.inWorkNew.count) || 0}">
+        <span class="label">Ждут разбора (стадия «Новая»)</span>
+        <div class="v">${tileValue(cut.inWorkNew)}</div>
+        <span class="dim sub plan-part-note">входят в «В работе»; опубликованные сюда не входят</span>
+      </div>
+      <div class="plan-open-part" data-plan-part="inWorkPublished" data-sum="${Number(pubSum) || 0}" data-count="${Number(pubCount) || 0}">
+        <span class="label">Опубликовано / Договор</span>
+        <div class="v">${tileValue(cut.inWorkPublished)}</div>
+        <div class="plan-lot-total" data-plan-part="inWorkWithLot" data-sum="${Number(withLotSum) || 0}" data-count="${Number(withLotCount) || 0}" data-without-sum="${Number(noLotSum) || 0}" data-without-count="${Number(noLotCount) || 0}">
+          <span class="plan-lot-label">в т.ч. вышли в лот</span>
+          <div class="v">${money(withLotSum)}<small>${NB}·${NB}${fmt(withLotCount)}${NB}шт.</small></div>
+          ${lotSubParts.length ? `<span class="dim sub">${lotSubParts.join(" · ")}</span>` : ""}
+        </div>
+      </div>
+      <div class="plan-open-part" data-plan-part="inWorkOther" data-sum="${Number(cut.inWorkOther.sum) || 0}" data-count="${Number(cut.inWorkOther.count) || 0}">
+        <span class="label">Прочие открытые (черновики и др.)</span>
+        <div class="v">${tileValue(cut.inWorkOther)}</div>
+        <span class="dim sub plan-part-note">входят в «В работе»; не опубликованы</span>
+      </div>
+    </div>`;
+    const funnelPlans = funnel.plans, funnelLots = funnel.lots, funnelWon = funnel.won;
+    const lotShare = sharePct(funnelLots.sum, funnelPlans.sum);
+    const wonLotShare = sharePct(funnelWon.sum, funnelLots.sum);
+    const wonPlanShare = sharePct(funnelWon.sum, funnelPlans.sum);
+    const funnelHtml = `<div class="plan-funnel" data-plan-funnel>
+      <div class="plan-funnel-head"><span class="label">Воронка: План → Лот → Победа</span><span class="dim sub">КП и заявки не отслеживаются</span></div>
+      <div class="plan-funnel-steps">
+        <div class="plan-funnel-step" data-funnel-step="plan" data-sum="${Number(funnelPlans.sum) || 0}" data-count="${Number(funnelPlans.count) || 0}" data-share="100">
+          <span class="plan-funnel-name">План</span>
+          <div class="v">${money(funnelPlans.sum)}<small>${NB}·${NB}${fmt(funnelPlans.count)}${NB}шт.</small></div>
+          <span class="dim sub">все собранные планы · 100%</span>
+          <div class="plan-funnel-bar"><span style="width:100%"></span></div>
+        </div>
+        <span class="plan-funnel-arrow" aria-hidden="true">→</span>
+        <div class="plan-funnel-step" data-funnel-step="lot" data-sum="${Number(funnelLots.sum) || 0}" data-count="${Number(funnelLots.count) || 0}" data-share="${lotShare}">
+          <span class="plan-funnel-name">Лот</span>
+          <div class="v">${money(funnelLots.sum)}<small>${NB}·${NB}${fmt(funnelLots.count)}${NB}шт.</small></div>
+          <span class="dim sub">вышли в лот · ${fmt(lotShare)}% от плана</span>
+          <div class="plan-funnel-bar"><span style="width:${Math.max(0, Math.min(100, funnelPlans.sum > 0 ? funnelLots.sum / funnelPlans.sum * 100 : 0))}%"></span></div>
+        </div>
+        <span class="plan-funnel-arrow" aria-hidden="true">→</span>
+        <div class="plan-funnel-step" data-funnel-step="won" data-sum="${Number(funnelWon.sum) || 0}" data-count="${Number(funnelWon.count) || 0}" data-share="${wonLotShare}" data-share-plan="${wonPlanShare}">
+          <span class="plan-funnel-name">Победа</span>
+          <div class="v">${money(funnelWon.sum)}<small>${NB}·${NB}${fmt(funnelWon.count)}${NB}шт.</small></div>
+          <span class="dim sub">забрали мы · ${fmt(wonLotShare)}% от лота · ${fmt(wonPlanShare)}% от плана</span>
+          <div class="plan-funnel-bar"><span style="width:${Math.max(0, Math.min(100, funnelPlans.sum > 0 ? funnelWon.sum / funnelPlans.sum * 100 : 0))}%"></span></div>
+        </div>
+      </div>
+    </div>`;
     const managerCells = (m, i) => {
       const share = winShare(m.wonCount, m.lostCount);
       const decidedM = m.wonCount + m.lostCount;
@@ -743,25 +901,47 @@
     }
     const maxMonth = Math.max(1, ...chartMonths.map(m => m.sum));
     const monthAttrs = m => `data-m="${esc(m.m)}" role="button" tabindex="0" aria-label="${esc(monthName(m.m))}" aria-current="${m.m === active}"`;
-    el.innerHTML = `
-      <section class="block plans-summary" data-slice="${active}">
+    if (!document.getElementById("plan-summary-styles")) {
+      const style = document.createElement("style");
+      style.id = "plan-summary-styles";
+      style.textContent = PLAN_SUMMARY_CSS;
+      document.head.appendChild(style);
+    }
+    const tocItems = [
+      ["plans-summary", "Сводка"],
+      ["plans-months", "По месяцам"],
+      ["plans-breakdown", "Способы и товары"],
+      ["plans-lost", "Кому проиграли"],
+      ["plans-open", "Открытые планы"],
+      ["plans-customers", "Заказчики"]
+    ];
+    const tocHtml = `<nav class="toc plans-toc" aria-label="Содержание страницы"><details class="toc-details"><summary>Содержание</summary><div class="toc-list">${tocItems.map(([cls, label]) => `<button type="button" data-plan-toc="${cls}">${esc(label)}</button>`).join("")}</div></details></nav>`;
+    el.innerHTML = `${tocHtml}
+      <section class="block plans-summary" data-slice="${active}" data-plan-total-sum="${Number(total.sum) || 0}" data-plan-total-count="${Number(total.count) || 0}">
         ${head("01", `Планы ${title} · ${esc(monthName(active))}`)}
         <div class="hero"><div>
           <span class="label">Общая сумма собранных планов</span>
           <div class="hero-num"><span class="big">${mln(total.sum)}</span><span class="of">млн${NB}₸</span></div>
           <p data-plan-count="${total.count}">${fmt(total.count)} пунктов · ${fmt(total.customers)} заказчиков</p>
           <p class="plans-summary-actions"><button type="button" class="btn plans-find-open" data-plan-find-open>Найти открытый план</button></p>
-          <div class="readout">${metric("В работе", total.openSum, total.openCount)}${metric('Ждут разбора (стадия «Новая»)', total.newSum, total.newCount, total.newCount ? "bad" : "")}${metric("Опубликовано / Договор", total.publishedSum, total.publishedCount)}</div>
-          <div class="readout plans-outcomes">${metric("Забрали мы (F3 + партнёр)", total.wonSum, total.wonCount)}${metric("Ушло конкурентам", total.lostSum, total.lostCount)}${totalWinShare}${metric("Отменено / изменено", total.cancelledSum, total.cancelledCount)}${metric("Новые за 7 дней", total.createdLast7dSum, total.createdLast7dCount)}${lotOutcomeTile}</div>
+          ${cutTilesHtml}
+          <div class="plans-cut-meta">
+            <span class="plan-new7-chip" data-plan-new7 data-sum="${Number(total.createdLast7dSum) || 0}" data-count="${Number(total.createdLast7dCount) || 0}">Новые за 7 дней (по дате создания, вне разреза): ${money(total.createdLast7dSum)} · ${fmt(total.createdLast7dCount)}${NB}шт.</span>
+            <span class="plan-cut-check" data-plan-cut-check>Σ плиток разреза = итог: ${money(cutTotalSum)} · ${fmt(cutTotalCount)}${NB}шт.</span>
+          </div>
+          ${openPartsHtml}
         </div><div class="table-scroll"><div class="share rows"><h3>По менеджерам</h3>
           <div class="r head"><span>№</span><span>Менеджер</span><span>Доля побед</span><span>Выиграл / Проиграл</span><span>Сумма</span><span>Шт. / В работе / Новых</span></div>
           ${V.managers.map((m, i) => m.planList.length ? `<details class="cust-d"><summary class="r">${managerCells(m, i)}</summary>${list(m.planList, lotIndex, groupKey)}</details>` : `<div class="r">${managerCells(m, i)}</div>`).join("") || '<p class="muted">Планов нет</p>'}
           ${formerNote}<p class="note-src">Доля побед — выигранные (F3 и партнёр) из закупок с известным итогом; показывается от 10 итогов, до 10 решённых — предварительно (N из M решённых, X%)</p>
         </div></div></div>
+        ${funnelHtml}
       </section>
       <section class="block plans-months">${head("02", "По планируемым месяцам", `Тёмная часть: в работе + выигранные нами${chartNote}`)}
-        <div class="months">${chartMonths.map(m => `<div class="col" ${monthAttrs(m)} title="${esc(monthName(m.m))}: ${money(m.sum)}, ${fmt(m.count)}${NB}планов"><div class="tot" style="height:${Math.max(0, m.sum / maxMonth * 100)}%"><span class="lab">${mln(m.sum)}</span><div class="our" style="height:${m.sum > 0 ? Math.max(0, Math.min(100, m.activeSum / m.sum * 100)) : 0}%"></div></div></div>`).join("")}</div>
-        <div class="mlabels">${chartMonths.map(m => `<span ${monthAttrs(m)}>${esc(m.m)}</span>`).join("")}</div>
+        <div class="plans-months-scroll">
+          <div class="months">${chartMonths.map(m => `<div class="col" ${monthAttrs(m)} title="${esc(monthName(m.m))}: ${money(m.sum)}, ${fmt(m.count)}${NB}планов"><div class="tot" style="height:${Math.max(0, m.sum / maxMonth * 100)}%"><span class="lab">${mln(m.sum)}</span><div class="our" style="height:${m.sum > 0 ? Math.max(0, Math.min(100, m.activeSum / m.sum * 100)) : 0}%"></div></div></div>`).join("")}</div>
+          <div class="mlabels">${chartMonths.map(m => `<span ${monthAttrs(m)}>${esc(m.m)}</span>`).join("")}</div>
+        </div>
       </section>
       <section class="block plans-breakdown" data-slice="${active}">${head("03", "Способы закупки и товары")}
         <div class="two"><div class="meth rows"><h3>Способы закупки</h3><div class="r head"><span>Способ</span><span>Планов</span><span>Объём</span><span>Сумма</span><span>В работе</span></div>
@@ -790,6 +970,22 @@
     }
     const asOfMonth = String(PLANS.asOf || payload.asOfDate || "").slice(0, 7);
     renderOpenPlans(base, el, active, state, asOfMonth);
+    if (!el.dataset.planTocBound) {
+      el.dataset.planTocBound = "1";
+      el.addEventListener("click", event => {
+        const tocBtn = event.target.closest("[data-plan-toc]");
+        if (!tocBtn) return;
+        const target = el.querySelector("." + tocBtn.dataset.planToc);
+        if (!target) return;
+        const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        target.closest(".reveal")?.classList.add("in");
+        const top = Math.max(0, window.scrollY + target.getBoundingClientRect().top - stickyPeriodOffset() - 16);
+        window.scrollTo({ top, behavior: reduce ? "instant" : "smooth" });
+        const details = tocBtn.closest("details");
+        if (details) details.open = false;
+      });
+    }
+    if (window.__enhanceXScroll) window.__enhanceXScroll(el);
     const findOpenBtn = el.querySelector("[data-plan-find-open]");
     if (findOpenBtn) {
       findOpenBtn.addEventListener("click", () => {
@@ -797,9 +993,7 @@
         const input = el.querySelector(".plan-search-input");
         const target = openSection || input;
         if (target) {
-          const barH = document.querySelector(".bar")?.getBoundingClientRect().height || 0;
-          const dateH = document.querySelector(".dateline")?.getBoundingClientRect().height || 0;
-          const offset = barH + dateH + 16;
+          const offset = stickyPeriodOffset() + 16;
           window.scrollTo({
             top: Math.max(0, window.scrollY + target.getBoundingClientRect().top - offset),
             behavior: "instant"

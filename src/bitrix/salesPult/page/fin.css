@@ -15,10 +15,45 @@
 .fin-tile .sub { margin-top: 6px; font: 400 12px/1.45 var(--mono); color: var(--ink-3); overflow-wrap: break-word; }
 .fin-tile .sub .warn { display: inline-block; margin-top: 2px; padding: 3px 7px; background: var(--warn-t); border-left: 2px solid var(--warn-ink); border-radius: 4px; color: var(--warn-ink); font-weight: 500; max-width: 100%; overflow-wrap: break-word; }
 .fin-tile.is-bad .v { color: var(--bad-ink); }
-.fin-spark { display: block; width: 100%; max-width: 160px; height: 26px; margin-top: 8px; }
-.fin-spark polyline { fill: none; stroke: var(--ink-3); stroke-width: 1.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
 .fin-note { font-size: 13px; color: var(--ink-2); margin: 14px 0 0; max-width: 92ch; line-height: 1.5; }
 .fin-note b { color: var(--ink); font-weight: 500; }
+/* Единый контур прибыли и явный мост «с НДС → без НДС → маржа» */
+.fin-profit-main { margin: 14px 0 0; padding: 14px 16px; background: var(--sheet); border: 1px solid var(--rule-2); border-left: 3px solid var(--ink); border-radius: 8px; min-width: 0; }
+.fin-profit-kicker { display: block; font: 500 11px/1.35 var(--mono); letter-spacing: 0.05em; color: var(--ink-3); overflow-wrap: anywhere; }
+.fin-profit-value { margin-top: 4px; font-weight: 300; font-size: clamp(24px, 3vw, 38px); letter-spacing: -0.04em; line-height: 1.1; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.fin-profit-value small { font: 400 12px var(--mono); color: var(--ink-3); letter-spacing: 0; white-space: nowrap; }
+.fin-profit-value.bad { color: var(--bad-ink); }
+.fin-profit-sub { margin-top: 6px; font: 400 12px/1.45 var(--mono); color: var(--ink-3); overflow-wrap: anywhere; }
+.fin-bridge { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--rule-2); border-radius: 10px; background: var(--paper); min-width: 0; }
+.fin-bridge-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.fin-bridge-title h3 { margin: 0; font: 500 15px/1.3 var(--display); letter-spacing: -0.01em; }
+.fin-bridge-title > span { font: 400 12px var(--mono); color: var(--ink-3); }
+.fin-bridge-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+.fin-bridge-base { min-width: 0; padding: 12px 14px; background: var(--sheet); border: 1px solid var(--rule); border-radius: 8px; overflow-wrap: anywhere; }
+.fin-bridge-base.is-main { border-color: var(--ink-3); box-shadow: inset 3px 0 0 var(--ink); }
+.fin-bridge-base.is-missing { color: var(--ink-3); }
+.fin-bridge-head { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+.fin-bridge-tag { font: 500 11px/1.4 var(--mono); letter-spacing: 0.05em; padding: 1px 6px; border-radius: 4px; background: var(--paper); border: 1px solid var(--rule-2); color: var(--ink-2); }
+.fin-bridge-base.is-main .fin-bridge-tag { background: var(--ink); color: var(--sheet); border-color: var(--ink); }
+.fin-bridge-source { font: 500 12px var(--mono); color: var(--ink-2); }
+.fin-bridge-period { margin-top: 4px; font: 400 12px/1.4 var(--mono); color: var(--ink-3); overflow-wrap: anywhere; }
+.fin-bridge-rows { margin: 8px 0 0; display: grid; gap: 6px; }
+.fin-bridge-rows > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 10px; min-width: 0; }
+.fin-bridge-rows > div > * { min-width: 0; }
+.fin-bridge-rows dt { font-size: 13px; color: var(--ink-2); }
+.fin-bridge-rows dd { margin: 0; max-width: 100%; text-align: right; font: 400 13px/1.35 var(--mono); color: var(--ink); display: flex; flex-direction: column; align-items: flex-end; gap: 1px; }
+.fin-bridge-rows dd b { font: 500 15px/1.3 var(--mono); }
+.fin-bridge-rows dd b.bad { color: var(--bad-ink); }
+.fin-bridge-rows dd span { font: 400 11px var(--mono); color: var(--ink-3); overflow-wrap: anywhere; }
+.fin-bridge-sub { margin-top: 8px; font: 400 11px/1.45 var(--mono); color: var(--ink-3); overflow-wrap: anywhere; }
+.fin-bridge-delta { margin-top: 10px; padding: 10px 12px; border-left: 3px solid var(--warn-ink); background: var(--warn-t); border-radius: 6px; overflow-wrap: anywhere; }
+.fin-bridge-delta > div:first-child { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; font-size: 13px; }
+.fin-bridge-delta b { font: 500 14px var(--mono); }
+.fin-bridge-delta-note { margin-top: 3px; font: 400 11px/1.45 var(--mono); color: var(--ink-2); }
+.fin-bridge-note { margin-top: 10px; }
+.fin-table-caption { margin: 12px 0 6px; font: 400 12px/1.45 var(--mono); color: var(--ink-3); overflow-wrap: anywhere; }
+.fin-history { margin: 14px 0 0; font: 400 12px/1.5 var(--mono); color: var(--ink-2); max-width: 110ch; overflow-wrap: anywhere; }
+.fin-base-note { margin-top: 8px; }
 .fin-sub { font-size: 16px; font-weight: 500; margin: 28px 0 4px; letter-spacing: -0.01em; }
 .fin-sub .dim, .fin-more summary .dim { font: 400 12px var(--mono); color: var(--ink-3); margin-left: 6px; letter-spacing: 0; }
 .fin-more summary .dim .bad { color: var(--bad-ink); font-weight: 500; }
@@ -305,7 +340,6 @@
   .dateline { position: static; }
   #f-overview .block-head { gap: 6px 12px; margin-bottom: 10px; }
   .fin-tile .label { display: block; overflow-wrap: anywhere; }
-  .fin-tile .fin-spark { height: 16px; margin-top: 4px; }
   .fin-pnl .r > :first-child, .fin-cash .r > :first-child {
     position: sticky;
     left: 0;
@@ -314,6 +348,11 @@
     padding-right: 8px;
     box-shadow: 8px 0 0 var(--paper);
   }
+  .fin-bridge { padding: 10px 12px; }
+  .fin-bridge-grid { grid-template-columns: minmax(0, 1fr); }
+  .fin-bridge-rows dd { text-align: left; align-items: flex-start; }
+  .fin-profit-main { padding: 10px 12px; }
+  .fin-profit-value small { white-space: normal; }
   .fin-debt-focus, .fin-stock-stagnant { padding: 10px 12px; }
 }
 
@@ -362,7 +401,7 @@
 
 @media print {
   .reveal { opacity: 1 !important; transform: none !important; }
-  .topbar, .bar, .tabs, .tv-btn, nav, .sections, .dateline, .account-bar, .skip-link, .noscript,
+  .topbar, .bar, .tabs, nav, .sections, .dateline, .account-bar, .skip-link, .noscript,
   .fin-jumps, .fin-debt-filters, .fin-actions .btn, .fin-copy-status, .fin-real-controls, .fin-real-bar,
   .fin-stock-search, .chips, .btn, .fr-toolbar, input[type="search"] { display: none !important; }
   .fin-scroll, .fr-table-wrap { overflow: visible !important; }

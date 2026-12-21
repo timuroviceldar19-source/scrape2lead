@@ -57,7 +57,10 @@ describe("страница «Финансы»", () => {
           "Кредит Банк Один=12,0 млн ₸",
           "Товар на складе=10,0 млн ₸"
         ]);
-        expect(await page.locator(".fin-spark").count()).toBe(6);
+        // Заглушки-спарклайны свернуты в одну строку истории: пустых/поштучных SVG нет
+        expect(await page.locator(".fin-spark").count()).toBe(0);
+        expect(await page.locator("#finHistory").count()).toBe(1);
+        expect((await text(page, "#finHistory")).replace(/\s/g, " ")).toContain("История: 5 срезов");
         expect((await text(page, "#f-payments .lead")).replace(/\s/g, " ")).toContain("не хватает 650 тыс ₸");
         expect(await page.locator("#f-debtors .fin-debt").first().locator(".r.body").count()).toBe(3);
         // в «Кассе» только 0,27 ₸ — колонка с копейками не показывается

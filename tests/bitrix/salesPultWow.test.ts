@@ -386,12 +386,11 @@ describe("Пульт продаж: Wow-апгрейд", () => {
         await page.locator('.sections a[data-t="plans"]').click();
         activeFilter = page.locator('#tab-plans-ip .plan-filter-group [data-plan-filter="managerId"][aria-pressed="true"]');
         expect(await activeFilter.getAttribute("data-value")).toBe("");
-
-        // In TV mode: me-summary is hidden, all team shown
+        // ТВ-режим удалён (W2-I): клавиша «T» больше не прячет личный блок
         await page.locator('.sections a[data-t="pult"]').click();
         await page.locator("#meSelect").selectOption("s");
         await page.keyboard.press("t");
-        expect(await meSummary.isVisible()).toBe(false);
+        expect(await meSummary.isVisible()).toBe(true);
       } finally {
         await page.close();
       }
@@ -428,9 +427,9 @@ describe("Пульт продаж: Wow-апгрейд", () => {
         await mgrCopyBtn.click();
         expect(await mgrCopyBtn.innerText()).toBe("Скопировано ✓");
 
-        // Hidden in TV
+        // ТВ-режим удалён (W2-I): кнопка «Скопировать для чата» остаётся на месте
         await page.keyboard.press("t");
-        expect(await page.locator(".copy-chat-btn:visible").count()).toBe(0);
+        expect(await page.locator(".copy-chat-btn:visible").count()).toBeGreaterThan(0);
       } finally {
         await page.close();
       }
@@ -492,11 +491,10 @@ describe("Пульт продаж: Wow-апгрейд", () => {
         expect(await closedResults.count()).toBeGreaterThanOrEqual(1);
         expect(await closedResults.first().innerText()).toContain("Выигранный портал 901");
 
-        // Entering TV mode closes search modal
+        // ТВ-режим удалён (W2-I): клавиша «T» не закрывает поиск
         await input.blur();
         await page.keyboard.press("t");
-        expect(await modal.isVisible()).toBe(false);
-        await page.keyboard.press("t"); // exit TV
+        expect(await modal.isVisible()).toBe(true);
       } finally {
         await page.close();
       }

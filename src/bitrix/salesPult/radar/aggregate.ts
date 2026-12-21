@@ -395,27 +395,152 @@ export function emptyRadarGroup(group: "ИП" | "КТ"): RadarGroupView {
   return { group, kpis: computeRadarKpis(columns), ...columns };
 }
 
+function normalizeProcurementNumber(value: unknown): string {
+  const raw = cleanText(value);
+  if (!raw) return "";
+  let s = raw
+    .toUpperCase()
+    .replace(/[‐‑‒–—−]/g, "-")
+    .replace(/[\s\u00a0]+/g, "")
+    .replace(/^"|"$/g, "")
+    .replace(/^GZ-?/i, "");
+  if (/^\d+$/.test(s)) s = s.replace(/^0+(?=\d)/, "");
+  return s;
+}
+
+/**
+ * Устойчивый ключ закупки для дедупликации карточек Радара.
+ * Одна закупка может прийти как лот (`GZ-8109`) и как план (`42700100`):
+ * номера у них разные, поэтому ключ собирается из номера лота, номера плана
+ * и всех связанных планов (`linkedPlans`), а связь лот↔план приходит из
+ * `lotLinkedPlansById` / `lotLinkedPlansByNumber`.
+ */
+export function radarProcurementKeys(card: RadarCard): Set<string> {
+  const keys = new Set<string>();
+  const add = (kind: string, value: unknown) => {
+    const normalized = normalizeProcurementNumber(value);
+    if (normalized) keys.add(`${kind}:${normalized}`);
+  };
+  add("lot", card.lotNumber);
+  add("plan", card.planNumber);
+  if (card.sourceType === "plan") add("plan-deal", card.id);
+  for (const origin of card.linkedPlans ?? []) {
+    add("plan", origin.planNumber);
+    if (origin.id) add("plan-deal", origin.id);
+  }
+  return keys;
+}
+
+function dedupeCardsByProcurement<T extends RadarCard>(cards: readonly T[]): T[] {
+  const seen = new Set<string>();
+  const kept: T[] = [];
+  for (const card of cards) {
+    const keys = radarProcurementKeys(card);
+    let duplicate = false;
+    for (const key of keys) {
+      if (seen.has(key)) {
+        duplicate = true;
+        break;
+      }
+    }
+    // Ключи дубликата тоже запоминаем: он может связать карточки транзитивно
+    // (например, план A → лот с планами A и B → план B).
+    for (const key of keys) seen.add(key);
+    if (!duplicate) kept.push(card);
+  }
+  return kept;
+}
+
+function dedupeSecondChance(lots: readonly RadarCard[], plans: readonly RadarCard[]): RadarCard[] {
+  const seen = new Set<string>();
+  const kept: RadarCard[] = [];
+  const consider = (card: RadarCard) => {
+    const keys = radarProcurementKeys(card);
+    let duplicate = false;
+    for (const key of keys) {
+      if (seen.has(key)) {
+        duplicate = true;
+        break;
+      }
+    }
+    // Ключи дубликата тоже запоминаем: он может связать карточки транзитивно.
+    for (const key of keys) seen.add(key);
+    if (!duplicate) kept.push(card);
+  };
+  // Лоты приоритетнее планов: у лота есть окно приёма и ссылка на портал,
+  // поэтому при совпадении закупки остаётся карточка лота.
+  for (const card of lots) consider(card);
+  for (const card of plans) consider(card);
+  return kept;
+}
+
 function attachLotPlanOrigins(
   card: RadarCard,
-  options: BuildRadarViewOptions
+  origins: readonly RadarPlanOrigin[] | undefined
 ): RadarCard {
-  const rawOrigins = options.lotLinkedPlansById?.get(card.id)
-    ?? (card.lotNumber ? options.lotLinkedPlansByNumber?.get(card.lotNumber) : undefined);
-  if (!rawOrigins || rawOrigins.length === 0) return card;
-  const linkedPlans = rawOrigins.map((origin) => ({ ...origin }));
+  if (!origins || origins.length === 0) return card;
+  const unique = new Map<string, RadarPlanOrigin>();
+  for (const origin of origins) {
+    const key = origin.id || origin.planNumber || `${origin.managerId}:${origin.sum}`;
+    if (!unique.has(key)) unique.set(key, { ...origin });
+  }
+  const linkedPlans = [...unique.values()];
+  const consolidated = Boolean(card.isConsolidated) || isConsolidatedLotNumber(card.lotNumber || "") || linkedPlans.length > 1;
+  // Сводный лот — это одна закупка из нескольких планов: его сумма равна сумме связанных планов,
+  // если суммы в linkedPlans есть (иначе остаётся сумма сделки лота).
+  let sum = card.sum;
+  if (consolidated) {
+    const hasPlanSums = linkedPlans.some((p) => Number.isFinite(p.sum) && p.sum > 0);
+    if (hasPlanSums) {
+      sum = linkedPlans.reduce((acc, p) => acc + (Number.isFinite(p.sum) && p.sum > 0 ? p.sum : 0), 0);
+    }
+  }
   return {
     ...card,
+    sum,
     linkedPlans,
     linkedPlanCount: linkedPlans.length,
-    isConsolidated: card.isConsolidated || isConsolidatedLotNumber(card.lotNumber || "") || linkedPlans.length > 1
+    isConsolidated: consolidated
   };
+}
+
+function originsFromExplicitLinks(
+  raw: RadarRawDeal,
+  planDeals: readonly NormalizedPlanDeal[] | undefined
+): RadarPlanOrigin[] {
+  if (!planDeals || planDeals.length === 0) return [];
+  const linkedIds = parseCrmDealRef(raw.UF_CRM_S2L_LINKED_PLANS);
+  if (linkedIds.length === 0) return [];
+  const byId = new Map(planDeals.map((p) => [String(p.id), p]));
+  const origins: RadarPlanOrigin[] = [];
+  for (const id of linkedIds) {
+    const plan = byId.get(id);
+    if (!plan) continue;
+    origins.push({
+      id: plan.id,
+      dealUrl: plan.dealUrl,
+      planNumber: plan.planNumber,
+      planUrl: plan.planUrl,
+      managerId: plan.managerId,
+      managerName: plan.managerName,
+      sum: plan.sum,
+      itemName: plan.itemName
+    });
+  }
+  return origins;
 }
 
 export function buildRadarView(options: BuildRadarViewOptions): RadarView {
   const parsedLots = options.lotDeals
-    .map(d => parseRadarLotDeal(d, options))
-    .filter((c): c is RadarCard => c !== null)
-    .map(c => attachLotPlanOrigins(c, options));
+    .map((raw) => {
+      const parsed = parseRadarLotDeal(raw, options);
+      if (!parsed) return null;
+      const mapped = options.lotLinkedPlansById?.get(parsed.id)
+        ?? (parsed.lotNumber ? options.lotLinkedPlansByNumber?.get(parsed.lotNumber) : undefined);
+      const origins = mapped && mapped.length > 0 ? mapped : originsFromExplicitLinks(raw, options.planDeals);
+      return attachLotPlanOrigins(parsed, origins);
+    })
+    .filter((c): c is RadarCard => c !== null);
 
   const parsedPlans = (options.planDeals || [])
     .map(p => parseRadarPlanDeal(p, options))
@@ -425,29 +550,15 @@ export function buildRadarView(options: BuildRadarViewOptions): RadarView {
     const groupLots = parsedLots.filter(c => c.group === group);
     const groupPlans = parsedPlans.filter(c => c.group === group);
 
-    const submitToday = groupLots.filter(c => c.column === "submitToday");
-    const discussion = groupLots.filter(c => c.column === "discussion");
+    const submitToday = dedupeCardsByProcurement(groupLots.filter(c => c.column === "submitToday"));
+    const discussion = dedupeCardsByProcurement(groupLots.filter(c => c.column === "discussion"));
     const secondChanceLots = groupLots.filter(c => c.column === "secondChance");
-    const missed = groupLots.filter(c => c.column === "missed");
+    const missed = dedupeCardsByProcurement(groupLots.filter(c => c.column === "missed"));
 
-    // Deduplicate secondChance lots and plans by planNumber and all linkedPlans[].planNumber
-    const seenPlanNumbers = new Set<string>();
-    const secondChance: RadarCard[] = [];
-
-    // Add lots first
-    for (const card of secondChanceLots) {
-      if (card.planNumber) seenPlanNumbers.add(card.planNumber);
-      for (const origin of card.linkedPlans ?? []) {
-        if (origin.planNumber) seenPlanNumbers.add(origin.planNumber);
-      }
-      secondChance.push(card);
-    }
-    // Add plans if planNumber not already covered
-    for (const card of groupPlans) {
-      if (card.planNumber && seenPlanNumbers.has(card.planNumber)) continue;
-      if (card.planNumber) seenPlanNumbers.add(card.planNumber);
-      secondChance.push(card);
-    }
+    // Второй шанс: одна карточка на закупку. Дубли лот↔план и повторные лоты
+    // одной закупки схлопываются по устойчивому ключу (номер лота/плана + linkedPlans),
+    // сумма и KPI считаются по дедуплицированному списку.
+    const secondChance = dedupeSecondChance(secondChanceLots, groupPlans);
 
     // Sort submitToday:
     // First items ending today, sorted by sum DESC

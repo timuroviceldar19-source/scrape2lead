@@ -77,6 +77,36 @@
     return d.toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
   }
 
+  function fmtDateOnly(iso) {
+    if (!iso) return "";
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso));
+    if (m) return `${m[3]}.${m[2]}.${m[1]}`;
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return String(iso);
+    return d.toLocaleDateString("ru-RU");
+  }
+
+  // Честная подпись курса: значение не подменяем, показываем источник и дату файла прайса (если она есть).
+  function ratePillText(meta) {
+    const rate = (meta && meta.usdKztRate) || 500;
+    const base = `Курс ${rate} ₸/$`;
+    const source = meta && meta.usdKztRateSource;
+    if (source === "supplier-pricelist") {
+      const label = (meta && meta.usdKztRateSourceLabel) || "поставщик не указан";
+      const asOf = meta && meta.usdKztRateAsOf
+        ? `файл прайса от ${fmtDateOnly(meta.usdKztRateAsOf)}`
+        : "дата файла не указана";
+      return `${base} · курс прайса поставщика (${label}) · ${asOf} · уточнить`;
+    }
+    if (source === "manual") {
+      return `${base} · задан при сборке · без даты, уточнить`;
+    }
+    if (source === "default") {
+      return `${base} · значение по умолчанию · без даты, уточнить`;
+    }
+    return `${base} · источник не указан · без даты, уточнить`;
+  }
+
   function calcSellPrice(cost, pct) {
     const raw = cost * (1 + pct / 100);
     return Math.ceil(raw / 100) * 100;
@@ -117,7 +147,9 @@
   function renderHeaderAndMeta() {
     const okFeeds = (META.feeds || []).filter((f) => f.status === "ok").length;
     els.liveText.textContent = `Обновлено ${fmtDateShort(META.generatedAt)} · ${okFeeds} из ${(META.feeds || []).length} поставщиков`;
-    els.ratePill.textContent = `Курс USD: ${META.usdKztRate || 500} ₸`;
+    const rateText = ratePillText(META);
+    els.ratePill.textContent = rateText;
+    els.ratePill.title = rateText;
 
     els.heroStats.innerHTML = `
       <div class="stat-chip"><span class="label">Позиций в наличии</span><span class="stat-val">${(META.totalOffers || 0).toLocaleString("ru-RU")}</span><span class="stat-note" id="heroNoQty"></span></div>

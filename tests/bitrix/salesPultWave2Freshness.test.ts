@@ -9,7 +9,7 @@ import { attachRegisterContracts } from "../../src/bitrix/salesPult/contracts.js
 import { loadRegisterView } from "../../src/bitrix/salesPult/register/load.js";
 import { buildFullRegisterHistory, buildRegisterMonthSummary } from "../../src/bitrix/salesPult/register/history.js";
 import type { RegisterSuccessView } from "../../src/bitrix/salesPult/register/types.js";
-import { renderPultHtml, type RegisterPagePayload } from "../../src/bitrix/salesPult/site.js";
+import { renderPultHtml, renderMarketHtml, type RegisterPagePayload } from "../../src/bitrix/salesPult/site.js";
 import { buildManagerVariant, renderManagerVariant } from "../../src/bitrix/salesPult/variants/manager.js";
 import { buildCompetitorsView } from "../../src/kz/competitors/aggregate.js";
 import { loadCompetitorsConfig } from "../../src/kz/competitors/config.js";
@@ -434,9 +434,16 @@ describe("wave 2 freshness: Playwright (1440 и 375 px)", () => {
     await page.goto("about:blank");
     await page.setContent(html);
   };
+  const renderMarketFromPayload = (payload: SalesPultPayload) => renderMarketHtml({
+    asOfDate: payload.asOfDate,
+    generatedAt: payload.generatedAt,
+    portal: payload.portal,
+    pultUrl: payload.pultUrl,
+    market: payload.market ?? null
+  });
 
   for (const width of [1440, 375]) {
-    it(`«Сегодня»: свежесть CRM и реестра ОП без раскрытия подробностей, закрытый месяц, ТВ и роль manager на ${width}px`, async () => {
+    it(`«Сегодня»: свежесть CRM и реестра ОП без раскрытия подробностей, закрытый месяц, удалённый ТВ и роль manager на ${width}px`, async () => {
       const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
       const errors: string[] = [];
       page.on("pageerror", (e) => errors.push(e.message));
@@ -495,25 +502,24 @@ describe("wave 2 freshness: Playwright (1440 и 375 px)", () => {
         // Проверка отсутствия горизонтального переполнения в обычном виде
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
-        // 3. Компактный ТВ-вид на существующих сценах (помещается в fitTv(), без переполнения)
+        // 3. ТВ-режим удалён: клавиша T не включает body.tv, сцены не запускаются, свежесть остаётся видимой и без переполнения
         await page.keyboard.press("t");
-        expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(true);
+        expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(false);
+        expect(await page.locator("#tvBtn, #scenes, .tv-cycle").count()).toBe(0);
         expect(await freshness.isVisible()).toBe(true);
-        const tvBox = await page.evaluate(() => {
-          const month = document.getElementById("month")!.getBoundingClientRect();
+        const compactBox = await page.evaluate(() => {
           const mf = document.getElementById("monthFreshness")!.getBoundingClientRect();
           return {
             overflow: document.documentElement.scrollWidth > innerWidth,
             mfHeight: mf.height,
-            fitsHeight: month.bottom <= innerHeight + 4
+            scenes: document.querySelectorAll(".scene, #scenes i").length
           };
         });
-        expect(tvBox.overflow).toBe(false);
-        expect(tvBox.mfHeight).toBeLessThan(120);
-        if (width >= 1280) {
-          expect(tvBox.fitsHeight).toBe(true);
-        }
+        expect(compactBox.overflow).toBe(false);
+        expect(compactBox.scenes).toBe(0);
+        expect(compactBox.mfHeight).toBeGreaterThan(0);
         await page.keyboard.press("t");
+        expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(false);
 
         // 4. Отсутствие updateTime у реестра ОП: явно пишем, не подменяем временем сборки
         const withoutUpd = buildFreshnessPayload({ registerUpdatedAt: undefined });
@@ -571,7 +577,8 @@ describe("wave 2 freshness: Playwright (1440 и 375 px)", () => {
         expect(await page.locator("#srcLabel").textContent()).toContain("обновлены 29.10");
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
-        await page.locator('.sections [data-t="market"]').click();
+        await setPageHtml(page, renderMarketFromPayload(freshData.payload));
+        await page.evaluate(() => { location.hash = "#ip"; });
         expect(await page.locator("#srcLabel").textContent()).toContain("обновлено 29.10");
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
@@ -583,7 +590,8 @@ describe("wave 2 freshness: Playwright (1440 и 375 px)", () => {
         expect(await page.locator("#tab-competitors-ip").innerText()).toContain("Данные конкурентов не обновлены с 20.10");
         expect(await page.locator("#srcLabel").textContent()).toContain("не обновлены с 20.10");
 
-        await page.locator('.sections [data-t="market"]').click();
+        await setPageHtml(page, renderMarketFromPayload(staleData.payload));
+        await page.evaluate(() => { location.hash = "#ip"; });
         expect(await page.locator("#tab-ip").innerText()).toContain("Данные рынка не обновлены с 20.10");
         expect(await page.locator("#srcLabel").textContent()).toContain("не обновлены с 20.10");
 
@@ -596,7 +604,8 @@ describe("wave 2 freshness: Playwright (1440 и 375 px)", () => {
         expect(await page.locator("#srcLabel").textContent()).toContain("Дата обновления неизвестна");
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
-        await page.locator('.sections [data-t="market"]').click();
+        await setPageHtml(page, renderMarketFromPayload(missingData.payload));
+        await page.evaluate(() => { location.hash = "#ip"; });
         expect(await page.locator("#srcLabel").textContent()).toContain("Дата обновления неизвестна");
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 

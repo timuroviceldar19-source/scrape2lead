@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { pathToFileURL } from "node:url";
-import { renderPultHtml, renderRegisterHtml, type RegisterPagePayload } from "../../src/bitrix/salesPult/site.js";
+import { renderPultHtml, renderRegisterHtml, renderMarketHtml, type RegisterPagePayload } from "../../src/bitrix/salesPult/site.js";
 import type { SalesPultPayload } from "../../src/bitrix/salesPult/types.js";
 import type { RegisterView } from "../../src/bitrix/salesPult/register/types.js";
 import { buildMarketGroupView } from "../../src/kz/market/aggregate.js";
@@ -18,12 +18,14 @@ describe("salesPult in-browser Playwright test", () => {
   let tempDir: string;
   let indexPath: string;
   let regPath: string;
+  let marketPath: string;
   let debtLayoutPath: string;
 
   beforeAll(async () => {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "pult-browser-test-"));
     indexPath = path.join(tempDir, "index.html");
     regPath = path.join(tempDir, "reg.html");
+    marketPath = path.join(tempDir, "market.html");
 
     const cfg: MarketConfig = loadMarketConfig();
 
@@ -299,6 +301,13 @@ describe("salesPult in-browser Playwright test", () => {
     fs.writeFileSync(debtLayoutPath, renderPultHtml(layoutPayload), "utf8");
     fs.writeFileSync(indexPath, renderPultHtml(basePayload), "utf8");
     fs.writeFileSync(regPath, renderRegisterHtml(regPayload), "utf8");
+    fs.writeFileSync(marketPath, renderMarketHtml({
+      asOfDate: basePayload.asOfDate,
+      generatedAt: basePayload.generatedAt,
+      portal: basePayload.portal,
+      pultUrl: basePayload.pultUrl,
+      market: basePayload.market!
+    }), "utf8");
 
     browser = await chromium.launch({ headless: true });
   });
@@ -469,7 +478,7 @@ describe("salesPult in-browser Playwright test", () => {
     await page.close();
   });
 
-  it("opens and switches a closed month, hides live sections, and restores current month for TV", async () => {
+  it("opens and switches a closed month, hides live sections, and has no TV mode that would reset the month", async () => {
     const page = await browser.newPage({ reducedMotion: "reduce" });
     await page.goto(`${pathToFileURL(indexPath).href}#pult/2026-09`);
     expect(await page.locator("#month h2").textContent()).toContain("Сентябрь");
@@ -489,12 +498,13 @@ describe("salesPult in-browser Playwright test", () => {
     expect(await page.locator("#month .big").getAttribute("data-count")).not.toBe(septemberFact);
     await page.selectOption("#monthSelect", "2026-09");
     expect(page.url()).toContain("#pult/2026-09");
-    await page.locator('.sections [data-t="market"]').click(); await page.locator('#productSwitch [data-product="ip"]').click();
-    expect(await page.locator("#periodsNav").isVisible()).toBe(false);
-    expect(await page.locator("#tab-ip").textContent()).toContain("ИП");
+    expect(await page.locator('.sections a[href="./market.html"]').count()).toBe(1);
+    expect(await page.locator("#tab-ip, #tab-kt").count()).toBe(0);
     await page.locator('.sections a[data-t="pult"]').click();
-    await page.locator("#tvBtn").click();
-    expect(await page.locator("#month h2").textContent()).toContain("Октябрь");
+    expect(await page.locator("#tvBtn, #scenes, .tv-cycle").count()).toBe(0);
+    await page.keyboard.press("t");
+    expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(false);
+    expect(await page.locator("#tab-pult").getAttribute("class")).toContain("on");
     await page.close();
   });
 
@@ -553,7 +563,7 @@ describe("salesPult in-browser Playwright test", () => {
     await page.close();
   }, 20_000);
 
-  it("loads pult market tab #ip: no console errors, reveal sections visible, month bars height > 0, data-w bars width > 0", async () => {
+  it("loads standalone market page #ip: no console errors, reveal sections visible, month bars height > 0, data-w bars width > 0", async () => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const consoleErrors: string[] = [];
     page.on("pageerror", (err) => consoleErrors.push(err.message));
@@ -561,7 +571,7 @@ describe("salesPult in-browser Playwright test", () => {
       if (msg.type() === "error") consoleErrors.push(msg.text());
     });
 
-    await page.goto(`${pathToFileURL(indexPath).href}#ip`);
+    await page.goto(`${pathToFileURL(marketPath).href}#ip`);
     await page.waitForTimeout(400);
 
     await page.evaluate(async () => {
@@ -611,7 +621,7 @@ describe("salesPult in-browser Playwright test", () => {
     const consoleErrors: string[] = [];
     page.on("pageerror", (err) => consoleErrors.push(err.message));
 
-    await page.goto(`${pathToFileURL(indexPath).href}#ip`);
+    await page.goto(`${pathToFileURL(marketPath).href}#ip`);
     await page.waitForTimeout(400);
 
     const lostLinks = await page.evaluate(() =>
@@ -646,7 +656,7 @@ describe("salesPult in-browser Playwright test", () => {
     await page.close();
   }, 20_000);
 
-  it("loads pult market tab #kt: no console errors, reveal sections visible, month bars height > 0, data-w bars width > 0", async () => {
+  it("loads standalone market page #kt: no console errors, reveal sections visible, month bars height > 0, data-w bars width > 0", async () => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const consoleErrors: string[] = [];
     page.on("pageerror", (err) => consoleErrors.push(err.message));
@@ -654,7 +664,7 @@ describe("salesPult in-browser Playwright test", () => {
       if (msg.type() === "error") consoleErrors.push(msg.text());
     });
 
-    await page.goto(`${pathToFileURL(indexPath).href}#kt`);
+    await page.goto(`${pathToFileURL(marketPath).href}#kt`);
     await page.waitForTimeout(400);
 
     await page.evaluate(async () => {
@@ -842,7 +852,7 @@ describe("salesPult in-browser Playwright test", () => {
     expect(mobileRow!.rowFitsInBox).toBe(true);
   }, 20_000);
 
-  it("renders collapsed 30+ days list in manager card, expands on click, hides in TV mode, and shows task badges", async () => {
+  it("renders collapsed 30+ days list in manager card, expands on click, is not hidden by legacy tv class, and shows task badges", async () => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const consoleErrors: string[] = [];
     page.on("pageerror", (err) => consoleErrors.push(err.message));
@@ -892,12 +902,29 @@ describe("salesPult in-browser Playwright test", () => {
     expect(badgesText.warnTags).toContain("план на сентябрь прошёл");
     expect(badgesText.goodTags).toContain("связался — закрыть дело / поставить следующий шаг");
 
-    await page.evaluate(() => document.body.classList.add("tv"));
-    const tvDisplay = await page.evaluate(() => {
+    // ТВ-режим удалён: класс tv не скрывает детали, ТВ-правил в CSS и элементов управления нет.
+    const tvInfo = await page.evaluate(() => {
+      document.body.classList.add("tv");
       const det = document.querySelector("details.old-tasks");
-      return det ? window.getComputedStyle(det).display : "";
+      const display = det ? window.getComputedStyle(det).display : "";
+      let hasTvRules = false;
+      for (const sheet of [...document.styleSheets]) {
+        try {
+          if ([...sheet.cssRules].some((rule) => rule.cssText.includes("body.tv"))) hasTvRules = true;
+        } catch {}
+      }
+      document.body.classList.remove("tv");
+      return {
+        display,
+        hasTvRules,
+        tvBtn: Boolean(document.getElementById("tvBtn")),
+        scenes: Boolean(document.getElementById("scenes")),
+      };
     });
-    expect(tvDisplay).toBe("none");
+    expect(tvInfo.display).not.toBe("none");
+    expect(tvInfo.hasTvRules).toBe(false);
+    expect(tvInfo.tvBtn).toBe(false);
+    expect(tvInfo.scenes).toBe(false);
     expect(consoleErrors).toEqual([]);
     await page.close();
   }, 20_000);

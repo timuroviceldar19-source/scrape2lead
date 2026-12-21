@@ -122,7 +122,7 @@ function buildSamplePayload(): {
   return { payload: f.payload, reg, aliases: f.aliases };
 }
 
-describe("wave 1 shell: urgent jump & TV mode URL state", () => {
+describe("wave 1 shell: urgent jump, TV removal & auto-refresh", () => {
   let browser: Browser;
   let server: http.Server;
   let baseUrl: string;
@@ -227,7 +227,7 @@ describe("wave 1 shell: urgent jump & TV mode URL state", () => {
       }
     });
 
-    it(`hides urgent jump when no urgent items, in myMgr without urgent items, closed month, and TV at ${width}px`, async () => {
+    it(`hides urgent jump when no urgent items, in myMgr without urgent items, closed month; key T does not enter TV at ${width}px`, async () => {
       const page = await browser.newPage({ viewport: { width, height: 800 }, reducedMotion: "reduce" });
       const errors: string[] = [];
       page.on("pageerror", (e) => errors.push(e.message));
@@ -257,15 +257,12 @@ describe("wave 1 shell: urgent jump & TV mode URL state", () => {
         await page.selectOption("#monthSelect", "2026-10");
         expect(await page.locator("#urgentJumpBtn").count()).toBe(1);
 
-        // 4. ТВ-режим -> перехода нет.
+        // 4. ТВ-режима больше нет: клавиша T ничего не меняет, кнопка перехода остаётся.
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-        await page.keyboard.press("t");
-        expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(true);
-        expect(await page.locator("#urgentJumpBtn").count()).toBe(0);
-
         await page.keyboard.press("t");
         expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(false);
         expect(await page.locator("#urgentJumpBtn").count()).toBe(1);
+        expect(new URL(page.url()).searchParams.get("tv")).toBeNull();
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         expect(errors).toEqual([]);
       } finally {
@@ -273,7 +270,7 @@ describe("wave 1 shell: urgent jump & TV mode URL state", () => {
       }
     });
 
-    it(`respects viewer role for urgent jump and TV mode at ${width}px`, async () => {
+    it(`respects viewer role for urgent jump; T does nothing and ?tv=1 is ignored at ${width}px`, async () => {
       const page = await browser.newPage({ viewport: { width, height: 800 }, reducedMotion: "reduce" });
       const errors: string[] = [];
       page.on("pageerror", (e) => errors.push(e.message));
@@ -290,14 +287,22 @@ describe("wave 1 shell: urgent jump & TV mode URL state", () => {
         await page.keyboard.press("Space");
         await page.waitForFunction(() => window.scrollY > 0);
 
-        // Вход в ТВ по клавише T сохраняет ?tv=1, выход возвращает viewer на #pult без ?tv=1 и без доступа к #radar-ip.
-        await page.keyboard.press("t");
-        expect(new URL(page.url()).searchParams.get("tv")).toBe("1");
-        expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(true);
-        await page.reload();
-        expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(true);
+        // Клавиша T больше не включает ТВ и не добавляет ?tv=1; viewer остаётся с ограниченным доступом.
         await page.keyboard.press("t");
         expect(new URL(page.url()).searchParams.get("tv")).toBeNull();
+        expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(false);
+        expect(await page.locator("#meSelect").isDisabled()).toBe(true);
+        expect(await page.locator("#urgentJumpBtn").count()).toBe(1);
+        expect(await page.locator("#tvBtn, #scenes, .tv-cycle").count()).toBe(0);
+
+        // Прямой вход с ?tv=1 ведёт себя как обычная страница (без body.tv и сцен).
+        await page.goto(`${baseUrl}/viewer-urgent.html?tv=1#pult`);
+        expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(false);
+        expect(await page.locator("#tvBtn, #scenes, .tv-cycle").count()).toBe(0);
+        expect(await page.locator("#tab-pult").getAttribute("class")).toContain("on");
+        await page.keyboard.press("t");
+        expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(false);
+        await page.reload();
         expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(false);
         expect(await page.locator("#meSelect").isDisabled()).toBe(true);
         expect(await page.locator("#urgentJumpBtn").count()).toBe(1);
@@ -310,85 +315,68 @@ describe("wave 1 shell: urgent jump & TV mode URL state", () => {
     });
   }
 
-  it("persists TV mode via ?tv=1 across reload, restores preTvTab/hash/month/period on exit via button, T, and direct link", async () => {
+  it("TV mode is completely removed: no controls or scenes, ?tv=1 behaves like normal page, key T does nothing", async () => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message));
     try {
-      // 1. Вход с вкладки «Рынок» (#ip/2026-09) кнопкой ТВ -> перезагрузка -> выход кнопкой.
-      await page.goto(`${baseUrl}/index.html#ip/2026-09`);
-      expect(await page.locator("#tab-ip").getAttribute("class")).toContain("on");
-
-      await page.locator("#tvBtn").click();
-      expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(true);
-      expect(new URL(page.url()).searchParams.get("tv")).toBe("1");
-      expect(new URL(page.url()).hash).toBe("#ip/2026-09");
+      // 1. В разметке и на обычной странице нет ТВ-кнопки, сцен, прогресс-бара и автопереключения.
+      await page.goto(`${baseUrl}/index.html#pult`);
       expect(await page.locator("#tab-pult").getAttribute("class")).toContain("on");
+      expect(await page.locator("#tvBtn, #scenes, .tv-cycle, #tvCycle").count()).toBe(0);
+      expect(await page.locator("#foot").innerText()).toContain("клавиши 1 2 3");
+      expect(await page.locator("#foot").innerText()).not.toContain("и T");
+      expect(await page.evaluate(() => document.querySelectorAll(".scene").length)).toBe(0);
 
-      await page.reload();
-      expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(true);
-      expect(new URL(page.url()).searchParams.get("tv")).toBe("1");
-      expect(await page.locator("#tab-pult").getAttribute("class")).toContain("on");
-
-      await page.locator("#tvBtn").click();
-      expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(false);
-      expect(new URL(page.url()).searchParams.get("tv")).toBeNull();
-      expect(new URL(page.url()).hash).toBe("#ip/2026-09");
-      expect(await page.locator("#tab-ip").getAttribute("class")).toContain("on");
-      expect(await page.locator('#marketMonths button[data-month="2026-09"]').getAttribute("aria-pressed")).toBe("true");
-
-      // Перезагрузка после выхода — остаётся обычный режим и вкладка #ip/2026-09.
-      await page.reload();
-      expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(false);
-      expect(await page.locator("#tab-ip").getAttribute("class")).toContain("on");
-      expect(await page.locator('#marketMonths button[data-month="2026-09"]').getAttribute("aria-pressed")).toBe("true");
-
-      // 2. Вход с закрытого месяца (#pult/2026-09) клавишей T -> ТВ показывает текущий месяц -> выход восстанавливает закрытый месяц.
-      await page.goto(`${baseUrl}/index.html#pult/2026-09`);
-      expect(await page.locator("#month h2").textContent()).toContain("Сентябрь");
-      await page.keyboard.press("t");
-      expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(true);
-      expect(await page.locator("#month h2").textContent()).toContain("Октябрь");
-      expect(new URL(page.url()).searchParams.get("tv")).toBe("1");
-      await page.reload();
-      expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(true);
-      expect(await page.locator("#month h2").textContent()).toContain("Октябрь");
-      await page.keyboard.press("t");
-      expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(false);
-      expect(new URL(page.url()).searchParams.get("tv")).toBeNull();
-      expect(new URL(page.url()).hash).toBe("#pult/2026-09");
-      expect(await page.locator("#month h2").textContent()).toContain("Сентябрь");
-
-      // 3. Сохранение выбранного периода («Неделя») при входе/выходе из ТВ.
-      await page.selectOption("#monthSelect", "2026-10");
-      await page.locator('#periodsNav button[data-p="week"]').click();
-      expect(await page.locator('#periodsNav button[data-p="week"]').getAttribute("aria-pressed")).toBe("true");
-      await page.keyboard.press("t");
-      expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(true);
-      await page.keyboard.press("t");
-      expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(false);
-      expect(await page.locator('#periodsNav button[data-p="week"]').getAttribute("aria-pressed")).toBe("true");
-
-      // 4. Прямая ссылка ?tv=1 на старте + hashchange во время ТВ.
-      await page.goto(`${baseUrl}/index.html?tv=1`);
-      expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(true);
+      // Старый hash рынка (#ip) на главной больше не открывает вкладку: мягкий переход на «Сегодня».
       await page.evaluate(() => { location.hash = "#ip/2026-09"; });
-      await page.waitForTimeout(100);
-      // В ТВ активной остаётся сцена пульта.
+      await page.waitForFunction(() => location.hash === "#pult/2026-10");
       expect(await page.locator("#tab-pult").getAttribute("class")).toContain("on");
-      expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(true);
-      // При выходе открывается выбранный через hashchange раздел.
-      await page.locator("#tvBtn").click();
-      expect(new URL(page.url()).searchParams.get("tv")).toBeNull();
-      expect(await page.locator("#tab-ip").getAttribute("class")).toContain("on");
-      expect(new URL(page.url()).hash).toBe("#ip/2026-09");
+      expect(await page.locator("#tab-ip, #tab-kt").count()).toBe(0);
 
-      // 5. Нажатие T внутри поля ввода или с Ctrl/Meta не переключает ТВ.
+      await page.keyboard.press("t");
+      expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(false);
+      expect(new URL(page.url()).searchParams.get("tv")).toBeNull();
+      expect(await page.locator("#tab-pult").getAttribute("class")).toContain("on");
+      expect(await page.evaluate(() => document.querySelectorAll(".scene").length)).toBe(0);
+
+      // 2. Прямая ссылка ?tv=1 не включает ТВ-режим: старый hash рынка ведёт на «Сегодня», сцены и таймеры не запускаются.
+      await page.goto(`${baseUrl}/index.html?tv=1#ip/2026-09`);
+      expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(false);
+      await page.waitForFunction(() => location.hash === "#pult/2026-10");
+      expect(await page.locator("#tab-pult").getAttribute("class")).toContain("on");
+      expect(await page.locator("#tab-ip, #tab-kt").count()).toBe(0);
+      expect(await page.locator("#tvBtn, #scenes, .tv-cycle, #tvCycle").count()).toBe(0);
+      expect(await page.evaluate(() => document.querySelectorAll(".scene").length)).toBe(0);
+      expect(await page.evaluate(() => {
+        const pageEl = document.querySelector(".page") as HTMLElement | null;
+        return { zoom: pageEl?.style.zoom || "", scenes: document.querySelectorAll("#scenes i").length };
+      })).toEqual({ zoom: "", scenes: 0 });
+
+      // hashchange работает как в обычном SPA (раньше в ТВ он игнорировался).
+      await page.evaluate(() => { location.hash = "#pult/2026-10"; });
+      await page.waitForFunction(() => document.getElementById("tab-pult")?.classList.contains("on"));
+      expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(false);
+      expect(new URL(page.url()).hash).toBe("#pult/2026-10");
+
+      // Перезагрузка с ?tv=1 не включает ТВ.
+      await page.reload();
+      expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(false);
+      expect(await page.locator("#tab-pult").getAttribute("class")).toContain("on");
+      expect(await page.locator("#tvBtn, #scenes, .tv-cycle").count()).toBe(0);
+
+      // 3. Клавиша T (включая ввод в поле и раскладку) ничего не делает; обычные горячие клавиши 1 2 3 работают.
       await page.locator("#searchBtn").click();
       await page.locator("#quickSearchInput").press("t");
       expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(false);
       await page.keyboard.press("Escape");
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await page.keyboard.press("2");
+      expect(await page.locator('#periodsNav button[data-p="week"]').getAttribute("aria-pressed")).toBe("true");
+      expect(new URL(page.url()).hash).toBe("#pult/2026-10");
+      expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(false);
 
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       expect(errors).toEqual([]);
     } finally {
       await page.close();
@@ -461,13 +449,12 @@ describe("wave 1 shell: urgent jump & TV mode URL state", () => {
         expect(live.scroll).toBeLessThanOrEqual(live.client);
         expect(live.overflow).toBe(false);
 
-        // Кнопка «Обновить» видима и имеет доступное имя; в ТВ-режиме скрыта.
+        // Кнопка «Обновить» видима и имеет доступное имя; клавиша T её не скрывает (ТВ удалён).
         const btn = page.locator("#refreshBtn");
         expect(await btn.isVisible()).toBe(true);
         expect(await btn.getAttribute("aria-label")).toBe("Обновить данные");
         await page.keyboard.press("t");
-        expect(await btn.isVisible()).toBe(false);
-        await page.keyboard.press("t");
+        expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(false);
         expect(await btn.isVisible()).toBe(true);
 
         expect(errors).toEqual([]);
@@ -533,11 +520,13 @@ describe("wave 1 shell: urgent jump & TV mode URL state", () => {
         expect(new URL(page.url()).hash).toBe("#pult/2026-10");
         expect(await page.locator("#tab-pult").getAttribute("class")).toContain("on");
 
-        // Полная роль: переключатель ИП/КТ на месте, #kt открывает рынок КТ.
+        // Полная роль: старый hash #kt на главной тоже ведёт на «Сегодня», а рынок открывается отдельной ссылкой.
         await page.goto(`${baseUrl}/index.html#kt`);
         await page.waitForTimeout(100);
-        expect(await page.locator("#tab-kt").getAttribute("class")).toContain("on");
-        expect(await page.locator('#productSwitch button[data-product="kt"]').count()).toBe(1);
+        expect(new URL(page.url()).hash).toBe("#pult/2026-10");
+        expect(await page.locator("#tab-pult").getAttribute("class")).toContain("on");
+        expect(await page.locator("#tab-kt, #tab-ip").count()).toBe(0);
+        expect(await page.locator('.sections a[href="./market.html"]').count()).toBe(1);
 
         // «Выручка» менеджера: клиентская гигиена убирает «Финансы» и «Конкуренты», «Поставщики» остаются.
         await page.goto(`${baseUrl}/reg-viewer.html`);
@@ -608,7 +597,7 @@ describe("wave 1 shell: urgent jump & TV mode URL state", () => {
       }
     });
 
-    it("W1-F: SPA не перезагружается по расписанию; «Обновить» перезагружает; ТВ-киоск перезагружается раз в 15 минут", async () => {
+    it("W1-F: SPA не перезагружается по расписанию; «Обновить» перезагружает; ?tv=1 не включает ТВ-киоск и не ломает автообновление", async () => {
       const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
       const errors: string[] = [];
       page.on("pageerror", (e) => errors.push(e.message));
@@ -640,15 +629,26 @@ describe("wave 1 shell: urgent jump & TV mode URL state", () => {
         await Promise.all([page.waitForEvent("load"), page.locator("#refreshBtn").click()]);
         expect(loads).toBe(2);
 
-        // ТВ-режим (киоск): перезагрузка через 15 минут сохраняется.
+        // ?tv=1 больше не включает ТВ-киоск: body.tv нет, а поведение автообновления — как у обычной страницы.
         await page.goto(`${baseUrl}/index.html?tv=1#pult`);
         await page.waitForTimeout(100);
-        expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(true);
+        expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(false);
+        expect(await page.locator("#tvBtn, #scenes, .tv-cycle").count()).toBe(0);
         loads = 0;
-        await page.clock.fastForward(15 * 60 * 1000);
+
+        // С активностью 16 минут (включая 15-ю) перезагрузки нет — отдельного ТВ-таймера больше не существует.
+        for (let i = 0; i < 16; i++) {
+          await page.clock.fastForward(60 * 1000);
+          await page.keyboard.press("Shift");
+        }
+        await page.waitForTimeout(150);
+        expect(loads).toBe(0);
+
+        // Без активности > 10 минут обычный SPA-auto-refresh срабатывает (W1-F сохранён).
+        await page.clock.fastForward(11 * 60 * 1000);
         await page.waitForTimeout(500);
         expect(loads).toBeGreaterThanOrEqual(1);
-        expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(true);
+        expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(false);
 
         expect(errors).toEqual([]);
       } finally {

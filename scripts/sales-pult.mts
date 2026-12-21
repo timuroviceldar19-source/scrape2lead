@@ -39,10 +39,13 @@ import {
   renderRegisterHtml,
   renderFinanceHtml,
   renderFinReportsHtml,
+  renderMarketHtml,
+  buildPultMarketHints,
   type SalesPultPayload,
   type RegisterPagePayload,
   type FinancePagePayload,
   type FinReportsPagePayload,
+  type MarketPagePayload,
   type PultGroupView,
   type DayDynamic
 } from "../src/bitrix/salesPult/site.js";
@@ -925,12 +928,14 @@ export async function runSalesPult(args: string[], options?: SalesPultRunOptions
       groups: groupsView,
       dynamics,
       holidays: config.holidays,
-      market: marketView,
       competitors: competitorsView,
       plans: plansView,
       radar: radarView,
       outcomeMismatches: collected.outcomeMismatches
     };
+    // Компактная выжимка рынка для подсказок «Планов»/«Радара»: сам рынок теперь только на market.html.
+    const marketHints = buildPultMarketHints(marketView);
+    if (marketHints) payload.marketHints = marketHints;
     // Склад 1С из финансового отчёта — штуками по видам, без сумм и названий: теги на Радаре и в Планах, спрос на «Финансах».
     const stockView = buildStockAvailability(financeView, todayAlmaty);
     payload.stock = stockView && withStockHints(stockView, radarView, plansView);
@@ -997,6 +1002,16 @@ export async function runSalesPult(args: string[], options?: SalesPultRunOptions
     if (marketFiles.ipMonths.length || marketFiles.ktMonths.length) {
       console.log(`[Рынок] Помесячные JSON: ИП ${marketFiles.ipMonths.length} мес., КТ ${marketFiles.ktMonths.length} мес.`);
     }
+    // 1b. «Рынок» — отдельная страница: главный PAYLOAD больше не тащит рынок на ~168 КБ.
+    const marketPayload: MarketPagePayload = {
+      asOfDate: todayAlmaty,
+      generatedAt: generatedTimeStr,
+      portal: config.portal,
+      pultUrl: config.pultUrl,
+      market: marketView
+    };
+    fs.writeFileSync(path.join(outDir, "market.html"), renderMarketHtml(marketPayload), "utf8");
+    fs.writeFileSync(path.join(outDir, "payload-market.json"), JSON.stringify(marketPayload, null, 2), "utf8");
     // Все сделки «Планов»: из них при выкладке собираются «Планы» в виде менеджера (на сайт файл не идёт).
     if (!plansView.error) fs.writeFileSync(path.join(outDir, "plan-deals.json"), JSON.stringify(planDealsForRadar), "utf8");
 
@@ -1045,7 +1060,7 @@ export async function runSalesPult(args: string[], options?: SalesPultRunOptions
       }
     }
 
-    console.log(`[Sales Pult] Готово: index.html, reg.html, fin.html, fin-reports.html и payload.json`);
+    console.log(`[Sales Pult] Готово: index.html, reg.html, fin.html, fin-reports.html, market.html и payload.json`);
     if (hasTaskErrors) {
       process.exitCode = 1;
     }

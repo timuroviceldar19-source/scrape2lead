@@ -4,7 +4,7 @@ import { chromium, type Browser } from "playwright";
 import { filterContractUnits } from "../../src/kz/market/filterUnits.js";
 import { buildMarketView } from "../../src/kz/market/aggregate.js";
 import { loadMarketConfig } from "../../src/kz/market/config.js";
-import { renderPultHtml, type SalesPultPayload } from "../../src/bitrix/salesPult/site.js";
+import { renderMarketHtml, type SalesPultPayload } from "../../src/bitrix/salesPult/site.js";
 
 describe("понятные суммы рынка и учебные комплекты", () => {
   let browser: Browser;
@@ -24,8 +24,13 @@ describe("понятные суммы рынка и учебные компле�
     });
     const page = await browser.newPage({ viewport: { width, height: 1000 } });
     try {
-      await page.setContent(renderPultHtml(p));
-      await page.locator('.sections [data-t="market"]').click(); await page.locator('#productSwitch [data-product="ip"]').click();
+      await page.setContent(renderMarketHtml({
+        asOfDate: p.asOfDate,
+        generatedAt: p.generatedAt,
+        portal: p.portal,
+        pultUrl: p.pultUrl,
+        market: p.market!
+      }));
       const text = await page.locator("#tab-ip").innerText();
       expect(text).toContain("учебного оборудования");
       expect(text).toContain("Отдельные панели и доски: 2,0\u00a0млн\u00a0₸");
@@ -52,7 +57,7 @@ describe("понятные суммы рынка и учебные компле�
       expect(await page.locator('#tab-ip .education-pending a').getAttribute('href')).toContain('/73');
       await page.locator('#marketMonths [data-month="2026-11"]').click();
       expect(await page.locator('#tab-ip .education-pending').count()).toBe(0);
-      await page.locator('.sections [data-t="market"]').click(); await page.locator('#productSwitch [data-product="kt"]').click();
+      await page.locator('#productSwitch [data-product="kt"]').click();
       expect(await page.locator('#tab-kt .education-pending').count()).toBe(0);
       expect(await page.locator('#tab-kt').innerText()).not.toContain('стоимостью панелей');
     } finally { await page.close(); }

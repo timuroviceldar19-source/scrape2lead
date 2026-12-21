@@ -27,17 +27,15 @@
       <a href="./fin.html">Финансы</a>
       <a href="./fin-reports.html">Фин. отчёты</a>
       <a href="#plans-ip" data-t="plans">Планы</a>
-      <a href="#ip" data-t="market">Рынок</a>
+      <a href="./market.html">Рынок</a>
       <a href="#competitors-ip" data-t="competitors">Конкуренты</a>
       <a href="./suppliers.html">Поставщики</a>
       <span class="ind" aria-hidden="true"></span>
     </nav>
     <div class="bar-right">
       <button class="btn search-btn" id="searchBtn" type="button" title="Поиск (/ или ⌘K)">Поиск <span class="kbd">/</span></button>
-      <div class="scenes" id="scenes" aria-hidden="true"></div>
       <div class="live" id="live"><i></i><span id="liveText"></span></div>
       <button class="btn refresh-btn" id="refreshBtn" type="button" aria-label="Обновить данные" title="Обновить данные"><span class="refresh-ico" aria-hidden="true">↻</span><span class="refresh-label">Обновить</span></button>
-      <button class="btn tvb" id="tvBtn" title="Клавиша T">ТВ</button>
     </div>
   </div>
 </header>
@@ -60,7 +58,6 @@
       <button data-p="month">Месяц<span class="kbd">3</span></button>
       <span class="ind" aria-hidden="true"></span>
     </nav>
-    <div class="chips register-months market-months" id="marketMonths" role="group" aria-label="Месяц рынка" hidden></div>
     <div class="chips register-months market-months" id="planMonths" role="group" aria-label="Месяц планов" hidden></div>
     <div class="chips register-months market-months" id="competitorsMonths" role="group" aria-label="Период конкурентов" hidden></div>
   </div>
@@ -75,8 +72,6 @@
     <section class="block reveal" id="calls"></section>
     <section class="block reveal" id="tasks"></section>
   </div>
-  <div class="tab" id="tab-ip"></div>
-  <div class="tab" id="tab-kt"></div>
   <div class="tab" id="tab-plans-ip"></div>
   <div class="tab" id="tab-plans-kt"></div>
   <div class="tab" id="tab-radar-ip"></div>
@@ -86,10 +81,9 @@
 
   <footer id="foot">
     <span>Источник: Битрикс24 · ft3.bitrix24.kz</span>
-    <span>Обновляется каждый час с 09:00 до 19:00 в будни · клавиши 1 2 3 и T</span>
+    <span>Обновляется каждый час с 09:00 до 19:00 в будни · клавиши 1 2 3</span>
   </footer>
 </main>
-<div class="tv-cycle" aria-hidden="true"><span id="tvCycle"></span></div>
 
 <dialog id="searchModal" class="search-modal" aria-label="Быстрый поиск">
   <div class="search-modal-box">

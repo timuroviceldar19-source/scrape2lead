@@ -147,7 +147,7 @@ describe("плашка «Вы вошли как …» и кнопка «Выйт
   }
 
   for (const width of [1440, 375]) {
-    it(`в браузере плашка аккаунта и кнопка «Выйти» видны без переполнения и скрываются в ТВ-режиме на ${width}px`, async () => {
+    it(`в браузере плашка аккаунта и кнопка «Выйти» видны без переполнения и не скрываются ТВ-режимом (он удалён) на ${width}px`, async () => {
       const f = fixture();
       const reg: RegisterPagePayload = { asOfDate: f.payload.asOfDate, generatedAt: f.payload.generatedAt, portal: "https://example.invalid", register: f.register };
       const report = parseFinanceWorkbook(financeWorkbook());
@@ -168,9 +168,12 @@ describe("плашка «Вы вошли как …» и кнопка «Выйт
           expect((await bar.innerText()).replace(/\s+/g, " ")).toContain("Вы вошли как long.manager.address@company.example.test");
           expect(await bar.locator('a[href="/cdn-cgi/access/logout"]').innerText()).toBe("Выйти");
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name).toBe(true);
-          if (name === "index" && width === 1440) {
-            await page.locator("#tvBtn").click();
-            expect(await bar.isVisible()).toBe(false);
+          if (name === "index") {
+            expect(await page.locator("#tvBtn, #scenes, .tv-cycle").count()).toBe(0);
+            await page.keyboard.press("t");
+            expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(false);
+            expect(await bar.isVisible()).toBe(true);
+            expect(await bar.locator('a[href="/cdn-cgi/access/logout"]').isVisible()).toBe(true);
           }
           expect(errors, name).toEqual([]);
         } finally { await page.close(); }

@@ -1,10 +1,13 @@
 import type {
   NormalizedPlanDeal,
+  PlanCutView,
   PlanDealItem,
   PlanFormerManagersItem,
+  PlanFunnelView,
   PlanLifecycleStage,
   PlanLostToView,
   PlanLotSummary,
+  PlanShareSlice,
   PlansGroupSliceView,
   PlansGroupView,
   PlansMonitorView
@@ -139,6 +142,57 @@ function formerView(deals: NormalizedPlanDeal[]): PlanFormerManagersItem | undef
   return { people: new Set(deals.map(d => d.managerId)).size, count: deals.length, sum: sum(deals), openCount: open.length, openSum: sum(open) };
 }
 
+const shareSlice = (deals: NormalizedPlanDeal[]): PlanShareSlice => ({ sum: sum(deals), count: deals.length });
+
+/** Закупка не состоялась: явный ключ `failed:` или статус «Закупка не состоялась». */
+function isFailedCancelled(d: NormalizedPlanDeal): boolean {
+  const key = (d.outcomeKey || "").toLowerCase();
+  const status = (d.portalStatus || "").toLowerCase().replace(/ё/g, "е");
+  return key.startsWith("failed:") || /не состоялась|несостоявш/.test(status);
+}
+
+/**
+ * Непересекающийся разрез: каждая закупка попадает ровно в одну часть верхнего уровня,
+ * а внутри «В работе» — ровно в одну подплитку (опубликован > новая > прочая открытая).
+ */
+export function buildPlanCut(deals: NormalizedPlanDeal[]): PlanCutView {
+  const won = deals.filter(d => d.outcomeCategory === "won");
+  const lost = deals.filter(d => d.outcomeCategory === "lost");
+  const cancelled = deals.filter(d => d.outcomeCategory === "cancelled");
+  const inWork = deals.filter(d => d.outcomeCategory !== "won" && d.outcomeCategory !== "lost" && d.outcomeCategory !== "cancelled");
+  // «Опубликовано» — только реально вышедшие на портал планы; черновики «Проект договора» остаются в прочих открытых.
+  const published = inWork.filter(isTrulyPublishedPlan);
+  const publishedWithLot = published.filter(d => (d.lotRefs?.length ?? 0) > 0);
+  const publishedWithoutLot = published.filter(d => (d.lotRefs?.length ?? 0) === 0);
+  // Явное правило приоритета: опубликованный план не считается «Ждут разбора», даже если стадия ещё «Новая».
+  const fresh = inWork.filter(d => d.isNewStage && !isTrulyPublishedPlan(d));
+  const other = inWork.filter(d => !isTrulyPublishedPlan(d) && !d.isNewStage);
+  const failed = cancelled.filter(isFailedCancelled);
+  const cancelledOther = cancelled.filter(d => !isFailedCancelled(d));
+  return {
+    inWork: shareSlice(inWork),
+    won: shareSlice(won),
+    lost: shareSlice(lost),
+    cancelled: shareSlice(cancelled),
+    cancelledFailed: shareSlice(failed),
+    cancelledOther: shareSlice(cancelledOther),
+    inWorkNew: shareSlice(fresh),
+    inWorkPublished: shareSlice(published),
+    inWorkWithLot: shareSlice(publishedWithLot),
+    inWorkWithoutLot: shareSlice(publishedWithoutLot),
+    inWorkOther: shareSlice(other)
+  };
+}
+
+/** Воронка «План → Лот → Победа»: все планы → опубликованные с лотом → победы. */
+export function buildPlanFunnel(cut: PlanCutView, deals: NormalizedPlanDeal[]): PlanFunnelView {
+  return {
+    plans: shareSlice(deals),
+    lots: { ...cut.inWorkWithLot },
+    won: { ...cut.won }
+  };
+}
+
 export function buildSingleSliceView(deals: NormalizedPlanDeal[], asOfDate: string, formerManagerIds: ReadonlySet<string> = new Set()): PlansGroupSliceView {
   const open = deals.filter(d => d.isOpen);
   const fresh = open.filter(d => d.isNewStage);
@@ -150,6 +204,8 @@ export function buildSingleSliceView(deals: NormalizedPlanDeal[], asOfDate: stri
   const published = deals.filter(isTrulyPublishedPlan);
   const withLot = deals.filter(d => (d.lotRefs?.length ?? 0) > 0);
   const publishedWithoutLot = deals.filter(d => isTrulyPublishedPlan(d) && (d.lotRefs?.length ?? 0) === 0);
+  const cut = buildPlanCut(deals);
+  const funnel = buildPlanFunnel(cut, deals);
   const from = new Date(`${asOfDate}T00:00:00+05:00`).getTime() - 6 * 86400000;
   const to = new Date(`${asOfDate}T23:59:59.999+05:00`).getTime();
   const recent = deals.filter(d => {
@@ -165,6 +221,8 @@ export function buildSingleSliceView(deals: NormalizedPlanDeal[], asOfDate: stri
       withLotCount: withLot.length, withLotSum: sum(withLot),
       publishedWithoutLotCount: publishedWithoutLot.length, publishedWithoutLotSum: sum(publishedWithoutLot),
       createdLast7dSum: sum(recent), createdLast7dCount: recent.length },
+    cut,
+    funnel,
     managers: largest(buckets(deals.filter(d => !formerManagerIds.has(d.managerId)), d => d.managerId).map(ds => ({
       id: ds[0].managerId, name: ds[0].managerName, sum: sum(ds), count: ds.length,
       openSum: sum(ds.filter(d => d.isOpen)), openCount: ds.filter(d => d.isOpen).length,

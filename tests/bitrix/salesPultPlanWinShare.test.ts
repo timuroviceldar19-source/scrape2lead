@@ -79,17 +79,19 @@ it.each([1440, 375])("доля побед менеджеров и итога, с
       const tile = pane.locator(".plans-outcomes .plan-win-total");
       expect(await tile.locator(".v").textContent()).toBe("24%по сумме 14% · из 42 с итогом");
       expect(await pane.locator(".plans-outcomes > div > .label").allTextContents()).toEqual([
-        "Забрали мы (F3 + партнёр)", "Ушло конкурентам", "Доля побед", "Отменено / изменено", "Новые за 7 дней", "Вышли в лот"
+        "В работе", "Забрали мы (F3 + партнёр)", "Ушло конкурентам", "Отменено / изменено"
       ]);
       expect(await pane.locator(".readout:not(.plans-outcomes) .label").allTextContents()).toEqual([
-        "В работе", "Ждут разбора (стадия «Новая»)", "Опубликовано / Договор"
+        "Ждут разбора (стадия «Новая»)", "Опубликовано / Договор", "Прочие открытые (черновики и др.)"
       ]);
       if (width === 1440) {
         expect(await alpha.locator(".plan-win-counts").innerText()).toBe("9\u00a0/\u00a022");
         const boxes = await pane.locator(".plans-outcomes > div").evaluateAll(els => els.map(el => ({ top: el.getBoundingClientRect().top, left: el.getBoundingClientRect().left })));
-        expect(boxes[0].top).toBe(boxes[2].top);
-        expect(boxes[3].top).toBeGreaterThan(boxes[0].top);
-        expect(boxes[3].left).toBe(boxes[0].left);
+        expect(boxes).toHaveLength(4);
+        expect(new Set(boxes.map(b => Math.round(b.top))).size).toBe(1);
+        expect(boxes[1].left).toBeGreaterThan(boxes[0].left);
+        expect(boxes[2].left).toBeGreaterThan(boxes[1].left);
+        expect(boxes[3].left).toBeGreaterThan(boxes[2].left);
       } else {
         expect(await alpha.locator(".plan-win-share").evaluate(el => getComputedStyle(el, "::before").content)).toContain("доля побед");
         expect(await alpha.locator(".plan-win-counts").innerText()).toBe("выиграл 9 · проиграл 22");
@@ -197,8 +199,8 @@ it.each([1440, 375])("одна опубликованная база с подп
     expect(await ip.locator(".plans-outcomes").innerText()).not.toContain("мало итогов");
     // «Опубликовано / Договор» и «Вышли в лот» считаются от одной базы 11 опубл. / 153,1 млн.
     const pubTile = ip.locator(".readout:not(.plans-outcomes) > div").filter({ hasText: "Опубликовано / Договор" });
-    expect(norm(await pubTile.locator(".v").textContent())).toBe("153,1 млн ₸ · 11 шт.");
-    const lotTile = ip.locator(".plans-outcomes .plan-lot-total");
+    expect(norm(await pubTile.locator(":scope > .v").textContent())).toBe("153,1 млн ₸ · 11 шт.");
+    const lotTile = ip.locator(".plans-summary .plan-lot-total");
     expect(norm(await lotTile.locator(".v").textContent())).toBe("106,8 млн ₸ · 6 шт.");
     const sub = norm(await lotTile.locator(".sub").textContent());
     expect(sub).toBe("6 из 11 опубл. (55%) · без лота: 5 опубл. · 46,3 млн ₸");
@@ -213,11 +215,11 @@ it.each([1440, 375])("одна опубликованная база с подп
     await page.locator('#productSwitch [data-product="kt"]').click();
     await page.locator('#planMonths [data-month="2026-11"]').click();
     const kt = page.locator("#tab-plans-kt");
-    const ktLot = kt.locator(".plans-outcomes .plan-lot-total");
+    const ktLot = kt.locator(".plans-summary .plan-lot-total");
     expect(norm(await ktLot.locator(".v").textContent())).toBe("0 млн ₸ · 0 шт.");
     expect(norm(await ktLot.locator(".sub").textContent())).toBe("0 из 4 опубл. (0%) · без лота: 4 опубл. · 55,8 млн ₸");
     const ktPub = kt.locator(".readout:not(.plans-outcomes) > div").filter({ hasText: "Опубликовано / Договор" });
-    expect(norm(await ktPub.locator(".v").textContent())).toBe("55,8 млн ₸ · 4 шт.");
+    expect(norm(await ktPub.locator(":scope > .v").textContent())).toBe("55,8 млн ₸ · 4 шт.");
     expect(await kt.locator(".plans-outcomes .plan-win-total .v").textContent()).toBe("нет итоговпока нет решённых закупок");
     // Старой суммы 127,1 (смесь «все месяцы») на экране нет.
     const bodyText = await page.locator("body").innerText();

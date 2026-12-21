@@ -71,6 +71,15 @@ function sanitizeCardForManager(card: RadarCard, viewerId: string): RadarCard {
     cloned.linkedPlans = ownOrigins as RadarPlanOrigin[];
     cloned.linkedPlanCount = totalLinked;
     cloned.foreignPlanCount = foreignPlanCount;
+    // Сводный лот в виде менеджера показывает только его планы: сумма карточки — сумма
+    // собственных связанных планов, без сумм чужих менеджеров.
+    if (cloned.isConsolidated && ownOrigins.length > 0) {
+      const ownSum = ownOrigins.reduce(
+        (acc, p) => acc + (Number.isFinite(p.sum) && p.sum > 0 ? p.sum : 0),
+        0
+      );
+      if (ownSum > 0) cloned.sum = ownSum;
+    }
   }
 
   return cloned;

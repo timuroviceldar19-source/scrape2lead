@@ -13,10 +13,11 @@ import { buildRegisterView } from "../src/bitrix/salesPult/register/buildView.js
 import {
   renderFinanceHtml,
   renderFinReportsHtml,
+  renderMarketHtml,
   renderPultHtml,
   renderRegisterHtml
 } from "../src/bitrix/salesPult/site.js";
-import { buildManagerVariant, renderManagerVariant } from "../src/bitrix/salesPult/variants/manager.js";
+import { buildManagerVariant, renderManagerVariant, stripManagerDeadLinks } from "../src/bitrix/salesPult/variants/manager.js";
 import { buildRopVariant, renderRopVariant } from "../src/bitrix/salesPult/variants/rop.js";
 import { buildRtoVariant, renderRtoVariant } from "../src/bitrix/salesPult/variants/rto.js";
 
@@ -787,17 +788,30 @@ function generateSite() {
   const rtoVar = renderRtoVariant(buildRtoVariant({ pult: fullPayload }));
   const mgrVar = renderManagerVariant(buildManagerVariant({ pult: fullPayload, reg: regPayload, planDeals: planDealsWithLinks, managerId: MANAGER_A.id }));
 
+  // «Рынок» — отдельная страница; главный PAYLOAD больше не содержит market.
+  const marketPagePayload = {
+    asOfDate,
+    generatedAt,
+    portal: PORTAL,
+    pultUrl: "https://f3-pult.invalid",
+    market: fullPayload.market
+  };
+  const marketHtml = renderMarketHtml(marketPagePayload);
+  const marketPayloadJson = JSON.stringify(marketPagePayload, null, 2);
+
   fs.rmSync(OUT_DIR, { recursive: true, force: true });
   for (const [dir, files] of [
     ["full", {
       "index.html": htmlWithLinks,
       "reg.html": renderRegisterHtml(regPayload),
       "fin.html": renderFinanceHtml(finPayload),
-      "fin-reports.html": renderFinReportsHtml(finReportsPayload)
+      "fin-reports.html": renderFinReportsHtml(finReportsPayload),
+      "market.html": marketHtml,
+      "payload-market.json": marketPayloadJson
     }],
-    ["rop", { "index.html": ropVar.index, "reg.html": ropVar.reg }],
-    ["rto", { "index.html": rtoVar.index }],
-    ["manager", { "index.html": mgrVar.index, "reg.html": mgrVar.reg }]
+    ["rop", { "index.html": ropVar.index, "reg.html": ropVar.reg, "market.html": marketHtml, "payload-market.json": marketPayloadJson }],
+    ["rto", { "index.html": rtoVar.index, "market.html": marketHtml, "payload-market.json": marketPayloadJson }],
+    ["manager", { "index.html": mgrVar.index, "reg.html": mgrVar.reg, "market.html": stripManagerDeadLinks(marketHtml), "payload-market.json": marketPayloadJson }]
   ]) {
     const target = path.join(OUT_DIR, dir);
     fs.mkdirSync(target, { recursive: true });
@@ -901,6 +915,8 @@ async function inspectLayout(page, label) {
     const currencySelectors = ".plans-summary .readout .v, .plans-summary .plan-win-counts, .plans-summary .share .num, .radar-kpis .v, .month-tile";
     for (const host of document.querySelectorAll(currencySelectors)) {
       if (host.offsetParent === null) continue;
+      // Новый непересекающийся разрез планов (plans-cut) — 4 узкие плитки с намеренно многострочным значением.
+      if (host.closest(".plans-cut > .plan-cut-tile")) continue;
       const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
       let node;
       while ((node = walker.nextNode())) {
@@ -944,12 +960,13 @@ async function inspectLayout(page, label) {
       }
     }
 
-    // 8. KPI grid orphan hole
+    // 8. KPI grid orphan hole (legacy: 6 cards; plans-cut: 4 cards нового разреза планов)
     const kpiGrid = document.querySelector(".plans-outcomes");
     if (kpiGrid && kpiGrid.offsetParent !== null) {
       const cards = [...kpiGrid.children].filter((c) => c.offsetParent !== null);
-      if (cards.length !== 6) {
-        issues.kpiGridOrphanHole = { ctx: ctxLabel, count: cards.length };
+      const expectedCards = kpiGrid.classList.contains("plans-cut") ? 4 : 6;
+      if (cards.length !== expectedCards) {
+        issues.kpiGridOrphanHole = { ctx: ctxLabel, count: cards.length, expected: expectedCards };
       } else {
         const rows = new Map();
         for (const c of cards) {
@@ -1001,21 +1018,25 @@ async function main() {
 
   const roleTargets = [
     { role: "full", pages: [
-      { file: "index.html", hashes: ["#pult", "#radar-ip", "#plans-ip", "#ip", "#competitors-ip"] },
+      { file: "index.html", hashes: ["#pult", "#radar-ip", "#plans-ip", "#competitors-ip"] },
       { file: "reg.html", hashes: [""] },
       { file: "fin.html", hashes: [""] },
-      { file: "fin-reports.html", hashes: [""] }
+      { file: "fin-reports.html", hashes: [""] },
+      { file: "market.html", hashes: ["#ip", "#kt"] }
     ]},
     { role: "rop", pages: [
-      { file: "index.html", hashes: ["#pult", "#radar-ip", "#plans-ip", "#ip", "#competitors-ip"] },
-      { file: "reg.html", hashes: [""] }
+      { file: "index.html", hashes: ["#pult", "#radar-ip", "#plans-ip", "#competitors-ip"] },
+      { file: "reg.html", hashes: [""] },
+      { file: "market.html", hashes: ["#ip", "#kt"] }
     ]},
     { role: "rto", pages: [
-      { file: "index.html", hashes: ["#pult", "#radar-ip", "#plans-ip", "#ip", "#competitors-ip"] }
+      { file: "index.html", hashes: ["#pult", "#radar-ip", "#plans-ip", "#competitors-ip"] },
+      { file: "market.html", hashes: ["#ip", "#kt"] }
     ]},
     { role: "manager", pages: [
-      { file: "index.html", hashes: ["#pult", "#radar-ip", "#plans-ip", "#ip"] },
-      { file: "reg.html", hashes: [""] }
+      { file: "index.html", hashes: ["#pult", "#radar-ip", "#plans-ip"] },
+      { file: "reg.html", hashes: [""] },
+      { file: "market.html", hashes: ["#ip", "#kt"] }
     ]}
   ];
 
@@ -1069,7 +1090,7 @@ async function main() {
             if (res.kpiGridOrphanHole) gates.kpiGridOrphanHole.push(res.kpiGridOrphanHole);
 
             // Check font family resolution on .ytd-box (market) and .fin-real-search (fin)
-            if (rt.role === "full" && vp.width === 1440 && p.file === "index.html" && hash === "#ip") {
+            if (rt.role === "full" && vp.width === 1440 && p.file === "market.html" && hash === "#ip") {
               const fontInfo = await page.evaluate(() => {
                 const el = document.querySelector(".ytd-box .readout > div:last-child .v");
                 return el ? getComputedStyle(el).fontFamily : "MISSING";

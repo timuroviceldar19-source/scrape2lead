@@ -121,20 +121,21 @@ describe("утренний пульс на главной", () => {
     } finally { await page.close(); }
   }, 30000);
 
-  it("в ТВ-режиме на 1920 пульс скрыт и в сцены не входит", async () => {
+  it("ТВ-режим удалён: на 1920 по T пульс остаётся видимым и сцены не запускаются", async () => {
     const { page, errors } = await open(renderPultHtml(payload().payload), 1920, 1080);
     try {
       expect(await page.locator("#pulse").isVisible()).toBe(true);
+      expect(await page.locator("#tvBtn, #scenes, .tv-cycle").count()).toBe(0);
       await page.keyboard.press("t");
-      await expect.poll(() => page.locator("#scenes i").count()).toBe(4);
-      for (let i = 0; i < 4; i++) {
-        expect(await page.locator("#pulse").isVisible()).toBe(false);
-        expect(await page.locator("#pulse").evaluate((el) => el.classList.contains("scene"))).toBe(false);
-        await page.clock.fastForward(15_100);
-      }
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      await page.keyboard.press("t");
+      expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(false);
+      expect(await page.locator("#scenes i").count()).toBe(0);
+      await page.clock.fastForward(15_100);
+      await page.clock.fastForward(15_100);
+      await page.clock.fastForward(15_100);
       expect(await page.locator("#pulse").isVisible()).toBe(true);
+      expect(await page.locator("#pulse").evaluate((el) => el.classList.contains("scene"))).toBe(false);
+      expect(await page.locator(".scene").count()).toBe(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       expect(errors).toEqual([]);
     } finally { await page.close(); }
   }, 30000);
@@ -158,7 +159,7 @@ describe("утренний пульс на главной", () => {
       // Нужные менеджеру разделы на месте.
       expect(await page.locator('.sections a[data-t="radar"]').count()).toBe(1);
       expect(await page.locator('.sections a[data-t="plans"]').count()).toBe(1);
-      expect(await page.locator('.sections a[data-t="market"]').count()).toBe(1);
+      expect(await page.locator('.sections a[href="./market.html"]').count()).toBe(1);
       expect(await page.locator('.sections a[href="./reg.html"]').count()).toBe(1);
       expect(await page.locator('.sections a[href="./suppliers.html"]').count()).toBe(1);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

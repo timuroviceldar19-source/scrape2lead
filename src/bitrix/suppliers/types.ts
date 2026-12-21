@@ -49,10 +49,19 @@ export interface SupplierFeedSummary {
   readonly message?: string;
 }
 
+/** Откуда взят курс USD/KZT для пересчёта USD-прайсов. */
+export type UsdKztRateSource = "supplier-pricelist" | "manual" | "default";
+
 export interface SuppliersCatalogPayload {
   readonly generatedAt: string;
   readonly asOfDate: string;
   readonly usdKztRate: number;
+  /** Источник курса: прайс поставщика (лист «Главная»), ручной параметр сборки или значение по умолчанию. */
+  readonly usdKztRateSource?: UsdKztRateSource;
+  /** Человекочитаемая подпись источника курса, например имя поставщика «VS Trade». */
+  readonly usdKztRateSourceLabel?: string;
+  /** Дата файла-источника курса (ISO). У курса нет собственной даты — это дата прайса на Диске. */
+  readonly usdKztRateAsOf?: string;
   readonly portal?: string;
   readonly totalOffers: number;
   readonly countsByCategory: Record<SupplierCategoryId, number>;

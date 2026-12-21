@@ -17,7 +17,7 @@ export interface GateDeps {
   now?: () => number;
 }
 
-type Page = "index" | "reg" | "fin" | "fin-reports" | "suppliers";
+type Page = "index" | "reg" | "fin" | "fin-reports" | "suppliers" | "market";
 
 const PAGES: Record<string, Page> = {
   "/": "index",
@@ -33,7 +33,10 @@ const PAGES: Record<string, Page> = {
   "/fin-reports.html": "fin-reports",
   "/suppliers": "suppliers",
   "/suppliers/": "suppliers",
-  "/suppliers.html": "suppliers"
+  "/suppliers.html": "suppliers",
+  "/market": "market",
+  "/market/": "market",
+  "/market.html": "market"
 };
 
 const SECURITY_HEADERS: Record<string, string> = {

@@ -63,16 +63,20 @@
     if (foot && F.file) foot.textContent = `Источник: «${F.file.name}» из чата «Финансовый отчет» Битрикс24, загружен ${almaty(F.file.uploadedAt)}`;
   }
 
-  /* ---------- история: маленький график под цифрой ---------- */
-  function spark(key) {
-    const pts = (F.snapshots || []).filter((s) => typeof s[key] === "number");
-    if (pts.length < 2) return "";
-    const vals = pts.map((s) => s[key]);
-    const min = Math.min(...vals), max = Math.max(...vals);
-    const w = 120, h = 26, span = max - min || 1;
-    const xy = vals.map((v, i) => `${((i / (vals.length - 1)) * w).toFixed(1)},${(h - 2 - ((v - min) / span) * (h - 4)).toFixed(1)}`);
-    const first = pts[0].dataDate, last = pts[pts.length - 1].dataDate;
-    return `<svg class="fin-spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="С ${ddmm(first)} по ${ddmm(last)}: от ${esc(money(min))} до ${esc(money(max))}"><polyline points="${xy.join(" ")}" /></svg>`;
+  /* ---------- история: одна строка вместо поштучных графиков-заглушек ---------- */
+  function historyLine() {
+    const snaps = (F.snapshots || []).filter((s) => s && s.dataDate).slice().sort((a, b) => a.dataDate.localeCompare(b.dataDate));
+    if (snaps.length < 2) {
+      return `<p class="fin-note">Графики под цифрами появятся, когда в чате накопится несколько дней отчётов.</p>`;
+    }
+    const first = snaps[0], last = snaps[snaps.length - 1];
+    const labels = { cash: "деньги", inventory: "ТМЦ", debtors: "дебиторка", payables: "кредиторка", loans: "кредиты", paymentsDue: "платежи" };
+    const changes = Object.keys(labels).map((key) => {
+      const pts = snaps.filter((s) => typeof s[key] === "number");
+      if (pts.length < 2) return "";
+      return `${labels[key]} ${money(pts[0][key])} → ${money(pts[pts.length - 1][key])}`;
+    }).filter(Boolean).join(" · ");
+    return `<p class="fin-history" id="finHistory">История: ${plural(snaps.length, ["срез", "среза", "срезов"])} с ${ddmmyyyy(first.dataDate)} по ${ddmmyyyy(last.dataDate)}${changes ? ` · ${changes}` : ""}. Графики не рисуются: показываем одной строкой, без пустых спарклайнов.</p>`;
   }
 
   function tileDeltas(key) {
@@ -98,7 +102,7 @@
 
   function tile(label, value, sub, key, cls = "") {
     return `<div class="fin-tile ${cls}"><span class="label">${label}</span>
-      <div class="v">${value}</div>${sub ? `<div class="sub">${sub}</div>` : ""}${tileDeltas(key)}${spark(key)}</div>`;
+      <div class="v">${value}</div>${sub ? `<div class="sub">${sub}</div>` : ""}${tileDeltas(key)}</div>`;
   }
 
   /* ---------- 01: деньги и долги ---------- */
@@ -114,7 +118,7 @@
     };
 
     const cashSub = cf
-      ? `вчера ${money(cf.prev)}${cf.spent != null ? ` · потрачено ${money(cf.spent)}` : ""} · пришло ${money(R.incomingTotal)}`
+      ? `вчера ${money(cf.prev)}${cf.spent != null ? ` · потрачено ${money(cf.spent)} (движение ДС за день)` : ""} · пришло ${money(R.incomingTotal)}`
       : `пришло за день ${money(R.incomingTotal)}`;
     const cover = due ? cash / due : 0;
     const calendarSub = due
@@ -122,10 +126,21 @@
       : "";
     const dueSub = calendarSub + (R.tax ? `<span class="fin-tax-position">${taxPosition()}</span>` : "");
     const byPay = I.debt.byPayment;
-    const debtSub = byPay
+    const bal1210 = (R.balances || []).find((x) => x.code === "1210");
+    const debtBase = bal1210 && Math.abs(bal1210.total - R.debtors.total) >= 0.5
+      ? `<br>база: список должников · баланс (1210): ${money(bal1210.total)} — требуется сверка`
+      : `<br>база: список должников`;
+    const debtSub = (byPay
       ? `${byPay.overdue.count ? `<span class="bad">просрочено ${money(byPay.overdue.total)} (${byPay.overdue.count})</span>` : "просроченных нет"}<br>непросрочено ${money(byPay.current.total)}${R.problemDebts ? `<br>проблемные ${money(R.problemDebts.total)}` : ""}`
-      : `старше 30 дней ${money(I.debt.over30.total)}${I.debt.over60.count ? `<br><span class="bad">старше 60 дней ${money(I.debt.over60.total)}</span>` : ""}${R.problemDebts ? `<br>проблемные ${money(R.problemDebts.total)}` : ""}`;
-    const stockSub = I.stock.count ? `без расхода ${money(I.stock.total)} (${I.stock.count} поз.)` : "ТМЦ по компаниям";
+      : `старше 30 дней ${money(I.debt.over30.total)}${I.debt.over60.count ? `<br><span class="bad">старше 60 дней ${money(I.debt.over60.total)}</span>` : ""}${R.problemDebts ? `<br>проблемные ${money(R.problemDebts.total)}` : ""}`) + debtBase;
+    const stockParts = [`база: ТМЦ из листа «Ежед.»`];
+    if (I.stock.count) {
+      stockParts.push(`ведомости 1С: ${money(I.stock.statementTotal)}${I.stock.mismatch ? ` · <span class="warn">Δ ${money(Math.abs(I.stock.diff))} — требуется сверка</span>` : ""}`);
+      stockParts.push(`без расхода ${money(I.stock.total)} (${I.stock.count} поз.)`);
+    } else {
+      stockParts.push("материальных ведомостей 1С нет");
+    }
+    const stockSub = stockParts.join("<br>");
 
     let s = `<section class="block" id="f-overview">${head("Деньги и долги", `на ${dayMonth(R.dataDate)}`)}
       <div class="fin-tiles">
@@ -142,14 +157,83 @@
         ${R.stock?.length ? `<a class="btn" href="${I.stock.count ? "#stockFocus" : "#f-stock"}">Склад без расхода</a>` : ""}
         ${F.realization && (F.realization.clientTmc || F.realization.tmcClient) ? '<a class="btn" href="#f-realization">Реализация</a>' : ""}
         ${R.pnl.current ? '<a class="btn" href="#f-pnl">Прибыль</a>' : ""}
-      </nav>`;
-    if ((F.snapshots || []).length < 2) {
-      s += `<p class="fin-note">Графики под цифрами появятся, когда в чате накопится несколько дней отчётов.</p>`;
-    }
+      </nav>
+      ${historyLine()}`;
     return s + `</section>`;
   }
 
-  /* ---------- 05: прибыль ---------- */
+  /* ---------- 05: прибыль: единый контур + явный мост «с НДС → без НДС → маржа» ---------- */
+  function profitContourHtml() {
+    const cur = R && R.pnl ? R.pnl.current : null;
+    if (!cur) return "";
+    const curStart = `${cur.date.slice(0, 8)}01`;
+    const curLabel = `1–${Number(cur.date.slice(8, 10))} ${MONTHS_GEN[Number(cur.date.slice(5, 7)) - 1]}`;
+    const pnlRev = cur.revenue.total, pnlProfit = cur.profit.total;
+    const pnlMargin = cur.revenue.total ? Math.round((cur.profit.total / cur.revenue.total) * 100) : null;
+    const co = activeRealCompany();
+    const rep = activeRealReport();
+    const t = rep ? rep.totals : null;
+    const realHasProfit = Boolean(rep && rep.hasProfit && t && t.profit != null);
+    const realProfit = realHasProfit ? t.profit : null;
+    const realRev = t && t.sumNoTax != null ? t.sumNoTax : null;
+    const realMg = realHasProfit ? realMargin(t) : null;
+    const realPeriod = rep && rep.periodLabel ? rep.periodLabel : "";
+    const company = co && co.company ? co.company : "";
+    const baseNoVat = rep ? `отчёт о реализации${rep.excludesVgo ? " (без ВГО и НДС)" : " (без НДС)"}` : "";
+    const exact = (n) => `${sign(n)}${nf2.format(Math.abs(n || 0))}${NB}₸`;
+    const pcls = (n) => (n < 0 ? "bad" : "");
+    const main = realHasProfit
+      ? `<div class="fin-profit-main" id="profitMain">
+          <span class="fin-profit-kicker">Прибыль без НДС · ${esc(realPeriod)}${company ? ` · ${esc(company)}` : ""}</span>
+          <div class="fin-profit-value ${pcls(realProfit)}">${money(realProfit)} <small>${esc(exact(realProfit))}</small></div>
+          <div class="fin-profit-sub">маржа ${esc(realPct(realMg))} · база: ${esc(baseNoVat)} · основная база</div>
+        </div>`
+      : `<div class="fin-profit-main" id="profitMain">
+          <span class="fin-profit-kicker">Прибыль с НДС · ${esc(curLabel)} · предварительно</span>
+          <div class="fin-profit-value ${pcls(pnlProfit)}">${money(pnlProfit)} <small>${esc(full(pnlProfit))}</small></div>
+          <div class="fin-profit-sub">${pnlMargin !== null ? `${pnlMargin}% выручки · ` : ""}база: счета бухгалтерии (с НДС)${rep ? "" : " · отчёта о реализации (без НДС) нет — вторая база не показана"}</div>
+        </div>`;
+    const left = `<div class="fin-bridge-base">
+        <div class="fin-bridge-head"><span class="fin-bridge-tag">С НДС</span><span class="fin-bridge-source">счета бухгалтерии</span></div>
+        <div class="fin-bridge-period">${esc(curLabel)} · предварительно · ${esc(curStart.slice(0, 4))}</div>
+        <dl class="fin-bridge-rows">
+          <div><dt>Выручка с НДС</dt><dd><b>${money(pnlRev)}</b><span>${full(pnlRev)}</span></dd></div>
+          <div><dt>Прибыль с НДС</dt><dd><b class="${pcls(pnlProfit)}">${money(pnlProfit)}</b><span>${full(pnlProfit)}</span></dd></div>
+        </dl>
+        <div class="fin-bridge-sub">${pnlMargin !== null ? `${pnlMargin}% выручки · ` : ""}детализация по компаниям — в таблице ниже</div>
+      </div>`;
+    const right = rep
+      ? `<div class="fin-bridge-base is-main">
+          <div class="fin-bridge-head"><span class="fin-bridge-tag">Без НДС</span><span class="fin-bridge-source">${rep.excludesVgo ? "отчёт о реализации (без ВГО)" : "отчёт о реализации"}</span></div>
+          <div class="fin-bridge-period">${esc(realPeriod)}${company ? ` · ${esc(company)}` : ""}</div>
+          <dl class="fin-bridge-rows">
+            <div><dt>Выручка без НДС</dt><dd><b>${money(realRev)}</b><span>${exact(realRev)}</span></dd></div>
+            ${realHasProfit
+              ? `<div><dt>Прибыль без НДС</dt><dd><b class="${pcls(realProfit)}">${money(realProfit)}</b><span>${exact(realProfit)}</span></dd></div>`
+              : `<div><dt>Прибыль без НДС</dt><dd><span>в отчёте о реализации нет колонки прибыли</span></dd></div>`}
+          </dl>
+          <div class="fin-bridge-sub">${realHasProfit ? `маржа ${esc(realPct(realMg))} · ` : ""}база: ${esc(baseNoVat)}</div>
+        </div>`
+      : `<div class="fin-bridge-base is-missing">
+          <div class="fin-bridge-head"><span class="fin-bridge-tag">Без НДС</span><span class="fin-bridge-source">отчёт о реализации</span></div>
+          <p class="fin-bridge-sub">Отчёт о реализации (без НДС) не загружен — вторая база не показана, прибыль только с НДС.</p>
+        </div>`;
+    const delta = rep && realHasProfit && realRev != null
+      ? `<div class="fin-bridge-delta">
+          <div><span>Δ прибыли между базами (с НДС − без НДС)</span><b>${exact(pnlProfit - realProfit)}</b></div>
+          <div class="fin-bridge-delta-note">Это разница двух разных баз и периодов (${esc(curLabel)} предварительно vs ${esc(realPeriod)}), а не расчёт НДС. Δ выручки: ${exact(pnlRev - realRev)}.</div>
+        </div>`
+      : "";
+    const note = `<p class="fin-note fin-bridge-note">Мост прибыли: две базы рядом, без пересчёта формул. С НДС — счета бухгалтерии (${esc(curLabel)}, предварительно, ${esc(curStart.slice(0, 4))}); без НДС — ${rep ? `отчёт о реализации (${esc(realPeriod)})` : "отчёт о реализации не загружен"}. Разные базы: счета бухгалтерии vs отчёт о реализации (без НДС); периоды тоже разные — требуется сверка, а не вычитание НДС.</p>`;
+    return `${main}
+      <div class="fin-bridge" id="profitBridge" role="group" aria-label="Мост прибыли">
+        <div class="fin-bridge-title"><h3>Мост прибыли: с НДС → без НДС → маржа</h3><span>две базы рядом, без пересчёта формул</span></div>
+        <div class="fin-bridge-grid">${left}${right}</div>
+        ${delta}
+        ${note}
+      </div>`;
+  }
+
   function pnl() {
     const cur = R.pnl.current, prev = R.pnl.previous;
     if (!cur) return "";
@@ -163,8 +247,10 @@
     const cell = (n, cls = "") => `<span class="num ${cls}">${has(n) ? esc(amt(n)) : "—"}</span>`;
     const pcls = (n) => (n < 0 ? "bad" : "");
     const margin = cur.revenue.total ? Math.round((cur.profit.total / cur.revenue.total) * 100) : null;
-    let s = `<section class="block" id="f-pnl">${head(`Прибыль: ${curLabel} · с НДС`, `по счетам бухгалтерии · предварительно (${esc(curLabel)}) · ${esc(curStart.slice(0, 4))}`)}
-      <p class="lead">Выручка с НДС <b>${money(cur.revenue.total)}</b>, прибыль с НДС <b class="${pcls(cur.profit.total)}">${money(cur.profit.total)}</b>${margin !== null ? ` (${margin}% выручки)` : ""}.${prev ? ` За ${prevLabel} целиком прибыль была ${money(prev.profit.total)} при выручке ${money(prev.revenue.total)}.` : ""}</p>
+    let s = `<section class="block" id="f-pnl">${head(`Прибыль: ${curLabel} · с НДС → без НДС`, `по счетам бухгалтерии · предварительно (${esc(curLabel)}) · ${esc(curStart.slice(0, 4))}`)}
+      <div id="profitContour">${profitContourHtml()}</div>
+      <p class="lead">Вторая база — счета бухгалтерии, с НДС. Выручка с НДС <b>${money(cur.revenue.total)}</b>, прибыль с НДС <b class="${pcls(cur.profit.total)}">${money(cur.profit.total)}</b>${margin !== null ? ` (${margin}% выручки)` : ""}.${prev ? ` За ${prevLabel} целиком прибыль была ${money(prev.profit.total)} при выручке ${money(prev.revenue.total)}.` : ""}</p>
+      <p class="fin-table-caption" id="pnlTableCaption">Счета бухгалтерии · с НДС · ${esc(curLabel)} (предварительно) — вторая база, детализация по компаниям. Формулы и суммы не менялись.</p>
       <div class="fin-scroll"><div class="rows fin-pnl${prev ? "" : " no-prev"}"><div class="r head"><span class="label">Компания</span><span class="label n">Выручка, с НДС</span><span class="label n">Себестоимость</span><span class="label n">Расходы</span><span class="label n">Прибыль, с НДС</span>${prev ? `<span class="label n">${esc(prevLabel)}, прибыль</span>` : ""}</div>`;
     for (const x of rows) {
       s += `<div class="r body"><span class="nm" data-l="Компания">${esc(x.name)}</span>${cell(x.rev)}${cell(x.cost)}${cell(x.exp)}${cell(x.profit, pcls(x.profit))}${prev ? cell(x.prevProfit, pcls(x.prevProfit)) : ""}</div>`;
@@ -445,9 +531,16 @@
     const byPay = I.debt.byPayment;
     const byCompany = D.companies.map((c, i) => `${esc(c)} ${money(D.totals[i])}`).join(" · ");
     const companyList = (xs) => xs.map((x) => `${esc(x.company)} ${money(x.total)}`).join(" · ");
+    const bal1210 = (R.balances || []).find((x) => x.code === "1210");
+    const balanceNote = bal1210
+      ? (Math.abs(bal1210.total - D.total) >= 0.5
+          ? `<p class="fin-note fin-base-note" id="debtBalanceNote">Базы дебиторки: список должников — <b>${money(D.total)}</b> (${full(D.total)}); в балансе (счёт 1210) — <b>${money(bal1210.total)}</b> (${full(bal1210.total)}). Расхождение <b>${full(Math.abs(bal1210.total - D.total))}</b> — разные базы, требуется сверка (суммы не изменялись).</p>`
+          : `<p class="fin-note fin-base-note" id="debtBalanceNote">База дебиторки: список должников и баланс (счёт 1210) совпадают — <b>${money(D.total)}</b> (${full(D.total)}).</p>`)
+      : "";
     let s = `${head("Дебиторы", `${plural(D.rows.length, ["долг", "долга", "долгов"])} · ${money(D.total)}`)}
       ${debtFocus()}
-      ${byCompany ? `<p class="fin-note">${byCompany}.</p>` : ""}`;
+      ${byCompany ? `<p class="fin-note">${byCompany}.</p>` : ""}
+      ${balanceNote}`;
     if (byPay) {
       const { overdue, current } = byPay;
       const overMeta = overdue.count
@@ -486,7 +579,7 @@
     s += `<div class="r body total" style="${tpl}"><span class="nm">Итого</span>${used.map((i) => cell(C.byBank[i])).join("")}${cell(C.total)}${cell(C.inventory)}</div></div></div>`;
     if (R.cashFlow) {
       const cf = R.cashFlow;
-      s += `<p class="fin-note">Остаток ${cf.prevDate ? `на ${ddmm(cf.prevDate)}` : "вчера"}: ${full(cf.prev)} → сейчас ${full(cf.today)}.${cf.withoutIncoming != null ? ` Без поступлений было бы ${full(cf.withoutIncoming)}.` : ""}${cf.spent != null ? ` Потрачено ${full(cf.spent)}.` : ""}</p>`;
+      s += `<p class="fin-note">Остаток ${cf.prevDate ? `на ${ddmm(cf.prevDate)}` : "вчера"}: ${full(cf.prev)} → сейчас ${full(cf.today)}.${cf.withoutIncoming != null ? ` Без поступлений было бы ${full(cf.withoutIncoming)}.` : ""}${cf.spent != null ? ` Потрачено ${full(cf.spent)} — это движение денег за день по выписке, не платежи из календаря.` : ""}</p>`;
     }
     return s + `</section>`;
   }
@@ -614,7 +707,7 @@
     return `<section class="block" id="f-stock">${head("Склад", `материальная ведомость 1С${period}`)}
       <p class="lead">Остаток на конец периода: ${list.map((x) => `${esc(x.company)} <b>${money(x.total.end)}</b>`).join(" · ")}. Склады свёрнуты, поиск раскрывает те, где есть товар.</p>
       ${stockFocus()}
-      ${I.stock.mismatch ? `<p class="note-warn">Сверка с листом «Ежед.»: по ведомостям ${full(I.stock.statementTotal)}, ТМЦ ${full(R.cash.inventory)}. Разница ${full(Math.abs(I.stock.diff))}.</p>` : ""}
+      ${I.stock.mismatch ? `<p class="note-warn">Сверка баз склада: ТМЦ в листе «Ежед.» — ${full(R.cash.inventory)}; материальная ведомость 1С — ${full(I.stock.statementTotal)}. Это разные базы (ТМЦ ежедневного отчёта vs остатки складов 1С), разница ${full(Math.abs(I.stock.diff))} — требуется сверка.</p>` : ""}
       ${chips}<div class="chips" id="stockModeChips" role="group" aria-label="Позиции склада">
         <button type="button" data-mode="all" aria-pressed="true">Все</button>
         <button type="button" data-mode="stagnant" aria-pressed="false">Без расхода</button>
@@ -949,6 +1042,7 @@
     return `<section class="block" id="f-realization">${head("Отчёт о реализации", `<span id="realMeta">${esc(meta)}</span>`)}<div id="realContent">${realInnerHtml()}</div></section>`;
   }
   function rerenderRealization(full = false) {
+    const contour = document.getElementById("profitContour");
     if (full) {
       const content = document.getElementById("realContent");
       const metaEl = document.getElementById("realMeta");
@@ -957,6 +1051,7 @@
       if (metaEl && co && rep) metaEl.textContent = realMetaText(co, rep);
       if (content) {
         content.innerHTML = realInnerHtml();
+        if (contour) contour.innerHTML = profitContourHtml();
         return;
       }
     }
@@ -966,6 +1061,7 @@
       const btn = document.getElementById("realToggleAll");
       if (btn) btn.textContent = realOpen.size ? "Свернуть всё" : "Раскрыть уровни";
     }
+    if (contour) contour.innerHTML = profitContourHtml();
   }
 
   function warningsBlock() {

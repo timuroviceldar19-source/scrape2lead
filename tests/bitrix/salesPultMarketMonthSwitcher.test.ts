@@ -7,7 +7,7 @@ import { chromium, type Browser, type Page } from "playwright";
 import { buildMarketGroupView } from "../../src/kz/market/aggregate.js";
 import { loadMarketConfig } from "../../src/kz/market/config.js";
 import type { MarketUnit, MarketGroupView } from "../../src/kz/market/types.js";
-import { renderPultHtml, type SalesPultPayload } from "../../src/bitrix/salesPult/site.js";
+import { renderMarketHtml, type MarketPagePayload, type SalesPultPayload } from "../../src/bitrix/salesPult/site.js";
 
 const cfg = loadMarketConfig();
 const ourBin = typeof cfg.ourBins[0] === "string" ? cfg.ourBins[0] : cfg.ourBins[0].bin;
@@ -25,6 +25,17 @@ function payload() {
   const p: SalesPultPayload = JSON.parse(fs.readFileSync("tests/fixtures/sales-pult/midday.json", "utf8"));
   p.market = { asOf: "2026-11-03", educationPending: {}, ip: buildMarketGroupView("ИП", units, "2026-11-03", cfg), kt: buildMarketGroupView("КТ", units, "2026-11-03", cfg) };
   return p;
+}
+
+function marketPage(market = payload().market!): MarketPagePayload {
+  const p = payload();
+  return {
+    asOfDate: p.asOfDate,
+    generatedAt: p.generatedAt,
+    portal: p.portal,
+    pultUrl: p.pultUrl,
+    market
+  };
 }
 
 describe("месячные срезы рынка", () => {
@@ -91,8 +102,8 @@ describe("переключатель месяцев рынка в браузер
   let url: string;
   beforeAll(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "market-months-"));
-    fs.writeFileSync(path.join(dir, "index.html"), renderPultHtml(payload()));
-    url = pathToFileURL(path.join(dir, "index.html")).href;
+    fs.writeFileSync(path.join(dir, "market.html"), renderMarketHtml(marketPage()));
+    url = pathToFileURL(path.join(dir, "market.html")).href;
     browser = await chromium.launch({ headless: true });
   });
   afterAll(async () => { await browser?.close(); if (dir) fs.rmSync(dir, { recursive: true, force: true }); });
@@ -103,9 +114,9 @@ describe("переключатель месяцев рынка в браузер
     page.on("pageerror", e => errors.push(e.message));
     await page.route("https://fonts.**/*", route => route.abort());
     if (legacy) {
-      const p = payload();
-      delete p.market!.ip!.monthViews;
-      fs.writeFileSync(path.join(dir, "legacy.html"), renderPultHtml(p));
+      const legacyMarket = payload().market!;
+      delete legacyMarket.ip!.monthViews;
+      fs.writeFileSync(path.join(dir, "legacy.html"), renderMarketHtml(marketPage(legacyMarket)));
     }
     await page.goto((legacy ? pathToFileURL(path.join(dir, "legacy.html")).href : url) + hash);
     return { page, errors };
@@ -162,15 +173,18 @@ describe("переключатель месяцев рынка в браузер
       await page.waitForFunction(tab => document.querySelector(`#tab-${tab} h2`)?.textContent?.includes("сентябрь"), tab);
       await assertMonth(page, tab, "2026-09");
       expect(await page.locator(`#tab-${tab} .mlabels`).textContent()).not.toContain("окт · по");
-      await page.locator('.sections [data-t="pult"]').click();
-      expect(await page.locator("#marketMonths").isVisible()).toBe(false);
-      await page.locator('.sections [data-t="market"]').click(); await page.locator(`#productSwitch [data-product="${tab}"]`).click();
+      const other = tab === "ip" ? "kt" : "ip";
+      await page.locator(`#productSwitch [data-product="${other}"]`).click();
+      expect(await page.locator(`#tab-${other}`).getAttribute("class")).toContain("on");
+      expect(page.url()).toContain(`#${other}/`);
+      expect(await page.locator("#marketMonths").isVisible()).toBe(true);
+      await page.locator(`#productSwitch [data-product="${tab}"]`).click();
       await assertMonth(page, tab, "2026-09");
       expect(errors).toEqual([]);
     } finally { await page.close(); }
   }, 30000);
 
-  it("поддерживает прямые ссылки, возвращает месяц по умолчанию для невалидных hash и скрывает кнопки в ТВ", async () => {
+  it("поддерживает прямые ссылки, возвращает месяц по умолчанию для невалидных hash и не скрывает кнопки по T (ТВ удалён)", async () => {
     const { page, errors } = await open("#kt/2026-01");
     try {
       await assertMonth(page, "kt", "2026-01");
@@ -179,8 +193,11 @@ describe("переключатель месяцев рынка в браузер
         await page.waitForFunction(hash => document.querySelector(`#tab-${hash.startsWith("#ip") ? "ip" : "kt"}`)?.classList.contains("on") && document.querySelector('#marketMonths [aria-pressed="true"]')?.getAttribute("data-month") === "2026-10", hash);
         await assertMonth(page, hash.startsWith("#ip") ? "ip" : "kt", "2026-10");
       }
-      await page.locator("#tvBtn").click();
-      expect(await page.locator("#marketMonths").isVisible()).toBe(false);
+      expect(await page.locator("#tvBtn, #scenes, .tv-cycle").count()).toBe(0);
+      await page.keyboard.press("t");
+      expect(await page.evaluate(() => document.body.classList.contains("tv"))).toBe(false);
+      expect(await page.locator("#marketMonths").isVisible()).toBe(true);
+      expect(await page.locator('#marketMonths [aria-pressed="true"]').getAttribute("data-month")).toBe("2026-10");
       expect(errors).toEqual([]);
     } finally { await page.close(); }
   }, 30000);

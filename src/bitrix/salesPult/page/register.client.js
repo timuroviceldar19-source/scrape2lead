@@ -20,9 +20,11 @@
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const nf0 = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });
   const nf1 = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const nf2 = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 1, maximumFractionDigits: 2 });
   const NB = "\u00a0";
   const fmt = (n) => nf0.format(Math.round(n || 0));
   const mln = (n) => nf1.format((n || 0) / 1e6);
+  const mln2 = (n) => nf2.format((n || 0) / 1e6);
   const money = (n) => `${mln(n)}${NB}млн${NB}₸`;
   const pct = (x) => `${Math.round((x || 0) * 100)}%`;
   const plural = (n, f) => {
@@ -80,6 +82,41 @@
   };
 
   const tenge = (amount) => `${fmt(amount)}${NB}₸`;
+  // Поставщик портала — F3 («F3», «Группа F3») или другой; правило совпадает с contracts.ts.
+  const F3_SUPPLIER_RE = /(^|[^0-9a-zа-яё])f3($|[^0-9a-zа-яё])/i;
+  const isF3Supplier = (supplier) => {
+    const value = String(supplier ?? "").trim();
+    if (!value) return false;
+    return F3_SUPPLIER_RE.test(value) || /группа\s+f3/i.test(value);
+  };
+  function portalSupplierStats(contracts) {
+    const map = new Map();
+    for (const c of contracts || []) {
+      const supplier = String(c.supplier ?? "").trim() || "Поставщик не указан";
+      const item = map.get(supplier) || { count: 0, sum: 0, f3: isF3Supplier(supplier) };
+      item.count += 1;
+      item.sum += c.amountWithVat || 0;
+      map.set(supplier, item);
+    }
+    const list = [...map.entries()]
+      .map(([supplier, v]) => ({ supplier, count: v.count, sum: v.sum, f3: v.f3 }))
+      .sort((a, b) => b.sum - a.sum || a.supplier.localeCompare(b.supplier, "ru"));
+    const sumOf = (arr) => ({ count: arr.reduce((s, x) => s + x.count, 0), sum: arr.reduce((s, x) => s + x.sum, 0) });
+    return {
+      list,
+      f3: sumOf(list.filter((x) => x.f3)),
+      other: sumOf(list.filter((x) => !x.f3))
+    };
+  }
+  function portalSupplierHtml(contracts) {
+    const stats = portalSupplierStats(contracts);
+    const otherList = stats.list.filter((x) => !x.f3);
+    return `<div class="gsum portal-suppliers">
+      <div><span class="label">F3</span><div class="v">${fmt(stats.f3.count)}<small> · ${mln2(stats.f3.sum)} млн${NB}₸ с НДС</small></div></div>
+      <div><span class="label">Другие поставщики</span><div class="v">${fmt(stats.other.count)}<small> · ${mln2(stats.other.sum)} млн${NB}₸ с НДС</small></div></div>
+    </div>
+    <p class="note-src" style="margin-top:-6px; margin-bottom:12px; overflow-wrap:anywhere;">F3: ${fmt(stats.f3.count)} · ${mln2(stats.f3.sum)} млн${NB}₸ / другие поставщики: ${fmt(stats.other.count)} · ${mln2(stats.other.sum)} млн${NB}₸${otherList.length ? ` (${otherList.map((x) => `${esc(x.supplier)}: ${fmt(x.count)} · ${mln2(x.sum)} млн${NB}₸`).join(" · ")})` : ""}</p>`;
+  }
   const egzUrl = (c) => {
     const id = String(c.id ?? "").trim();
     return id ? `https://procurement.gov.kz/ru/egzcontract/cpublic/show/${encodeURIComponent(id)}` : "";
@@ -169,7 +206,16 @@
   const hasReconciliationSection = Boolean(reconciliation);
   const closedDeals = reconciliation?.closedNotInRegister ?? [];
   const duplicates = reconciliation?.possibleDuplicates ?? [];
-  const recCount = closedDeals.length + duplicates.length;
+  const bridge = reconciliation?.bridge || null;
+  const recCount = bridge
+    ? (bridge.awaiting?.count || 0) + (bridge.closed?.count || 0) + (bridge.duplicates?.count || 0)
+    : closedDeals.length + duplicates.length;
+  // Возможные дубли из старого списка сверки, которых нет среди размеченных сделок моста
+  // (например, ручные дополнения к списку): показываем их отдельно, не приписывая суммы.
+  const legacyDupExtras = bridge
+    ? duplicates.filter((d) => !(bridge.duplicates?.deals || []).some((x) => x.dealId === d.dealId))
+    : [];
+  const dupCountShown = bridge ? (bridge.duplicates?.count || 0) + legacyDupExtras.length : duplicates.length;
   const dealUrl = (d) => `${String(portal || "").replace(/\/+$/, "")}/crm/deal/details/${encodeURIComponent(d.dealId)}/`;
   const pm = VIEWER ? null : R.history?.portalMissing;
   const missingContracts = pm?.missingContracts ?? [];
@@ -241,10 +287,16 @@
   const accountingLinks = [
     missingCount && ["#r-missing", "В ОП есть, в CRM нет", `${missingCount} · ${tenge(missSum)}`],
     recCount && ["#r-reconciliation", "В CRM «Выигран», в ОП нет",
-      [
-        closedDeals.length && `${closedDeals.length} · ${tenge(closedDeals.reduce((sum, d) => sum + d.amount, 0))}`,
-        duplicates.length && `Возможные дубли: ${duplicates.length}`
-      ].filter(Boolean).join(" · ")],
+      bridge
+        ? [
+            bridge.awaiting?.count && `Ждут ОП: ${fmt(bridge.awaiting.count)} · ${tenge(bridge.awaiting.sum)}`,
+            bridge.closed?.count && `Закрыто >2 раб. дней: ${fmt(bridge.closed.count)} · ${tenge(bridge.closed.sum)}`,
+            bridge.duplicates?.count !== undefined && `Возможные дубли: ${fmt(dupCountShown)}`
+          ].filter(Boolean).join(" · ")
+        : [
+            closedDeals.length && `${closedDeals.length} · ${tenge(closedDeals.reduce((sum, d) => sum + d.amount, 0))}`,
+            duplicates.length && `Возможные дубли: ${duplicates.length}`
+          ].filter(Boolean).join(" · ")],
     missingContracts.length && ["#r-portal", "На портале есть, в ОП нет", `${missingContracts.length} · ${tenge(missPortalSum)} с НДС`]
   ].filter(Boolean);
 
@@ -305,16 +357,90 @@
 
   let reconciliationHtml = "";
   if (hasReconciliationSection) {
-    const dealLink = (d) => `<a href="${esc(dealUrl(d))}" target="_blank" rel="noopener">${esc(d.title)}</a>`;
-    const rows = [
-      ...closedDeals.map(d => `<div class="mismatch-row"><div class="info">${dealLink(d)} · ${esc(d.manager)}</div><div class="meta">${esc(fmt(d.amount) + NB + "₸")} · ${esc(ddmm(d.date))}</div></div>`),
-      ...duplicates.map(d => `<div class="mismatch-row"><div class="info">${dealLink(d)} · ${esc(d.manager)}</div><div class="meta">Возможен дубль · в реестре у ${esc(d.registerManager)}</div></div>`)
-    ];
-    reconciliationHtml = `<div id="r-reconciliation"><h3>В CRM «Выигран», в реестре нет</h3><div class="reconciliation mismatches-list">${rows.length ? rows.join("") : "расхождений нет"}</div>
-      ${recCount ? copyButton("В CRM «Выигран», в ОП нет", [
-        ...closedDeals.map(d => `${d.date} · ${d.manager} · ${d.title} · ${tenge(d.amount)} · ${dealUrl(d)}`),
-        ...duplicates.map(d => `Возможен дубль · ${d.manager} · ${d.title} · в реестре у ${d.registerManager} · ${dealUrl(d)}`)
-      ]) : ""}</div>`;
+    if (bridge) {
+      const ownC = bridge.inRegister?.own ?? { count: 0, amount: 0, contracts: 0, contractAmount: 0, deals: [] };
+      const partnerC = bridge.inRegister?.partner ?? { count: 0, amount: 0, contracts: 0, contractAmount: 0, deals: [] };
+      const awaiting = bridge.awaiting ?? { count: 0, sum: 0, deals: [] };
+      const closed = bridge.closed ?? { count: 0, sum: 0, deals: [] };
+      const dupB = bridge.duplicates ?? { count: 0, sum: 0, deals: [] };
+      const extraB = bridge.crmExtra ?? { count: 0, sum: 0, contracts: 0, deals: [] };
+      const unOwn = bridge.registerUnconfirmed?.own ?? { contracts: 0, amount: 0 };
+      const unPartner = bridge.registerUnconfirmed?.partner ?? { contracts: 0, amount: 0 };
+      const regTotal = bridge.registerTotal ?? { contracts: 0, amount: 0, ownContracts: 0, ownAmount: 0, partnerContracts: 0, partnerAmount: 0 };
+      const crmT = bridge.crmTotal ?? { count: 0, amount: 0 };
+      const cls = bridge.classified ?? { count: 0, sum: 0 };
+      const unk = bridge.unknown ?? { count: 0, sum: 0 };
+      const dealLink = (d) => `<a class="deal-link" href="${esc(dealUrl(d))}" target="_blank" rel="noopener">${esc(d.title)}</a>`;
+      const dealLine = (d) => `${dealLink(d)} <span class="mgr">${esc(d.manager)}${d.date ? ` · ${esc(ddmm(d.date))}` : ""}${d.registerManager ? ` · в реестре у ${esc(d.registerManager)}` : ""}</span>`;
+      const catRow = (label, count, sum, extra, deals, unit = "сд.") => `<div class="mismatch-row">
+        <div class="info"><b>${label}</b>: ${fmt(count)} · ${tenge(sum)}${extra ? ` <span class="dim">${extra}</span>` : ""}${deals && deals.length ? `<div style="margin-top:4px;">${deals.map((d) => `<div>${dealLine(d)}</div>`).join("")}</div>` : ""}</div>
+        <div class="meta">${fmt(count)} ${unit} · ${mln(sum)} млн</div>
+      </div>`;
+      const unCount = unOwn.contracts + unPartner.contracts;
+      const unSum = unOwn.amount + unPartner.amount;
+      const crmExtraNote = `сделки внутри уже учтённого договора${extraB.contracts ? ` · договоров: ${fmt(extraB.contracts)}` : ""}${typeof bridge.registerCrmExtra === "number" && bridge.registerCrmExtra !== extraB.count ? ` · в представлении реестра crmExtra: ${fmt(bridge.registerCrmExtra)}` : ""}`;
+      const dupDealsAll = [
+        ...dupB.deals,
+        ...legacyDupExtras.map((d) => ({ dealId: d.dealId, title: d.title, manager: d.manager, registerManager: d.registerManager }))
+      ];
+      const dupNote = legacyDupExtras.length ? `вне списка CRM: ${fmt(legacyDupExtras.length)} (сумма неизвестна)` : "";
+      const catRows = [
+        catRow("В реестре (свои)", ownC.count, ownC.amount, `договоров: ${fmt(ownC.contracts)} на ${tenge(ownC.contractAmount)}`),
+        catRow("В реестре (партнёрские)", partnerC.count, partnerC.amount, `договоров: ${fmt(partnerC.contracts)} на ${tenge(partnerC.contractAmount)}`),
+        catRow("Ждут ОП (≤2 раб. дней)", awaiting.count, awaiting.sum, "", awaiting.deals),
+        catRow("Закрыты >2 раб. дней", closed.count, closed.sum, "", closed.deals),
+        catRow("Возможные дубли", dupDealsAll.length, dupB.sum, dupNote, dupDealsAll),
+        catRow("crmExtra", extraB.count, extraB.sum, crmExtraNote, extraB.deals),
+        catRow("В реестре без сделки CRM", unCount, unSum, `свои: ${fmt(unOwn.contracts)} · ${tenge(unOwn.amount)}; партнёрские: ${fmt(unPartner.contracts)} · ${tenge(unPartner.amount)}`, [], "дог.")
+      ];
+      const balanceHtml = bridge.balanced
+        ? `<p class="note-src" style="margin-top:12px;">Разложение CRM по сделкам: ${fmt(ownC.count)} своих + ${fmt(partnerC.count)} партнёрских + ${fmt(extraB.count)} crmExtra + ${fmt(awaiting.count)} ждут ОП + ${fmt(closed.count)} закрыты + ${fmt(dupB.count)} дубли = ${fmt(cls.count)} из ${fmt(crmT.count)} сделок; сумма ${tenge(cls.sum)} = ${tenge(crmT.amount)}.</p>`
+        : `<div class="mismatches-box" style="margin-top:12px;">
+            <div class="box-title">Итог CRM не сходится с разложенными сделками</div>
+            <div class="box-desc">В итоге CRM (rollup): ${fmt(crmT.count)} сделок на ${tenge(crmT.amount)}. Разложено по категориям: ${fmt(cls.count)} сделок на ${tenge(cls.sum)}. Неизвестно (не разложено по итогу CRM): ${fmt(unk.count)} сделок на ${tenge(unk.sum)}. Показаны только фактически посчитанные категории; остаток не распределён.</div>
+          </div>`;
+      let portalNote = "";
+      if (!VIEWER) {
+        if (bridge.portal?.missing) {
+          const p = bridge.portal.missing;
+          portalNote = `<p class="note-src" style="margin-top:8px; overflow-wrap:anywhere;">Портал (текущий и прошлый месяц): не в реестре ${fmt(p.count)} · ${tenge(p.sum)} с НДС — F3: ${fmt(p.f3?.count || 0)} · ${mln2(p.f3?.sum || 0)} млн${NB}₸ / другие поставщики: ${fmt(p.other?.count || 0)} · ${mln2(p.other?.sum || 0)} млн${NB}₸${bridge.portal.error ? ` · ошибка сверки: ${esc(bridge.portal.error)}` : ""}.</p>`;
+        } else {
+          portalNote = `<p class="note-src" style="margin-top:8px;">Портал: данных сверки в payload нет — разбивка по поставщикам неизвестна.</p>`;
+        }
+      }
+      const copyLines = [
+        `CRM: ${fmt(crmT.count)} · ${tenge(crmT.amount)} → реестр: ${fmt(regTotal.contracts)} · ${tenge(regTotal.amount)} (${fmt(regTotal.ownContracts)} своих + ${fmt(regTotal.partnerContracts)} партнёрских · ${tenge(regTotal.partnerAmount)})`,
+        `В реестре (свои): ${fmt(ownC.count)} · ${tenge(ownC.amount)}`,
+        `В реестре (партнёрские): ${fmt(partnerC.count)} · ${tenge(partnerC.amount)}`,
+        `Ждут ОП: ${fmt(awaiting.count)} · ${tenge(awaiting.sum)}`,
+        ...awaiting.deals.map((d) => `Ждёт ОП · ${d.date || "дата неизвестна"} · ${d.manager} · ${d.title} · ${tenge(d.amount)} · ${dealUrl(d)}`),
+        `Закрыты >2 раб. дней: ${fmt(closed.count)} · ${tenge(closed.sum)}`,
+        ...closed.deals.map((d) => `${d.date || "дата неизвестна"} · ${d.manager} · ${d.title} · ${tenge(d.amount)} · ${dealUrl(d)}`),
+        `Возможные дубли: ${fmt(dupDealsAll.length)} · ${tenge(dupB.sum)}`,
+        ...dupDealsAll.map((d) => `Возможен дубль · ${d.manager} · ${d.title} · в реестре у ${d.registerManager} · ${dealUrl(d)}${d.amount ? ` · ${tenge(d.amount)}` : ""}`),
+        `crmExtra: ${fmt(extraB.count)} · ${tenge(extraB.sum)}`,
+        ...extraB.deals.map((d) => `crmExtra · ${d.date || "дата неизвестна"} · ${d.manager} · ${d.title} · ${tenge(d.amount)} · ${dealUrl(d)}`),
+        `В реестре без сделки CRM: ${fmt(unCount)} · ${tenge(unSum)}`
+      ];
+      reconciliationHtml = `<div id="r-reconciliation"><h3>Сверка «Реестр ↔ CRM ↔ портал» по сделкам</h3>
+        <p class="lead" style="margin:0 0 12px;">CRM: <b>${fmt(crmT.count)}</b> · ${mln(crmT.amount)} млн ₸ → реестр: <b>${fmt(regTotal.contracts)}</b> · ${mln(regTotal.amount)} млн ₸ <span class="dim">(${fmt(regTotal.ownContracts)} своих + ${fmt(regTotal.partnerContracts)} партнёрских · ${mln(regTotal.partnerAmount)} млн ₸)</span></p>
+        <div class="reconciliation mismatches-list">${catRows.join("")}</div>
+        ${balanceHtml}
+        ${portalNote}
+        ${copyButton("Сверка Реестр ↔ CRM", copyLines)}
+      </div>`;
+    } else {
+      const dealLink = (d) => `<a href="${esc(dealUrl(d))}" target="_blank" rel="noopener">${esc(d.title)}</a>`;
+      const rows = [
+        ...closedDeals.map(d => `<div class="mismatch-row"><div class="info">${dealLink(d)} · ${esc(d.manager)}</div><div class="meta">${esc(fmt(d.amount) + NB + "₸")} · ${esc(ddmm(d.date))}</div></div>`),
+        ...duplicates.map(d => `<div class="mismatch-row"><div class="info">${dealLink(d)} · ${esc(d.manager)}</div><div class="meta">Возможен дубль · в реестре у ${esc(d.registerManager)}</div></div>`)
+      ];
+      reconciliationHtml = `<div id="r-reconciliation"><h3>В CRM «Выигран», в реестре нет</h3><div class="reconciliation mismatches-list">${rows.length ? rows.join("") : "расхождений нет"}</div>
+        ${recCount ? copyButton("В CRM «Выигран», в ОП нет", [
+          ...closedDeals.map(d => `${d.date} · ${d.manager} · ${d.title} · ${tenge(d.amount)} · ${dealUrl(d)}`),
+          ...duplicates.map(d => `Возможен дубль · ${d.manager} · ${d.title} · в реестре у ${d.registerManager} · ${dealUrl(d)}`)
+        ]) : ""}</div>`;
+    }
   }
 
   // Нет в CRM
@@ -428,7 +554,7 @@
       <div style="display:flex; flex-wrap:wrap; gap:10px; margin-bottom:16px;">
         ${Object.entries(pm.monthlyCounts || {}).map(([ym, cnt]) => `
           <div class="pill" style="padding:6px 12px; font-size:12px; border-radius:2px;">
-            <b>${esc(formatMonthLabel(ym))}</b>: на портале <b>${cnt.total}</b> · сопоставлено <b>${cnt.matched ?? (cnt.total - (cnt.missing ?? 0))}</b>${cnt.matchedByCustomerSum ? ` (1-к-1: ${cnt.matched1to1 ?? ((cnt.matched ?? cnt.total) - cnt.matchedByCustomerSum)}, по сумме заказчика: ${cnt.matchedByCustomerSum})` : ""} · нет в реестре <b>${cnt.missing ?? (cnt.total - (cnt.matched ?? cnt.total))}</b>
+            <b>${esc(formatMonthLabel(ym))}</b>: на портале <b>${cnt.total}</b>${cnt.f3 !== undefined ? ` (F3: ${cnt.f3}${cnt.partner ? ` · партнёрские: ${cnt.partner}` : ""})` : ""} · сопоставлено <b>${cnt.matched ?? (cnt.total - (cnt.missing ?? 0))}</b>${cnt.matchedByCustomerSum ? ` (1-к-1: ${cnt.matched1to1 ?? ((cnt.matched ?? cnt.total) - cnt.matchedByCustomerSum)}, по сумме заказчика: ${cnt.matchedByCustomerSum})` : ""} · нет в реестре <b>${cnt.missing ?? (cnt.total - (cnt.matched ?? cnt.total))}</b>
           </div>
         `).join("")}
       </div>`;
@@ -440,6 +566,7 @@
       s += `<p class="lead"><span class="flag-ok">✓ Все договоры портала за ${esc(formatMonthLabel(pm.currentMonth))} и ${esc(formatMonthLabel(pm.previousMonth))} найдены в реестре.</span></p>`;
     } else if (missingContracts.length) {
       s += `<p class="lead">На портале zakup.gov.kz найдено <b>${missingContracts.length}</b> договоров текущего и прошлого месяцев, не сопоставленных с реестром, на общую сумму <b>${money(missPortalSum)}</b> (с НДС). Сопоставление 1-в-1 и по сумме заказчика (окно 14 дней, допуск до 3%).</p>
+      ${portalSupplierHtml(missingContracts)}
       ${copyButton("На портале есть, в ОП нет", missingContracts.map(c =>
         [c.signDate, c.supplier, c.customer, tenge(c.amountWithVat) + " с НДС", c.contractNumber, egzUrl(c)].filter(Boolean).join(" · ")))}
       <div id="portal-miss-list" class="portal-miss rows ${missingContracts.length > 10 ? 'collapsed' : ''}">
