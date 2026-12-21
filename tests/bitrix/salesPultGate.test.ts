@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { parseGateConfig, variantOf } from "../../src/bitrix/salesPult/gate/config.js";
 import { verifyAccessJwt, clearJwksCache } from "../../src/bitrix/salesPult/gate/accessJwt.js";
-import { handleGateRequest } from "../../src/bitrix/salesPult/gate/handler.js";
+import { ACCOUNT_MARKER, handleGateRequest, injectAccountBarStream } from "../../src/bitrix/salesPult/gate/handler.js";
 
 // Все почты, команды и ключи этого файла выдуманные.
 const TEAM = "example-team";
@@ -298,6 +298,42 @@ describe("роли пульта: выдача страниц", () => {
 
     const tvJson = await asUser("tv@example.test", "/suppliers.json");
     expect(tvJson.status).toBe(403);
+  });
+
+  it("потоковая подстановка account-bar работает при разрыве маркера на границе чанков и на 10 МБ HTML", async () => {
+    const encoder = new TextEncoder();
+    const toChunkedStream = (text: string, chunkSize: number) => {
+      const bytes = encoder.encode(text);
+      return new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (let i = 0; i < bytes.length; i += chunkSize) {
+            controller.enqueue(bytes.subarray(i, Math.min(i + chunkSize, bytes.length)));
+          }
+          controller.close();
+        }
+      });
+    };
+
+    const bar = '<div class="account-bar">Вы вошли как <b>boss@example.test</b></div>';
+    // 1. Разрыв маркера по 1 байту и по 7 байт + повтор маркера заменяется только один раз
+    const sample = `<header>Пульт</header>${ACCOUNT_MARKER}<main>Текст и ${ACCOUNT_MARKER}</main>`;
+    for (const size of [1, 7, 18, 64]) {
+      const out = await new Response(injectAccountBarStream(toChunkedStream(sample, size), bar)).text();
+      expect(out, `chunkSize=${size}`).toBe(`<header>Пульт</header>${bar}<main>Текст и ${ACCOUNT_MARKER}</main>`);
+    }
+
+    // 2. Без маркера текст не искажается
+    const plain = "Привет, мир без маркера!";
+    expect(await new Response(injectAccountBarStream(toChunkedStream(plain, 5), bar)).text()).toBe(plain);
+
+    // 3. Большой HTML (~10 МБ с кириллицей) проходит потоково без искажений
+    const prefix = `<style>${"a".repeat(100_000)}</style>${ACCOUNT_MARKER}`;
+    const tailPayload = `<script>const PAYLOAD="${"Я".repeat(5_000_000)}";</script>`;
+    const bigStream = toChunkedStream(prefix + tailPayload, 65_536);
+    const bigOut = await new Response(injectAccountBarStream(bigStream, bar)).text();
+    expect(bigOut.startsWith(`<style>${"a".repeat(100_000)}</style>${bar}`)).toBe(true);
+    expect(bigOut.endsWith(tailPayload)).toBe(true);
+    expect(bigOut.length).toBe(prefix.length - ACCOUNT_MARKER.length + bar.length + tailPayload.length);
   });
 });
 

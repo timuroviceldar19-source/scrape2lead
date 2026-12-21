@@ -70,6 +70,89 @@ const LOGOUT = '<a href="/cdn-cgi/access/logout">Войти под другой 
 
 /** Маркер в HTML-шаблонах страниц пульта: промежуточный код подставляет сюда почту и кнопку «Выйти». */
 export const ACCOUNT_MARKER = "<!--__ACCOUNT__-->";
+const TEXT_ENCODER = new TextEncoder();
+const ACCOUNT_MARKER_BYTES = TEXT_ENCODER.encode(ACCOUNT_MARKER);
+
+function findBytes(haystack: Uint8Array, needle: Uint8Array): number {
+  const nLen = needle.length;
+  if (nLen === 0 || haystack.length < nLen) return -1;
+  const first = needle[0];
+  const last = haystack.length - nLen;
+  let pos = 0;
+  while (pos <= last) {
+    const idx = haystack.indexOf(first, pos);
+    if (idx === -1 || idx > last) return -1;
+    let match = true;
+    for (let j = 1; j < nLen; j++) {
+      if (haystack[idx + j] !== needle[j]) {
+        match = false;
+        break;
+      }
+    }
+    if (match) return idx;
+    pos = idx + 1;
+  }
+  return -1;
+}
+
+function concatBytes(a: Uint8Array, b: Uint8Array): Uint8Array {
+  if (a.length === 0) return b;
+  if (b.length === 0) return a;
+  const out = new Uint8Array(a.length + b.length);
+  out.set(a, 0);
+  out.set(b, a.length);
+  return out;
+}
+
+/**
+ * Потоковая подстановка панели аккаунта в HTML без декодирования всей страницы в строку.
+ * После замены маркера (он лежит в первых ~150 КБ) оставшиеся мегабайты PAYLOAD проходят
+ * через поток напрямую без копирования, укладываясь в лимит CPU Cloudflare Workers (10 мс).
+ */
+export function injectAccountBarStream(
+  body: ReadableStream<Uint8Array>,
+  accountBarHtml: string
+): ReadableStream<Uint8Array> {
+  const replacement = TEXT_ENCODER.encode(accountBarHtml);
+  const keepTail = ACCOUNT_MARKER_BYTES.length - 1;
+  let replaced = false;
+  let tail: Uint8Array = new Uint8Array(0);
+
+  return body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        if (replaced) {
+          controller.enqueue(chunk);
+          return;
+        }
+        const combined = concatBytes(tail, chunk);
+        const idx = findBytes(combined, ACCOUNT_MARKER_BYTES);
+        if (idx !== -1) {
+          if (idx > 0) controller.enqueue(combined.subarray(0, idx));
+          controller.enqueue(replacement);
+          const after = combined.subarray(idx + ACCOUNT_MARKER_BYTES.length);
+          if (after.length > 0) controller.enqueue(after);
+          tail = new Uint8Array(0);
+          replaced = true;
+          return;
+        }
+        if (combined.length > keepTail) {
+          const safeEnd = combined.length - keepTail;
+          controller.enqueue(combined.subarray(0, safeEnd));
+          tail = combined.slice(safeEnd);
+        } else {
+          tail = combined.slice();
+        }
+      },
+      flush(controller) {
+        if (tail.length > 0) {
+          controller.enqueue(tail);
+          tail = new Uint8Array(0);
+        }
+      }
+    })
+  );
+}
 
 function roleLabel(role: PultRole): string {
   if (role.kind === "all") return "полный доступ";
@@ -192,12 +275,8 @@ export async function handleGateRequest(request: Request, deps: GateDeps): Promi
   if (request.method === "HEAD") {
     return new Response(null, { status: 200, headers });
   }
-  if (email && role) {
-    const html = await asset.text();
-    const body = html.includes(ACCOUNT_MARKER)
-      ? html.replace(ACCOUNT_MARKER, () => renderAccountBar(email!, role!))
-      : html;
-    return new Response(body, { status: 200, headers });
+  if (email && role && asset.body) {
+    return new Response(injectAccountBarStream(asset.body, renderAccountBar(email, role)), { status: 200, headers });
   }
   return new Response(asset.body, { status: 200, headers });
 }
