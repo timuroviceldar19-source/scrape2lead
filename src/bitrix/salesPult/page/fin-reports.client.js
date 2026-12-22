@@ -447,18 +447,108 @@
       .filter((x) => !x.rep.isConsolidated);
   }
 
+  function compactCompanyKey(s) {
+    return norm(s)
+      .replace(/\b(?:тоо|ип|ао|ооо)\b/g, " ")
+      .replace(/[«»"'()]/g, " ")
+      .replace(/т(?=9)/g, "t")
+      .replace(/[^a-zа-я0-9]+/g, "");
+  }
+
   function findCompanyForLabel(label, companies) {
     const key = norm(label);
-    if (!key) return null;
-    return companies.find(({ rep, idx, name }) => {
-      const variants = [rep.organization, rep.sheetName, rep.id, name].map(norm).filter(Boolean);
-      return variants.some((v) => v === key || v.includes(key) || key.includes(v));
+    const ckey = compactCompanyKey(label);
+    if (!key && !ckey) return null;
+    return companies.find(({ rep, name }) => {
+      const raw = [rep.organization, rep.sheetName, rep.id, name].filter(Boolean);
+      const variants = raw.map(norm).filter(Boolean);
+      if (key && variants.some((v) => v === key || v.includes(key) || key.includes(v))) return true;
+      const cvariants = raw.map(compactCompanyKey).filter(Boolean);
+      return Boolean(ckey && cvariants.some((v) => v === ckey || v.includes(ckey) || ckey.includes(v)));
     }) || null;
   }
 
-  // Сверка консолидации с компаниями по уже имеющимся числам (без пересчёта и без выдумывания статей ВГО).
+  // Порог сверки 5 ₸: убирает ложные расхождения ±1 ₸ от округления долей тенге по 7 компаниям.
+  const CONS_EPS = 5;
+
+  const VGO_CODE_LABELS = {
+    "010": "выручка 010",
+    "011": "себестоимость 011",
+    "013": "расходы по реализации 013",
+    "014": "адм. расходы 014",
+    "024": "прочие доходы 024",
+    "025": "прочие расходы 025"
+  };
+
+  function vgoElimYear(R, code, yi) {
+    const el = R.eliminations;
+    if (!el) return 0;
+    const get = (c) => (el.byCode && el.byCode[c] && el.byCode[c].years ? el.byCode[c].years[yi] || 0 : 0);
+    if (code === "010" || code === "011" || code === "013" || code === "014" || code === "024" || code === "025") return -get(code);
+    if (code === "012") return -(get("010") - get("011"));
+    if (code === "020") return -(get("010") - get("011") - get("013") - get("014"));
+    if (code === "100" || code === "200" || code === "300" || code === "500") {
+      if (el.profitImpact && el.profitImpact.years && el.profitImpact.years[yi] != null && Math.abs(el.profitImpact.years[yi]) >= 0.5) {
+        return el.profitImpact.years[yi];
+      }
+      return -(get("010") + get("024") - get("011") - get("013") - get("014") - get("025"));
+    }
+    return 0;
+  }
+
+  function vgoElimCompanyMonth(R, code, companyLabel, ym) {
+    const el = R.eliminations;
+    if (!el || !el.byCode) return 0;
+    const lk = compactCompanyKey(companyLabel);
+    if (!lk) return 0;
+    const get = (c) => {
+      const entry = el.byCode[c];
+      if (!entry || !entry.byCompany) return 0;
+      let sum = 0;
+      for (const co of entry.byCompany) {
+        const ck = compactCompanyKey(co.label);
+        if (ck && (ck === lk || ck.includes(lk) || lk.includes(ck))) {
+          sum += (co.months && co.months[ym]) || 0;
+        }
+      }
+      return sum;
+    };
+    if (code === "010" || code === "011" || code === "013" || code === "014" || code === "024" || code === "025") return -get(code);
+    if (code === "012") return -(get("010") - get("011"));
+    if (code === "020") return -(get("010") - get("011") - get("013") - get("014"));
+    if (code === "100" || code === "200" || code === "300" || code === "500") {
+      return -(get("010") + get("024") - get("011") - get("013") - get("014") - get("025"));
+    }
+    return 0;
+  }
+
+  // Сверка консолидации с ОПиУ компаний: учитывает таблицу ВГО файла (если есть), выравнивает месяцы и игнорирует ±1 ₸ округления.
   function buildConsolidationIssues(R, companies) {
+    const extraPeriods = [];
+    const extraMonthsByCoYear = new Map();
+    for (let yi = 0; yi < (R.years || []).length; yi++) {
+      const yr = R.years[yi];
+      const consMonths = new Set(yr.months || []);
+      if (!consMonths.size) continue;
+      for (const co of companies) {
+        const ci = (co.rep.years || []).findIndex((cy) => String(cy.year) === String(yr.year));
+        if (ci < 0) continue;
+        const cy = co.rep.years[ci];
+        const extra = (cy.months || []).filter((ym) => !consMonths.has(ym));
+        if (!extra.length) continue;
+        extraMonthsByCoYear.set(`${yr.year}|${co.id}`, extra);
+        const revRow = findRow(co.rep, "010");
+        const profRow = findRow(co.rep, "200") || findRow(co.rep, "100");
+        const rev = extra.reduce((s, ym) => s + ((revRow && revRow.months && revRow.months[ym]) || 0), 0);
+        const profit = extra.reduce((s, ym) => s + ((profRow && profRow.months && profRow.months[ym]) || 0), 0);
+        if (Math.abs(rev) >= CONS_EPS || Math.abs(profit) >= CONS_EPS) {
+          extraPeriods.push({ year: yr.year, company: co.name, months: extra, rev, profit });
+        }
+      }
+    }
+
     const yearIssues = [];
+    const vgoUsedYears = new Set();
     const seenCodes = new Set();
     for (const row of R.rows) {
       if (!/^\d{3}$/.test(row.code || "") || seenCodes.has(row.code)) continue;
@@ -469,21 +559,38 @@
         if (consVal == null) continue;
         let sum = 0;
         let matched = false;
-        for (const { rep } of companies) {
-          const crow = findRow(rep, row.code);
+        for (const co of companies) {
+          const crow = findRow(co.rep, row.code);
           if (!crow) continue;
-          const ci = (rep.years || []).findIndex((cy) => String(cy.year) === String(yr.year));
+          const ci = (co.rep.years || []).findIndex((cy) => String(cy.year) === String(yr.year));
           if (ci < 0 || crow.years?.[ci] == null) continue;
-          sum += crow.years[ci];
+          let val = crow.years[ci];
+          const extra = extraMonthsByCoYear.get(`${yr.year}|${co.id}`);
+          if (extra && extra.length && crow.months) {
+            const extraSum = extra.reduce((s, ym) => s + (crow.months[ym] || 0), 0);
+            val -= extraSum;
+          }
+          sum += val;
           matched = true;
         }
-        if (matched && Math.abs(consVal - sum) >= 0.5) {
-          yearIssues.push({ code: row.code, year: yr, cons: consVal, sum, diff: consVal - sum });
+        if (!matched) continue;
+        const rawDiff = consVal - sum;
+        if (Math.abs(rawDiff) < CONS_EPS) continue;
+        const vgoAdj = vgoElimYear(R, row.code, yi);
+        const vgoApplies = Math.abs(vgoAdj) >= CONS_EPS && Math.abs(rawDiff - vgoAdj) < Math.abs(rawDiff);
+        if (vgoApplies) {
+          vgoUsedYears.add(yi);
+          const residual = rawDiff - vgoAdj;
+          if (Math.abs(residual) < CONS_EPS) continue;
+          yearIssues.push({ code: row.code, year: yr, cons: consVal, sum, diff: rawDiff, vgo: vgoAdj, residual });
+        } else {
+          yearIssues.push({ code: row.code, year: yr, cons: consVal, sum, diff: rawDiff, vgo: 0, residual: rawDiff });
         }
       }
     }
 
     const monthIssues = [];
+    let vgoUsedInMonths = false;
     const seenMonth = new Set();
     for (const row of R.rows) {
       if (!/^\d{3}$/.test(row.code || "") || !row.breakdownKey) continue;
@@ -500,20 +607,62 @@
           if (seenMonth.has(key)) continue;
           const iv = item.months[ym] || 0;
           const cv = crow.months[ym] || 0;
-          if (Math.abs(iv - cv) < 0.5) continue;
-          seenMonth.add(key);
-          monthIssues.push({
-            code: row.code,
-            companyLabel: item.label,
-            companyId: co.id,
-            ym,
-            cons: iv,
-            companyVal: cv
-          });
+          const rawDiff = iv - cv;
+          if (Math.abs(rawDiff) < CONS_EPS) continue;
+          const vgoAdj = vgoElimCompanyMonth(R, row.code, item.label, ym);
+          const vgoApplies = Math.abs(vgoAdj) >= CONS_EPS && Math.abs(rawDiff - vgoAdj) < Math.abs(rawDiff);
+          if (vgoApplies) {
+            vgoUsedInMonths = true;
+            const residual = rawDiff - vgoAdj;
+            if (Math.abs(residual) < CONS_EPS) continue;
+            seenMonth.add(key);
+            monthIssues.push({
+              code: row.code,
+              companyLabel: item.label,
+              companyId: co.id,
+              ym,
+              cons: iv,
+              companyVal: cv,
+              vgo: vgoAdj,
+              residual
+            });
+          } else {
+            seenMonth.add(key);
+            monthIssues.push({
+              code: row.code,
+              companyLabel: item.label,
+              companyId: co.id,
+              ym,
+              cons: iv,
+              companyVal: cv,
+              vgo: 0,
+              residual: rawDiff
+            });
+          }
         }
       }
     }
-    return { yearIssues, monthIssues };
+    return { yearIssues, monthIssues, extraPeriods, vgoUsedYears, vgoUsedInMonths };
+  }
+
+  function renderVgoSummary(R, usedYearIndices) {
+    const el = R.eliminations;
+    if (!el || !usedYearIndices.size) return "";
+    const blocks = [];
+    for (const yi of [...usedYearIndices].sort((a, b) => a - b)) {
+      const yr = R.years[yi];
+      const parts = [];
+      for (const code of ["010", "011", "013", "014", "024", "025"]) {
+        const v = el.byCode && el.byCode[code] && el.byCode[code].years ? el.byCode[code].years[yi] || 0 : 0;
+        if (Math.abs(v) >= CONS_EPS) parts.push(`${VGO_CODE_LABELS[code]} — ${amt(v)}`);
+      }
+      const impact = el.profitImpact && el.profitImpact.years ? el.profitImpact.years[yi] || 0 : 0;
+      if (Math.abs(impact) >= CONS_EPS) parts.push(`влияние на прибыль 100 — ${amt(impact)}`);
+      if (parts.length) {
+        blocks.push(`за ${esc(safePeriodLabel(yr))}: ${parts.join(", ")}`);
+      }
+    }
+    return blocks.length ? `<p>Исключения ВГО из нижней таблицы файла (${blocks.join("; ")}).</p>` : "";
   }
 
   function renderConsolidationNote(entry) {
@@ -526,17 +675,52 @@
       </section>`;
     }
     const issues = buildConsolidationIssues(R, companies);
-    const yearTxt = issues.yearIssues.map((x) =>
-      `строка ${esc(x.code)} (${esc(safePeriodLabel(x.year))}): в консолидации ${amt(x.cons)}, сумма ОПиУ компаний ${amt(x.sum)} (расхождение ${amt(x.diff)})`
-    ).join("; ");
-    const monthExamples = issues.monthIssues.slice(0, 3).map((x) =>
-      `${esc(x.companyLabel)}, строка ${esc(x.code)}, ${esc(shortMonthLabel(x.ym))}: в консолидации ${amt(x.cons)}, в ОПиУ компании ${amt(x.companyVal)}`
-    ).join("; ");
+    const vgoApplied = issues.vgoUsedYears.size > 0 || issues.vgoUsedInMonths;
+    const vgoHtml = renderVgoSummary(R, issues.vgoUsedYears);
+
+    if (!issues.yearIssues.length && !issues.monthIssues.length && !issues.extraPeriods.length) {
+      if (!vgoApplied) return "";
+      return `<p class="fr-note" id="fr-consolidation-ok">Консолидация «${esc(entry.name)}» сходится с суммой ОПиУ компаний (${esc(companies.map((c) => c.name).join(", "))}) с учётом исключений ВГО из файла.</p>`;
+    }
+
+    const extraHtml = issues.extraPeriods.length
+      ? `<p>Месяцы в ОПиУ компаний, не вошедшие в консолидацию: ${issues.extraPeriods.map((x) => {
+          const mTxt = x.months.map(shortMonthLabel).join(", ");
+          const figs = [];
+          if (Math.abs(x.rev) >= CONS_EPS) figs.push(`выручка ${amt(x.rev)}`);
+          if (Math.abs(x.profit) >= CONS_EPS) figs.push(`прибыль ${amt(x.profit)}`);
+          return `${esc(x.company)} (${esc(mTxt)}${figs.length ? `: ${figs.join(", ")}` : ""})`;
+        }).join("; ")}.</p>`
+      : "";
+
+    const yearTxt = issues.yearIssues.map((x) => {
+      if (x.vgo) {
+        return `строка ${esc(x.code)} (${esc(safePeriodLabel(x.year))}): в консолидации ${amt(x.cons)}, сумма ОПиУ компаний за период ${amt(x.sum)}, ВГО ${amt(x.vgo)} (остаток сверх ВГО ${amt(x.residual)})`;
+      }
+      return `строка ${esc(x.code)} (${esc(safePeriodLabel(x.year))}): в консолидации ${amt(x.cons)}, сумма ОПиУ компаний ${amt(x.sum)} (расхождение ${amt(x.diff)})`;
+    }).join("; ");
+
+    const monthExamples = issues.monthIssues.slice(0, 3).map((x) => {
+      if (x.vgo) {
+        return `${esc(x.companyLabel)}, строка ${esc(x.code)}, ${esc(shortMonthLabel(x.ym))}: в консолидации ${amt(x.cons)}, в ОПиУ компании ${amt(x.companyVal)}, ВГО ${amt(x.vgo)} (остаток ${amt(x.residual)})`;
+      }
+      return `${esc(x.companyLabel)}, строка ${esc(x.code)}, ${esc(shortMonthLabel(x.ym))}: в консолидации ${amt(x.cons)}, в ОПиУ компании ${amt(x.companyVal)}`;
+    }).join("; ");
     const monthCount = issues.monthIssues.length;
+
+    const leadDesc = yearTxt
+      ? `${vgoApplied ? "Остаточные расхождения сверх ВГО и периода" : `Консолидированные строки «${esc(entry.name)}» не равны сумме ОПиУ компаний (${esc(companies.map((c) => c.name).join(", "))})`}: ${yearTxt}.`
+      : `Консолидированные строки «${esc(entry.name)}» отличаются от ОПиУ компаний (${esc(companies.map((c) => c.name).join(", "))}).`;
+    const subTxt = vgoApplied
+      ? "Суммы ВГО учтены из нижней таблицы файла; выше показаны только остаточные расхождения сверх ВГО и расхождения периодов. Строки не суммируются и не пересчитываются."
+      : "Причины расхождений в файле не расшифрованы; строки не суммируются и не пересчитываются.";
+
     return `<section class="fr-disclosure" id="fr-consolidation-note" role="note" aria-label="Сверка консолидации с компаниями">
-      <p><b>Консолидация ≠ сумме компаний — требуется сверка.</b> Консолидированные строки «${esc(entry.name)}» не равны сумме ОПиУ компаний (${esc(companies.map((c) => c.name).join(", "))})${yearTxt ? `: ${yearTxt}` : ""}.</p>
-      ${monthExamples ? `<p>Расхождения по компаниям и месяцам (всего ${plural(monthCount, ["расхождение", "расхождения", "расхождений"])}): ${monthExamples}${monthCount > 3 ? `; и ещё ${plural(monthCount - 3, ["расхождение", "расхождения", "расхождений"])}` : ""}.</p>` : ""}
-      <p class="fr-disclosure-sub">Причины расхождений в файле не расшифрованы; строки не суммируются и не пересчитываются.</p>
+      <p><b>Консолидация ≠ сумме компаний — требуется сверка.</b> ${leadDesc}</p>
+      ${vgoHtml}
+      ${extraHtml}
+      ${monthExamples ? `<p>${vgoApplied ? "Остаточные расхождения по компаниям и месяцам" : "Расхождения по компаниям и месяцам"} (всего ${plural(monthCount, ["расхождение", "расхождения", "расхождений"])}): ${monthExamples}${monthCount > 3 ? `; и ещё ${plural(monthCount - 3, ["расхождение", "расхождения", "расхождений"])}` : ""}.</p>` : ""}
+      <p class="fr-disclosure-sub">${subTxt}</p>
     </section>`;
   }
 

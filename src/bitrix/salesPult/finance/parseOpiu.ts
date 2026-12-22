@@ -19,6 +19,8 @@ import { labelKey } from "./parseReport.js";
 import type {
   OpiuBreakdownItem,
   OpiuBreakdownSection,
+  OpiuEliminationByCode,
+  OpiuEliminations,
   OpiuReport,
   OpiuRow,
   OpiuYearColumn
@@ -455,6 +457,124 @@ function sheetIdFromName(sheetName: string): string {
   return suffix.toLowerCase().replace(/[^a-zа-яё0-9]+/gi, "-").replace(/^-+|-+$/g, "") || "company";
 }
 
+/**
+ * Разбирает нижнюю служебную таблицу ВГО на листе «ОПиУ конс.» (после основной таблицы ОПиУ).
+ * Строки этой таблицы НЕ попадают в `rows`/`breakdowns`, а сохраняются отдельно в `eliminations`
+ * исключительно для честной сверки консолидации с ОПиУ отдельных компаний.
+ */
+function parseVgoEliminations(
+  opiuSheet: ExcelJS.Worksheet,
+  startRow: number,
+  labelCol: number,
+  codeCol: number,
+  yearCols: YearColMeta[],
+  monthCols: MonthColMeta[]
+): OpiuEliminations | undefined {
+  let tableStart = -1;
+  let title: string | undefined;
+  for (let r = Math.max(1, startRow); r <= opiuSheet.rowCount; r++) {
+    const lbl = cellText(opiuSheet.getRow(r).getCell(labelCol).value);
+    if (!lbl) continue;
+    if (labelKey(lbl).startsWith("внутригруппов")) {
+      tableStart = r;
+      title = lbl;
+      break;
+    }
+  }
+  if (tableStart < 0) return undefined;
+
+  const readSeries = (row: ExcelJS.Row): { years: number[]; months: Record<string, number>; hasNonZero: boolean } => {
+    const months: Record<string, number> = {};
+    const monthSumByYear = new Map<string, number>();
+    for (const mc of monthCols) {
+      const n = cellNumber(row.getCell(mc.col).value);
+      if (n === null || Math.abs(n) < 0.5) continue;
+      const rVal = roundMoney(n);
+      if (rVal !== 0) {
+        months[mc.ym] = rVal;
+        monthSumByYear.set(mc.year, (monthSumByYear.get(mc.year) ?? 0) + n);
+      }
+    }
+    const years = yearCols.map((yc) => {
+      const cell = row.getCell(yc.col);
+      const n = isDateCell(cell) ? null : cellNumber(cell.value);
+      if (n !== null && Math.abs(n) >= 0.5) return roundMoney(n);
+      const fromMonths = monthSumByYear.get(yc.year);
+      return fromMonths !== undefined && Math.abs(fromMonths) >= 0.5 ? roundMoney(fromMonths) : 0;
+    });
+    const hasNonZero = years.some((v) => v !== 0) || Object.keys(months).length > 0;
+    return { years, months, hasNonZero };
+  };
+
+  const byCode: Record<string, OpiuEliminationByCode> = {};
+  let profitImpact: { years: number[]; months: Record<string, number> } | undefined;
+  let currentCode: string | null = null;
+  let pendingCompanies: Array<{ label: string; years: number[]; months: Record<string, number> }> = [];
+
+  for (let r = tableStart + 1; r <= opiuSheet.rowCount; r++) {
+    const row = opiuSheet.getRow(r);
+    if (row.hidden) continue;
+    const label = cellText(row.getCell(labelCol).value);
+    const code = codeCol > 0 ? cellText(row.getCell(codeCol).value) : "";
+    if (!label && !code) continue;
+
+    const lk = labelKey(label);
+    if (lk === "руководитель" || lk.startsWith("главный бухгалтер")) break;
+    if (lk.includes("наименование показател") || lk.startsWith("критерий контрагента")) continue;
+
+    // Раздел вида «1. Исключено из выручки (010) — ...» или «7. Влияние на показатели»
+    if (/^\d+\.\s/.test(label)) {
+      const m = label.match(/\((\d{3})\)/);
+      currentCode = m ? m[1] : null;
+      pendingCompanies = [];
+      continue;
+    }
+
+    // Итоговая строка влияния на прибыль до налогообложения (код 100)
+    if (code === "100" || lk.startsWith("изменение прибыли")) {
+      const s = readSeries(row);
+      if (s.hasNonZero) profitImpact = { years: s.years, months: s.months };
+      currentCode = null;
+      pendingCompanies = [];
+      continue;
+    }
+
+    // Итоговая строка раздела «Итого исключено» с 3-значным кодом статьи
+    if (lk.startsWith("итого исключено")) {
+      const targetCode = /^\d{3}$/.test(code) ? code : currentCode;
+      if (targetCode) {
+        const s = readSeries(row);
+        if (s.hasNonZero || pendingCompanies.length > 0) {
+          byCode[targetCode] = {
+            code: targetCode,
+            years: s.years,
+            months: s.months,
+            ...(pendingCompanies.length > 0 ? { byCompany: pendingCompanies } : {})
+          };
+        }
+      }
+      currentCode = null;
+      pendingCompanies = [];
+      continue;
+    }
+
+    // Строки компаний внутри текущего раздела исключений ВГО
+    if (currentCode && !code && label) {
+      const s = readSeries(row);
+      if (s.hasNonZero) {
+        pendingCompanies.push({ label, years: s.years, months: s.months });
+      }
+    }
+  }
+
+  if (!Object.keys(byCode).length && !profitImpact) return undefined;
+  return {
+    ...(title ? { title } : {}),
+    byCode,
+    ...(profitImpact ? { profitImpact } : {})
+  };
+}
+
 function parseSingleOpiuSheet(
   opiuSheet: ExcelJS.Worksheet,
   rashSheet: ExcelJS.Worksheet | undefined
@@ -489,6 +609,7 @@ function parseSingleOpiuSheet(
 
   let consecutiveEmpty = 0;
   let lastParentRowIdx = -1;
+  let mainTableEndRow = opiuSheet.rowCount + 1;
 
   for (let r = headerPos.row + 1; r <= opiuSheet.rowCount; r++) {
     const row = opiuSheet.getRow(r);
@@ -509,7 +630,10 @@ function parseSingleOpiuSheet(
         break;
       }
     }
-    if (isSignature) break;
+    if (isSignature) {
+      mainTableEndRow = r;
+      break;
+    }
 
     let label = cellText(row.getCell(labelCol).value);
     let code = codeCol > 0 ? cellText(row.getCell(codeCol).value) : "";
@@ -528,7 +652,10 @@ function parseSingleOpiuSheet(
       if (!hasAnyYearVal && !code) {
         if (!row.hidden) consecutiveEmpty++;
         // Длинная пустая пауза после основной таблицы (например перед нижней служебной таблицей ВГО) — конец ОПиУ.
-        if (rows.length > 0 && consecutiveEmpty >= 5) break;
+        if (rows.length > 0 && consecutiveEmpty >= 5) {
+          mainTableEndRow = r;
+          break;
+        }
       }
       continue;
     }
@@ -538,6 +665,7 @@ function parseSingleOpiuSheet(
 
     // Останавливаемся перед повторной шапкой или служебной таблицей внутригрупповых оборотов внизу листа.
     if (rows.length > 0 && (lk.includes("наименование показател") || lk.startsWith("внутригруппов"))) {
+      mainTableEndRow = r;
       break;
     }
 
@@ -731,6 +859,11 @@ function parseSingleOpiuSheet(
     }
   }
 
+  const eliminations =
+    isConsolidated && mainTableEndRow <= opiuSheet.rowCount
+      ? parseVgoEliminations(opiuSheet, mainTableEndRow, labelCol, codeCol, yearCols, monthCols)
+      : undefined;
+
   return {
     id: sheetIdFromName(opiuSheet.name),
     sheetName: opiuSheet.name.trim(),
@@ -743,6 +876,7 @@ function parseSingleOpiuSheet(
     months: activeMonths,
     rows,
     breakdowns,
+    ...(eliminations ? { eliminations } : {}),
     warnings
   };
 }

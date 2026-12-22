@@ -122,6 +122,46 @@ export function isStockStagnant(hasMoves: boolean, item: FinanceStockItem): bool
   return hasMoves === true && item.startQty > 0 && !((item.outQty ?? 0) > 0) && item.endSum > 0;
 }
 
+/** Неликвидные/списанные склады 1С, которые финансист обычно не включает в ликвидный остаток ТМЦ на листе «Ежед.». */
+export function isNonSaleWarehouse(name: string): boolean {
+  return /(?:^|[^\p{L}])брак(?:$|[^\p{L}])|списанн/iu.test(name);
+}
+
+export interface ExcludedStockWarehouse {
+  company: string;
+  name: string;
+  amount: number;
+}
+
+function normCompanyName(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/ё/g, "е")
+    .replace(/["'«»„“()]/g, " ")
+    .replace(/\b(?:тоо|ип|ао|ооо|кгу|гкп|гу)\b/gu, " ")
+    .replace(/[^a-zа-я0-9]+/gi, "")
+    .trim();
+}
+
+function pickBestExcludedSubset(candidates: ExcludedStockWarehouse[], targetDiff: number): ExcludedStockWarehouse[] {
+  if (!candidates.length || targetDiff <= 1000) return [];
+  const list = candidates.slice(0, 8);
+  let bestMask = 0;
+  let bestErr = Math.abs(targetDiff);
+  const totalMasks = 1 << list.length;
+  for (let mask = 1; mask < totalMasks; mask++) {
+    let s = 0;
+    for (let i = 0; i < list.length; i++) if (mask & (1 << i)) s += list[i].amount;
+    const err = Math.abs(targetDiff - s);
+    if (err + 1 < bestErr) {
+      bestErr = err;
+      bestMask = mask;
+    }
+  }
+  if (!bestMask) return [];
+  return list.filter((_, i) => Boolean(bestMask & (1 << i)));
+}
+
 export function buildFinanceInsights(finance: FinanceView, asOfDate?: string) {
   const { report } = finance;
   const history = [...finance.snapshots].sort((a, b) => a.dataDate.localeCompare(b.dataDate));
@@ -159,6 +199,42 @@ export function buildFinanceInsights(finance: FinanceView, asOfDate?: string) {
   )).sort((a, b) => b.endSum - a.endSum);
   const statementTotal = sheets.reduce((sum, sheet) => sum + sheet.total.end, 0);
   const diff = statementTotal - (report?.cash.inventory ?? 0);
+
+  // Проверяем, объясняется ли разница между ведомостью 1С и ТМЦ в «Ежед.» складами брака/списания.
+  const cashRows = report?.cash.rows ?? [];
+  const excludedWarehouses: ExcludedStockWarehouse[] = [];
+  let matchedAnyCompany = false;
+  for (const sheet of sheets) {
+    const nonSale: ExcludedStockWarehouse[] = sheet.warehouses
+      .filter((w) => isNonSaleWarehouse(w.name) && w.sums.end >= 1)
+      .map((w) => ({ company: sheet.company, name: w.name, amount: w.sums.end }));
+    if (!nonSale.length) continue;
+    const sk = normCompanyName(sheet.company);
+    const cashRow = sk
+      ? cashRows.find((r) => {
+          const rk = normCompanyName(r.company);
+          return Boolean(rk && (rk === sk || rk.includes(sk) || sk.includes(rk)));
+        })
+      : undefined;
+    if (cashRow) {
+      matchedAnyCompany = true;
+      const companyDiff = sheet.total.end - cashRow.inventory;
+      excludedWarehouses.push(...pickBestExcludedSubset(nonSale, companyDiff));
+    }
+  }
+  if (!matchedAnyCompany && diff > 1000) {
+    const allNonSale: ExcludedStockWarehouse[] = sheets.flatMap((sheet) =>
+      sheet.warehouses
+        .filter((w) => isNonSaleWarehouse(w.name) && w.sums.end >= 1)
+        .map((w) => ({ company: sheet.company, name: w.name, amount: w.sums.end }))
+    );
+    excludedWarehouses.push(...pickBestExcludedSubset(allNonSale, diff));
+  }
+  const excludedTotal = excludedWarehouses.reduce((sum, w) => sum + w.amount, 0);
+  const residualDiff = diff - excludedTotal;
+  const explainedByExcluded = sheets.length > 0 && excludedTotal > 0 && Math.abs(diff) > 1000 && Math.abs(residualDiff) <= 1000;
+  const mismatch = sheets.length > 0 && Math.abs(residualDiff) > 1000;
+
   return {
     deltas,
     totalWithTax,
@@ -171,6 +247,17 @@ export function buildFinanceInsights(finance: FinanceView, asOfDate?: string) {
       top10: aged.slice(0, 10),
       byPayment
     },
-    stock: { count: stagnant.length, total: stagnant.reduce((sum, item) => sum + item.endSum, 0), top5: stagnant.slice(0, 5), statementTotal, diff, mismatch: sheets.length > 0 && Math.abs(diff) > 1000 }
+    stock: {
+      count: stagnant.length,
+      total: stagnant.reduce((sum, item) => sum + item.endSum, 0),
+      top5: stagnant.slice(0, 5),
+      statementTotal,
+      diff,
+      excludedTotal,
+      excludedWarehouses,
+      residualDiff,
+      explainedByExcluded,
+      mismatch
+    }
   };
 }
