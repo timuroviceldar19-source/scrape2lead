@@ -167,6 +167,57 @@ describe("exportZakupLotsByNstru", () => {
     expect(cellHref(13)).toBe("https://zakup.gov.kz/announcement/41862539");
     expect(cellHref(14)).toBe("https://zakup.gov.kz/registry/pipp/554741");
   });
+
+  it("uses enstrus[0].name_ru when open-tender lot name_ru is null and trims lot_number", async () => {
+    const mockFetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          count: 1,
+          next: null,
+          previous: null,
+          results: [
+            {
+              id: 62171355,
+              external_id: 44104676,
+              announcement_id: 41355463,
+              announcement_external_id: 18079831,
+              announcement_number: "18079831-1",
+              announcement_name_ru: "Повторная государственная закупка интерактивной панели",
+              lot_number: "84001262-ОК3 ",
+              name_ru: null,
+              enstru_key: "262030.100.000021",
+              enstrus: [{ code: "262030.100.000021", name_ru: "Панель интерактивная" }],
+              organization_name: 'РГП "Казаэронавигация"',
+              quantity: 24,
+              total_price: 23_700_000,
+              purchase_method_name: "Открытый конкурс",
+              status_name: "Опубликован (прием заявок)",
+              system: { id: 1 },
+              customers: [{ id: 5716, name_ru: 'РГП "Казаэронавигация"', bin: "130940015918" }]
+            }
+          ]
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    );
+    const outPath = path.join(makeTmpDir(), "lots-open-tender.xlsx");
+    const result = await exportZakupLotsByNstru({
+      nstruCodes: ["262030.100.000021"],
+      year: 2026,
+      statuses: ["Опубликован (прием заявок)"],
+      minAmount: 500_000,
+      outPath,
+      pauseMs: 0,
+      zakup: { fetchFn: mockFetch as unknown as typeof fetch, pauseMs: 0 }
+    });
+    expect(result.rows).toBe(1);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.readFile(outPath);
+    const ws = wb.worksheets[0]!;
+    expect(String(ws.getRow(2).getCell(3).value)).toBe("84001262-ОК3");
+    expect(String(ws.getRow(2).getCell(4).value)).toBe("Панель интерактивная");
+    expect(String(ws.getRow(2).getCell(5).value)).toBe("18079831-1");
+  });
 });
 
 describe("evaluateLotDealUpdate status regression guard", () => {

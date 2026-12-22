@@ -45,6 +45,7 @@ export interface ZakupLotListItem {
   purchase_method_name?: string | null;
   status_name?: string | null;
   enstru_key?: string | null;
+  enstrus?: Array<{ code?: string | null; name_ru?: string | null; short_description_ru?: string | null }> | null;
   system?: { id?: number | null; name?: string | null } | null;
   customers?: Array<{ id?: number | null; name_ru?: string | null; bin?: string | null }> | null;
 }
@@ -99,12 +100,15 @@ function mapZakupLotToRow(item: ZakupLotListItem, query: string): GoszakupLotsNs
         ? zakupLotSearchUrl(lotNumber)
         : "";
   const customerUrl = cust?.id ? zakupOrganizationUrl(cust.id) : "";
+  const primaryName = String(item.name_ru ?? "").trim();
+  const enstruName = String(item.enstrus?.find((entry) => entry?.name_ru?.trim())?.name_ru ?? "").trim();
+  const fallbackName = String(item.announcement_name_ru ?? "").trim();
 
   return {
     nstru_code: query,
     month: "",
     lot_number: lotNumber,
-    lot_name: String(item.name_ru ?? item.announcement_name_ru ?? "").trim(),
+    lot_name: primaryName || enstruName || fallbackName,
     announce_number: String(item.announcement_number ?? "").trim(),
     announce_name: String(item.announcement_name_ru ?? "").trim(),
     customer: String(item.organization_name ?? cust?.name_ru ?? "").trim(),

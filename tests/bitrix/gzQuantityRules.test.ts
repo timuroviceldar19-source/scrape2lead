@@ -258,6 +258,15 @@ describe("shipped collectors and quantity rules agree", () => {
     // Лот, найденный по коду, приходит в правила с этим кодом (`lotTruCode` берёт его из запроса), название может быть любым.
     for (const code of codes) expect(ruleOf("Согласно технической спецификации", code)).toBe("panels");
   });
+
+  it("includes interactive panel, board and education-kit ENSTRU codes in daily lots without quantity limits", () => {
+    const lots = JSON.parse(fs.readFileSync("config/gz-lots-computers.json", "utf8")) as { nstruCodes: string[] };
+    for (const code of ["262030.100.000021", "262030.100.000043", "329959.900.000019"]) {
+      expect(lots.nstruCodes).toContain(code);
+      expect(ruleOf("Государственные закупки товара", code)).toBe("panels");
+      expect(check("Государственные закупки товара", "1", code)).toMatchObject({ allowed: true, ruleName: "panels" });
+    }
+  });
 });
 
 describe("push scripts apply the quantity rules only to new deals", () => {
