@@ -17,7 +17,7 @@
 .fin-tile.is-bad .v { color: var(--bad-ink); }
 .fin-note { font-size: 13px; color: var(--ink-2); margin: 14px 0 0; max-width: 92ch; line-height: 1.5; }
 .fin-note b { color: var(--ink); font-weight: 500; }
-/* Единый контур прибыли и явный мост «с НДС → без НДС → маржа» */
+/* Единый контур прибыли и две базы рядом (счета 6xxx–8xxx без НДС и отчёт о реализации без НДС) */
 .fin-profit-main { margin: 14px 0 0; padding: 14px 16px; background: var(--sheet); border: 1px solid var(--rule-2); border-left: 3px solid var(--ink); border-radius: 8px; min-width: 0; }
 .fin-profit-kicker { display: block; font: 500 11px/1.35 var(--mono); letter-spacing: 0.05em; color: var(--ink-3); overflow-wrap: anywhere; }
 .fin-profit-value { margin-top: 4px; font-weight: 300; font-size: clamp(24px, 3vw, 38px); letter-spacing: -0.04em; line-height: 1.1; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }

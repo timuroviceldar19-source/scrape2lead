@@ -134,9 +134,17 @@
       ? `${byPay.overdue.count ? `<span class="bad">просрочено ${money(byPay.overdue.total)} (${byPay.overdue.count})</span>` : "просроченных нет"}<br>непросрочено ${money(byPay.current.total)}${R.problemDebts ? `<br>проблемные ${money(R.problemDebts.total)}` : ""}`
       : `старше 30 дней ${money(I.debt.over30.total)}${I.debt.over60.count ? `<br><span class="bad">старше 60 дней ${money(I.debt.over60.total)}</span>` : ""}${R.problemDebts ? `<br>проблемные ${money(R.problemDebts.total)}` : ""}`) + debtBase;
     const stockParts = [`база: ТМЦ из листа «Ежед.»`];
-    if (I.stock.count) {
-      stockParts.push(`ведомости 1С: ${money(I.stock.statementTotal)}${I.stock.mismatch ? ` · <span class="warn">Δ ${money(Math.abs(I.stock.diff))} — требуется сверка</span>` : ""}`);
-      stockParts.push(`без расхода ${money(I.stock.total)} (${I.stock.count} поз.)`);
+    if (R.stock && R.stock.length) {
+      if (I.stock.explainedByExcluded) {
+        stockParts.push(`ведомости 1С: ${money(I.stock.statementTotal)} (в т.ч. брак/списание ${money(I.stock.excludedTotal)})`);
+      } else if (I.stock.mismatch && I.stock.excludedTotal > 0) {
+        stockParts.push(`ведомости 1С: ${money(I.stock.statementTotal)} · <span class="warn">Δ ${money(Math.abs(I.stock.diff))} (брак/списание ${money(I.stock.excludedTotal)}, остаток ${money(Math.abs(I.stock.residualDiff))})</span>`);
+      } else if (I.stock.mismatch) {
+        stockParts.push(`ведомости 1С: ${money(I.stock.statementTotal)} · <span class="warn">Δ ${money(Math.abs(I.stock.diff))} — требуется сверка</span>`);
+      } else {
+        stockParts.push(`ведомости 1С: ${money(I.stock.statementTotal)}`);
+      }
+      if (I.stock.count) stockParts.push(`без расхода ${money(I.stock.total)} (${I.stock.count} поз.)`);
     } else {
       stockParts.push("материальных ведомостей 1С нет");
     }
@@ -162,7 +170,7 @@
     return s + `</section>`;
   }
 
-  /* ---------- 05: прибыль: единый контур + явный мост «с НДС → без НДС → маржа» ---------- */
+  /* ---------- 05: прибыль: две базы рядом (счета 6xxx–8xxx без НДС и отчёт о реализации без НДС) ---------- */
   function profitContourHtml() {
     const cur = R && R.pnl ? R.pnl.current : null;
     if (!cur) return "";
@@ -184,52 +192,45 @@
     const pcls = (n) => (n < 0 ? "bad" : "");
     const main = realHasProfit
       ? `<div class="fin-profit-main" id="profitMain">
-          <span class="fin-profit-kicker">Прибыль без НДС · ${esc(realPeriod)}${company ? ` · ${esc(company)}` : ""}</span>
+          <span class="fin-profit-kicker">Валовая прибыль без НДС · ${esc(realPeriod)}${company ? ` · ${esc(company)}` : ""}</span>
           <div class="fin-profit-value ${pcls(realProfit)}">${money(realProfit)} <small>${esc(exact(realProfit))}</small></div>
-          <div class="fin-profit-sub">маржа ${esc(realPct(realMg))} · база: ${esc(baseNoVat)} · основная база</div>
+          <div class="fin-profit-sub">валовая маржа ${esc(realPct(realMg))} · база: ${esc(baseNoVat)} · до операционных расходов</div>
         </div>`
       : `<div class="fin-profit-main" id="profitMain">
-          <span class="fin-profit-kicker">Прибыль с НДС · ${esc(curLabel)} · предварительно</span>
+          <span class="fin-profit-kicker">Прибыль до налогов (без НДС) · ${esc(curLabel)} · предварительно</span>
           <div class="fin-profit-value ${pcls(pnlProfit)}">${money(pnlProfit)} <small>${esc(full(pnlProfit))}</small></div>
-          <div class="fin-profit-sub">${pnlMargin !== null ? `${pnlMargin}% выручки · ` : ""}база: счета бухгалтерии (с НДС)${rep ? "" : " · отчёта о реализации (без НДС) нет — вторая база не показана"}</div>
+          <div class="fin-profit-sub">${pnlMargin !== null ? `${pnlMargin}% выручки · ` : ""}база: счета бухгалтерии (6xxx–8xxx, без НДС)${rep ? "" : " · отчёта о реализации нет — вторая база не показана"}</div>
         </div>`;
     const left = `<div class="fin-bridge-base">
-        <div class="fin-bridge-head"><span class="fin-bridge-tag">С НДС</span><span class="fin-bridge-source">счета бухгалтерии</span></div>
+        <div class="fin-bridge-head"><span class="fin-bridge-tag">Счета 6xxx–8xxx</span><span class="fin-bridge-source">счета бухгалтерии · вся группа</span></div>
         <div class="fin-bridge-period">${esc(curLabel)} · предварительно · ${esc(curStart.slice(0, 4))}</div>
         <dl class="fin-bridge-rows">
-          <div><dt>Выручка с НДС</dt><dd><b>${money(pnlRev)}</b><span>${full(pnlRev)}</span></dd></div>
-          <div><dt>Прибыль с НДС</dt><dd><b class="${pcls(pnlProfit)}">${money(pnlProfit)}</b><span>${full(pnlProfit)}</span></dd></div>
+          <div><dt>Выручка (6xxx, без НДС)</dt><dd><b>${money(pnlRev)}</b><span>${full(pnlRev)}</span></dd></div>
+          <div><dt>Прибыль до налогов</dt><dd><b class="${pcls(pnlProfit)}">${money(pnlProfit)}</b><span>${full(pnlProfit)}</span></dd></div>
         </dl>
-        <div class="fin-bridge-sub">${pnlMargin !== null ? `${pnlMargin}% выручки · ` : ""}детализация по компаниям — в таблице ниже</div>
+        <div class="fin-bridge-sub">${pnlMargin !== null ? `${pnlMargin}% выручки · ` : ""}после всех расходов (7100–8100) · детализация по компаниям — в таблице ниже</div>
       </div>`;
     const right = rep
       ? `<div class="fin-bridge-base is-main">
-          <div class="fin-bridge-head"><span class="fin-bridge-tag">Без НДС</span><span class="fin-bridge-source">${rep.excludesVgo ? "отчёт о реализации (без ВГО)" : "отчёт о реализации"}</span></div>
+          <div class="fin-bridge-head"><span class="fin-bridge-tag">Реализация 1С</span><span class="fin-bridge-source">${rep.excludesVgo ? "отчёт о реализации (без ВГО и НДС)" : "отчёт о реализации (без НДС)"}</span></div>
           <div class="fin-bridge-period">${esc(realPeriod)}${company ? ` · ${esc(company)}` : ""}</div>
           <dl class="fin-bridge-rows">
             <div><dt>Выручка без НДС</dt><dd><b>${money(realRev)}</b><span>${exact(realRev)}</span></dd></div>
             ${realHasProfit
-              ? `<div><dt>Прибыль без НДС</dt><dd><b class="${pcls(realProfit)}">${money(realProfit)}</b><span>${exact(realProfit)}</span></dd></div>`
-              : `<div><dt>Прибыль без НДС</dt><dd><span>в отчёте о реализации нет колонки прибыли</span></dd></div>`}
+              ? `<div><dt>Валовая прибыль (Profit)</dt><dd><b class="${pcls(realProfit)}">${money(realProfit)}</b><span>${exact(realProfit)}</span></dd></div>`
+              : `<div><dt>Валовая прибыль (Profit)</dt><dd><span>в отчёте о реализации нет колонки прибыли</span></dd></div>`}
           </dl>
-          <div class="fin-bridge-sub">${realHasProfit ? `маржа ${esc(realPct(realMg))} · ` : ""}база: ${esc(baseNoVat)}</div>
+          <div class="fin-bridge-sub">${realHasProfit ? `валовая маржа ${esc(realPct(realMg))} · ` : ""}до операционных и адм. расходов · база: ${esc(baseNoVat)}</div>
         </div>`
       : `<div class="fin-bridge-base is-missing">
-          <div class="fin-bridge-head"><span class="fin-bridge-tag">Без НДС</span><span class="fin-bridge-source">отчёт о реализации</span></div>
-          <p class="fin-bridge-sub">Отчёт о реализации (без НДС) не загружен — вторая база не показана, прибыль только с НДС.</p>
+          <div class="fin-bridge-head"><span class="fin-bridge-tag">Реализация 1С</span><span class="fin-bridge-source">отчёт о реализации (без НДС)</span></div>
+          <p class="fin-bridge-sub">Отчёт о реализации (без НДС) не загружен — показана только операционная прибыль по счетам бухгалтерии.</p>
         </div>`;
-    const delta = rep && realHasProfit && realRev != null
-      ? `<div class="fin-bridge-delta">
-          <div><span>Δ прибыли между базами (с НДС − без НДС)</span><b>${exact(pnlProfit - realProfit)}</b></div>
-          <div class="fin-bridge-delta-note">Это разница двух разных баз и периодов (${esc(curLabel)} предварительно vs ${esc(realPeriod)}), а не расчёт НДС. Δ выручки: ${exact(pnlRev - realRev)}.</div>
-        </div>`
-      : "";
-    const note = `<p class="fin-note fin-bridge-note">Мост прибыли: две базы рядом, без пересчёта формул. С НДС — счета бухгалтерии (${esc(curLabel)}, предварительно, ${esc(curStart.slice(0, 4))}); без НДС — ${rep ? `отчёт о реализации (${esc(realPeriod)})` : "отчёт о реализации не загружен"}. Разные базы: счета бухгалтерии vs отчёт о реализации (без НДС); периоды тоже разные — требуется сверка, а не вычитание НДС.</p>`;
+    const note = `<p class="fin-note fin-bridge-note">Обе базы ведутся без НДС и не вычитаются друг из друга: слева — прибыль до налогов по счетам бухгалтерии всей группы (${esc(curLabel)}, предварительно, после всех расходов 7100–8100); справа — ${rep ? `валовая прибыль (Profit, без операционных расходов) по «Отчёту о реализации» (${esc(realPeriod)}${company ? `, ${esc(company)}` : ""})` : "отчёт о реализации не загружен"}. Из-за разных периодов, состава компаний и уровня прибыли (операционная vs валовая) дельта между карточками не считается.</p>`;
     return `${main}
-      <div class="fin-bridge" id="profitBridge" role="group" aria-label="Мост прибыли">
-        <div class="fin-bridge-title"><h3>Мост прибыли: с НДС → без НДС → маржа</h3><span>две базы рядом, без пересчёта формул</span></div>
+      <div class="fin-bridge" id="profitBridge" role="group" aria-label="Две базы прибыли">
+        <div class="fin-bridge-title"><h3>Две базы прибыли: счета бухгалтерии и отчёт о реализации</h3><span>обе без НДС · рядом для справки, без вычитания</span></div>
         <div class="fin-bridge-grid">${left}${right}</div>
-        ${delta}
         ${note}
       </div>`;
   }
@@ -247,11 +248,11 @@
     const cell = (n, cls = "") => `<span class="num ${cls}">${has(n) ? esc(amt(n)) : "—"}</span>`;
     const pcls = (n) => (n < 0 ? "bad" : "");
     const margin = cur.revenue.total ? Math.round((cur.profit.total / cur.revenue.total) * 100) : null;
-    let s = `<section class="block" id="f-pnl">${head(`Прибыль: ${curLabel} · с НДС → без НДС`, `по счетам бухгалтерии · предварительно (${esc(curLabel)}) · ${esc(curStart.slice(0, 4))}`)}
+    let s = `<section class="block" id="f-pnl">${head(`Прибыль: ${curLabel}`, `по счетам бухгалтерии (6xxx–8xxx, без НДС) · предварительно (${esc(curLabel)}) · ${esc(curStart.slice(0, 4))}`)}
       <div id="profitContour">${profitContourHtml()}</div>
-      <p class="lead">Вторая база — счета бухгалтерии, с НДС. Выручка с НДС <b>${money(cur.revenue.total)}</b>, прибыль с НДС <b class="${pcls(cur.profit.total)}">${money(cur.profit.total)}</b>${margin !== null ? ` (${margin}% выручки)` : ""}.${prev ? ` За ${prevLabel} целиком прибыль была ${money(prev.profit.total)} при выручке ${money(prev.revenue.total)}.` : ""}</p>
-      <p class="fin-table-caption" id="pnlTableCaption">Счета бухгалтерии · с НДС · ${esc(curLabel)} (предварительно) — вторая база, детализация по компаниям. Формулы и суммы не менялись.</p>
-      <div class="fin-scroll"><div class="rows fin-pnl${prev ? "" : " no-prev"}"><div class="r head"><span class="label">Компания</span><span class="label n">Выручка, с НДС</span><span class="label n">Себестоимость</span><span class="label n">Расходы</span><span class="label n">Прибыль, с НДС</span>${prev ? `<span class="label n">${esc(prevLabel)}, прибыль</span>` : ""}</div>`;
+      <p class="lead">По счетам бухгалтерии (без НДС, вся группа): выручка <b>${money(cur.revenue.total)}</b>, прибыль до налогов <b class="${pcls(cur.profit.total)}">${money(cur.profit.total)}</b>${margin !== null ? ` (${margin}% выручки)` : ""}.${prev ? ` За ${prevLabel} целиком прибыль была ${money(prev.profit.total)} при выручке ${money(prev.revenue.total)}.` : ""}</p>
+      <p class="fin-table-caption" id="pnlTableCaption">Счета бухгалтерии (6xxx–8xxx, без НДС) · ${esc(curLabel)} (предварительно) — детализация по компаниям. Формулы и суммы файла не менялись.</p>
+      <div class="fin-scroll"><div class="rows fin-pnl${prev ? "" : " no-prev"}"><div class="r head"><span class="label">Компания</span><span class="label n">Выручка</span><span class="label n">Себестоимость</span><span class="label n">Расходы</span><span class="label n">Прибыль</span>${prev ? `<span class="label n">${esc(prevLabel)}, прибыль</span>` : ""}</div>`;
     for (const x of rows) {
       s += `<div class="r body"><span class="nm" data-l="Компания">${esc(x.name)}</span>${cell(x.rev)}${cell(x.cost)}${cell(x.exp)}${cell(x.profit, pcls(x.profit))}${prev ? cell(x.prevProfit, pcls(x.prevProfit)) : ""}</div>`;
     }
@@ -696,6 +697,19 @@
     </div>`;
   }
 
+  function stockReconcileHtml() {
+    const excl = I.stock.excludedWarehouses || [];
+    const exclList = excl.map((w) => `«${esc(w.name)}» ${full(w.amount)}`).join(", ");
+    if (I.stock.explainedByExcluded) {
+      return `<p class="fin-note" id="stockReconcileNote">Сверка баз склада: материальная ведомость 1С — ${full(I.stock.statementTotal)}; за вычетом складов брака/списания (${exclList}; всего ${full(I.stock.excludedTotal)}) совпадает с ТМЦ в листе «Ежед.» (${full(R.cash.inventory)}).</p>`;
+    }
+    if (!I.stock.mismatch) return "";
+    if (I.stock.excludedTotal > 0) {
+      return `<p class="note-warn">Сверка баз склада: ТМЦ в листе «Ежед.» — ${full(R.cash.inventory)}; материальная ведомость 1С — ${full(I.stock.statementTotal)}, разница ${full(Math.abs(I.stock.diff))}. Из них ${full(I.stock.excludedTotal)} — склады брака/списания (${exclList}); остаток ${full(Math.abs(I.stock.residualDiff))} — требуется сверка.</p>`;
+    }
+    return `<p class="note-warn">Сверка баз склада: ТМЦ в листе «Ежед.» — ${full(R.cash.inventory)}; материальная ведомость 1С — ${full(I.stock.statementTotal)}. Это разные базы (ТМЦ ежедневного отчёта vs остатки складов 1С), разница ${full(Math.abs(I.stock.diff))} — требуется сверка.</p>`;
+  }
+
   function stockBlock() {
     const list = stockList();
     if (!list.length) return "";
@@ -707,7 +721,7 @@
     return `<section class="block" id="f-stock">${head("Склад", `материальная ведомость 1С${period}`)}
       <p class="lead">Остаток на конец периода: ${list.map((x) => `${esc(x.company)} <b>${money(x.total.end)}</b>`).join(" · ")}. Склады свёрнуты, поиск раскрывает те, где есть товар.</p>
       ${stockFocus()}
-      ${I.stock.mismatch ? `<p class="note-warn">Сверка баз склада: ТМЦ в листе «Ежед.» — ${full(R.cash.inventory)}; материальная ведомость 1С — ${full(I.stock.statementTotal)}. Это разные базы (ТМЦ ежедневного отчёта vs остатки складов 1С), разница ${full(Math.abs(I.stock.diff))} — требуется сверка.</p>` : ""}
+      ${stockReconcileHtml()}
       ${chips}<div class="chips" id="stockModeChips" role="group" aria-label="Позиции склада">
         <button type="button" data-mode="all" aria-pressed="true">Все</button>
         <button type="button" data-mode="stagnant" aria-pressed="false">Без расхода</button>

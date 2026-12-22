@@ -354,20 +354,22 @@ describe("страница «Финансы»", () => {
       expect(await page.locator("#tab-fin > .note-warn").count()).toBe(0);
       expect(await text(page, "#dateLabel")).toMatch(/Данные на 03\.12 · период 01\.11\. - 16\.11\.2026/i);
       expect(await text(page, "#f-overview .block-head .meta")).toBe("на 3 декабря");
-      expect(await text(page, "#f-pnl .block-head h2")).toMatch(/Прибыль: 1–16 ноября · с НДС/);
-      // Честные подписи базы и предварительности: с НДС по счетам бухгалтерии за 1–16 ноября
+      expect(await text(page, "#f-pnl .block-head h2")).toMatch(/Прибыль: 1–16 ноября$/);
+      // Честные подписи базы и предварительности: счета бухгалтерии 6xxx–8xxx (без НДС) за 1–16 ноября
       const pnlHead = (await page.locator("#f-pnl .block-head").textContent())!;
-      expect(pnlHead).toContain("Прибыль: 1–16 ноября · с НДС");
-      expect(pnlHead).toContain("по счетам бухгалтерии · предварительно (1–16 ноября) · 2026");
+      expect(pnlHead).toContain("Прибыль: 1–16 ноября");
+      expect(pnlHead).toContain("по счетам бухгалтерии (6xxx–8xxx, без НДС) · предварительно (1–16 ноября) · 2026");
+      expect(pnlHead).not.toMatch(/с НДС/i);
       const pnlLead = (await text(page, "#f-pnl .lead")).replace(/\s/g, " ");
-      expect(pnlLead).toContain("Выручка с НДС");
-      expect(pnlLead).toContain("прибыль с НДС");
+      expect(pnlLead).toContain("По счетам бухгалтерии (без НДС, вся группа)");
+      expect(pnlLead).toContain("прибыль до налогов");
+      expect(pnlLead).not.toMatch(/с НДС/i);
       expect(await page.locator("#f-pnl .fin-pnl .r.head .label").allTextContents()).toEqual([
         "Компания",
-        "Выручка, с НДС",
+        "Выручка",
         "Себестоимость",
         "Расходы",
-        "Прибыль, с НДС",
+        "Прибыль",
         "октябрь, прибыль"
       ]);
       expect(await text(page, "#f-balance .block-head .meta")).toBe("данные на 16.11");

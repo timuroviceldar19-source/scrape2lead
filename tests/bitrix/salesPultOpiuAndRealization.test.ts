@@ -147,9 +147,12 @@ describe("разбор ОПиУ и двухуровневых расшифров
     ]);
     expect(cons.warnings).toEqual([]);
 
-    // Нижняя таблица «Внутригрупповые обороты» не попала ни в строки, ни в расшифровки
+    // Нижняя таблица «Внутригрупповые обороты» не попала ни в строки, ни в расшифровки,
+    // а разобрана отдельно в `eliminations` для сверки консолидации
     expect(cons.rows.some((r) => /внутригрупп|исключено/i.test(r.label))).toBe(false);
-    expect(JSON.stringify(cons)).not.toContain("99000000");
+    expect(JSON.stringify(cons.rows)).not.toContain("99000000");
+    expect(JSON.stringify(cons.breakdowns)).not.toContain("99000000");
+    expect(cons.eliminations?.byCode["010"]?.years).toEqual([0, 99_000_000]);
 
     // Процентная строка «в т.ч. к себестоимости, %» распознана как проценты
     const pctSelling = cons.rows.find((r) => r.label.includes("к себестоимости"));

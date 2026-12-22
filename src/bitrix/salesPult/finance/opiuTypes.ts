@@ -61,6 +61,28 @@ export interface OpiuRow {
   breakdownKey?: string;
 }
 
+/** Исключение ВГО по одной статье ОПиУ из нижней служебной таблицы «ОПиУ конс.». */
+export interface OpiuEliminationByCode {
+  /** Код строки ОПиУ ("010", "011", "013", "014", "024", "025"). */
+  code: string;
+  /** Годовые суммы исключённых ВГО в порядке `OpiuReport.years` (положительное число = исключено из статьи). */
+  years: number[];
+  /** Помесячные суммы исключённых ВГО (`"YYYY-MM"` -> сумма). */
+  months: Record<string, number>;
+  /** Исключения по компаниям внутри этой статьи (только ненулевые). */
+  byCompany?: Array<{ label: string; years: number[]; months: Record<string, number> }>;
+}
+
+/** Исключённые внутригрупповые обороты из нижней таблицы листа «ОПиУ конс.» (только для сверки). */
+export interface OpiuEliminations {
+  /** Заголовок таблицы ВГО из файла (если есть). */
+  title?: string;
+  /** Исключения по кодам статей (010, 011, 013, 014, 024, 025). */
+  byCode: Record<string, OpiuEliminationByCode>;
+  /** Итоговое влияние ВГО на прибыль до налогообложения (строка 100, со знаком `конс − Σ компаний`). */
+  profitImpact?: { years: number[]; months: Record<string, number> };
+}
+
 export interface OpiuReport {
   /** Стабильный ключ компании в книге ("cons" для «ОПиУ конс.», "main" для «ОПиУ» или суффикс в нижнем регистре). */
   id?: string;
@@ -84,6 +106,8 @@ export interface OpiuReport {
   rows: OpiuRow[];
   /** Расшифровки строк, индексированные по `breakdownKey`. */
   breakdowns: Record<string, OpiuBreakdownSection>;
+  /** Исключённые ВГО из служебной таблицы внизу «ОПиУ конс.» (для сверки; не попадают в строки ОПиУ). */
+  eliminations?: OpiuEliminations;
   /** Предупреждения сверки сумм расшифровки со строками ОПиУ. */
   warnings: string[];
 }
