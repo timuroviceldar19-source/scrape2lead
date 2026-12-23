@@ -160,6 +160,25 @@ describe("shipped GZ quantity rules: decisions", () => {
     expect(check("МФУ лазерное A4", "20").allowed).toBe(false);
   });
 
+  it("never creates works or services deals, even with panel/PC keywords or high sums", () => {
+    // Сделки 60819 и 60689 (23.12.2026): «Работы по ремонту/модернизации компьютерной/периферийной оргтехники/оборудования».
+    expect(check("Работы по ремонту/модернизации компьютерной/периферийной оргтехники/оборудования", "1", "", "935 000")).toMatchObject({
+      allowed: false, ruleName: "works-services"
+    });
+    expect(check("Работы по ремонту интерактивной панели", "5", "", "5 000 000")).toMatchObject({
+      allowed: false, ruleName: "works-services"
+    });
+    expect(check("Услуги по техническому обслуживанию компьютеров", "10", "", "3 000 000")).toMatchObject({
+      allowed: false, ruleName: "works-services"
+    });
+    expect(check("Пусконаладочные работы оборудования", "1", "", "4 000 000")).toMatchObject({
+      allowed: false, ruleName: "works-services"
+    });
+    // Легитимные товары со словами «рабочая / рабочее» по-прежнему проходят.
+    expect(ruleOf("Рабочая станция")).toBe("pc");
+    expect(ruleOf("Станция рабочая")).toBe("pc");
+  });
+
   it("creates small but expensive PC deals from 2 mln tenge", () => {
     // Сделка 48719: «Станция рабочая», 2 шт на 14,1 млн.
     expect(check("Станция рабочая", "2", "", "14 100 000")).toMatchObject({ allowed: true, ruleName: "pc", keptByAmount: true, reason: null });

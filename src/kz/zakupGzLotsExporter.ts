@@ -21,6 +21,8 @@ import { zakupAnnouncementUrl, zakupLotSearchUrl, zakupOrganizationUrl } from ".
 const DEFAULT_YEAR = 2026;
 const DEFAULT_OUT_PATH = "exports/gz-lots-latest.xlsx";
 const GZ_SYSTEM_ID = 1;
+/** Вид предмета закупки «Товар» в zakup.gov.kz (2 — Работа, 3 — Услуга). */
+const GOODS_SUBJECT_ID = 1;
 
 /** Статусы лотов, считающиеся открытыми по умолчанию (если не заданы в конфиге). */
 const DEFAULT_OPEN_STATUSES = [
@@ -46,6 +48,7 @@ export interface ZakupLotListItem {
   status_name?: string | null;
   enstru_key?: string | null;
   enstrus?: Array<{ code?: string | null; name_ru?: string | null; short_description_ru?: string | null }> | null;
+  purchase_subject_id?: number[] | number | null;
   system?: { id?: number | null; name?: string | null } | null;
   customers?: Array<{ id?: number | null; name_ru?: string | null; bin?: string | null }> | null;
 }
@@ -71,6 +74,14 @@ export interface ZakupGzLotsOptions {
 function planYearIdFromYear(year: number): number {
   // На zakup.gov.kz 2026 год имеет plan_year_id = 12 (2025 -> 11, 2027 -> 13).
   return year - 2014;
+}
+
+function isGoodsPurchaseSubject(subjectId: number[] | number | null | undefined): boolean {
+  if (subjectId == null) return true;
+  if (Array.isArray(subjectId)) {
+    return subjectId.length === 0 || subjectId.some((id) => Number(id) === GOODS_SUBJECT_ID);
+  }
+  return Number(subjectId) === GOODS_SUBJECT_ID;
 }
 
 function matchesAnyStatus(status: string, allowed: Set<string>): boolean {
@@ -150,6 +161,7 @@ export async function exportZakupLotsByNstru(
       let kept = 0;
       for (const item of items) {
         if (item.system?.id != null && item.system.id !== GZ_SYSTEM_ID) continue;
+        if (!isGoodsPurchaseSubject(item.purchase_subject_id)) continue;
         const status = String(item.status_name ?? "").trim();
         if (!matchesAnyStatus(status, allowedStatuses)) continue;
         const row = mapZakupLotToRow(item, query);

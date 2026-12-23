@@ -218,6 +218,72 @@ describe("exportZakupLotsByNstru", () => {
     expect(String(ws.getRow(2).getCell(4).value)).toBe("Панель интерактивная");
     expect(String(ws.getRow(2).getCell(5).value)).toBe("18079831-1");
   });
+
+  it("drops works (purchase_subject_id=[2]) and services ([3]) while keeping goods ([1])", async () => {
+    const mockFetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          count: 3,
+          next: null,
+          previous: null,
+          results: [
+            {
+              id: 62236573,
+              external_id: 44120001,
+              announcement_external_id: 18112098,
+              announcement_number: "18112098-1",
+              lot_number: "89569861-ЗЦП1",
+              name_ru: "Работы по ремонту/модернизации компьютерной/периферийной оргтехники/оборудования",
+              enstru_key: "951110.000.000001",
+              purchase_subject_id: [2],
+              total_price: 935_000,
+              status_name: "Опубликован (прием ценовых предложений)",
+              system: { id: 1 }
+            },
+            {
+              id: 62236574,
+              external_id: 44120002,
+              announcement_external_id: 18112099,
+              announcement_number: "18112099-1",
+              lot_number: "89569862-ЗЦП1",
+              name_ru: "Услуги по техническому обслуживанию компьютеров",
+              purchase_subject_id: [3],
+              total_price: 1_200_000,
+              status_name: "Опубликован",
+              system: { id: 1 }
+            },
+            {
+              id: 62236575,
+              external_id: 44120003,
+              announcement_external_id: 18112100,
+              announcement_number: "18112100-1",
+              lot_number: "89569863-ЗЦП1",
+              name_ru: "Компьютер",
+              purchase_subject_id: [1],
+              total_price: 1_500_000,
+              status_name: "Опубликован",
+              system: { id: 1 }
+            }
+          ]
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    );
+    const outPath = path.join(makeTmpDir(), "lots-goods-only.xlsx");
+    const result = await exportZakupLotsByNstru({
+      keywords: ["компьютер"],
+      year: 2026,
+      statuses: ["Опубликован", "Опубликован (прием ценовых предложений)"],
+      minAmount: 500_000,
+      outPath,
+      pauseMs: 0,
+      zakup: { fetchFn: mockFetch as unknown as typeof fetch, pauseMs: 0 }
+    });
+    expect(result.rows).toBe(1);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.readFile(outPath);
+    expect(String(wb.worksheets[0]!.getRow(2).getCell(3).value)).toBe("89569863-ЗЦП1");
+  });
 });
 
 describe("evaluateLotDealUpdate status regression guard", () => {

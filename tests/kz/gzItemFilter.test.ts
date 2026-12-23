@@ -45,6 +45,16 @@ describe("isExcludedByName", () => {
     expect(isExcludedByName("Ноутбук", stopList)).toBe(false);
   });
 
+  it("drops works and repair items without affecting Рабочая станция / Рабочее место", () => {
+    const worksStop = ["Услуги", "Работы", "Ремонт", "Модернизация", "Техническое обслуживание", "Пусконаладка", "Пусконаладочные"];
+    expect(isExcludedByName("Работы по ремонту/модернизации компьютерной/периферийной оргтехники/оборудования", worksStop)).toBe(true);
+    expect(isExcludedByName("Работа по пусконаладке интерактивных панелей", worksStop)).toBe(true);
+    expect(isExcludedByName("Пусконаладочные работы", worksStop)).toBe(true);
+    expect(isExcludedByName("Рабочая станция", worksStop)).toBe(false);
+    expect(isExcludedByName("Рабочее место", worksStop)).toBe(false);
+    expect(isExcludedByName("Панель интерактивная", worksStop)).toBe(false);
+  });
+
   it("uses whole-token matching so single-word stop-words do not hit substrings", () => {
     // "Игра" must not knock out words that merely contain those letters.
     expect(isExcludedByName("Выиграл тендер", ["Игра"])).toBe(false);

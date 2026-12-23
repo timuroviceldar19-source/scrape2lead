@@ -290,4 +290,27 @@ describe("collectGzPlansFromZakup", () => {
     })]);
     warn.mockRestore();
   });
+
+  it("drops plan items whose subject type is works or services (list or detail)", async () => {
+    const { fetchFn } = fakeZakup({
+      lists: {
+        "Компьютер": [
+          listRow(5001, "89910001", { purchase_subject_id: [1] }),
+          listRow(5002, "89910002", { purchase_subject_id: [2], enstru: { name_ru: "Работы по ремонту компьютера" } }),
+          listRow(5003, "89910003", { subject_type_id: 3, enstru: { name_ru: "Услуги по ремонту компьютера" } }),
+          listRow(5004, "89910004")
+        ]
+      },
+      details: {
+        5001: detail(5001, 89910001),
+        5004: detail(5004, 89910004, { subject_type: { id: 2, name_ru: "Работа" } })
+      }
+    });
+
+    const result = await collectGzPlansFromZakup({
+      keywords: ["Компьютер"], year: 2026, months: [11], statuses: ["Утвержден"], zakup: zakup(fetchFn)
+    });
+
+    expect(result.items.map((item) => item.plan_point_id)).toEqual(["89910001"]);
+  });
 });
