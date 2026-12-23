@@ -32,6 +32,7 @@ import { zakupOrganizationUrl, zakupPlanItemUrl } from "./zakupLinks.js";
 
 export const ZAKUP_PLAN_PAGE_URL = "https://zakup.gov.kz/plan-items";
 const GZ_SYSTEM_ID = "1";
+const GOODS_SUBJECT_ID = 1;
 const DETAIL_CONCURRENCY = 4;
 
 export interface ZakupGzPlanCollectOptions extends GzPlanCollectOptions {
@@ -50,6 +51,9 @@ interface ZakupPlanListRow {
   total_price?: number | null;
   purchase_method_name?: string | null;
   organization_name?: string | null;
+  purchase_subject_id?: number[] | number | null;
+  subject_type_id?: number | null;
+  subject_type?: { id?: number | null; name_ru?: string | null; name?: string | null } | string | null;
   enstru?: { name_ru?: string | null } | null;
 }
 
@@ -59,6 +63,9 @@ interface ZakupPlanDetail {
   name_ru?: string | null;
   description_ru?: string | null;
   extra_description_ru?: string | null;
+  purchase_subject_id?: number[] | number | null;
+  subject_type_id?: number | null;
+  subject_type?: { id?: number | null; name_ru?: string | null; name?: string | null } | string | null;
   organization?: { iin_bin?: string | null; name_ru?: string | null; name?: string | null } | null;
   enstru?: { code?: string | null; name_ru?: string | null; short_description_ru?: string | null } | null;
   measure?: { name_ru?: string | null; name?: string | null } | null;
@@ -120,6 +127,7 @@ export async function collectGzPlansFromZakup(options: ZakupGzPlanCollectOptions
       if (!/^\d+$/.test(externalId) || !Number.isSafeInteger(row.id)) continue;
       if (options.minPlanPointId && Number(externalId) < options.minPlanPointId) continue;
       if (row.month_id != null && !months.includes(Number(row.month_id))) continue;
+      if (!isGoodsPlanSubject(row)) continue;
       const point = points.get(externalId) ?? { keyword, rows: new Map<number, ZakupPlanListRow>() };
       point.keyword = keyword;
       point.rows.set(row.id, row);
@@ -181,6 +189,9 @@ export async function collectGzPlansFromZakup(options: ZakupGzPlanCollectOptions
       if (!detail || resolvedZakupId === null) {
         stats.fetchFailed++;
         console.warn(`zakup plan: point ${item.plan_point_id} disappeared from zakup, skipped`);
+        return null;
+      }
+      if (!isGoodsPlanSubject(detail)) {
         return null;
       }
     } catch (error) {
@@ -305,6 +316,26 @@ function formatMoney(value: number | null | undefined): string | null {
   if (value === null || value === undefined || !Number.isFinite(Number(value))) return null;
   const [whole, fraction] = Number(value).toFixed(2).split(".");
   return `${whole.replace(/\B(?=(\d{3})+(?!\d))/g, " ")}.${fraction}`;
+}
+
+function isGoodsPlanSubject(record: Pick<ZakupPlanListRow, "purchase_subject_id" | "subject_type_id" | "subject_type">): boolean {
+  const { purchase_subject_id, subject_type_id, subject_type } = record;
+  if (purchase_subject_id != null) {
+    if (Array.isArray(purchase_subject_id)) {
+      if (purchase_subject_id.length > 0 && !purchase_subject_id.some((id) => Number(id) === GOODS_SUBJECT_ID)) return false;
+    } else if (Number(purchase_subject_id) !== GOODS_SUBJECT_ID) {
+      return false;
+    }
+  }
+  if (subject_type_id != null && Number(subject_type_id) !== GOODS_SUBJECT_ID) return false;
+  if (typeof subject_type === "string") {
+    if (/^(?:работ|услуг)/i.test(subject_type.trim())) return false;
+  } else if (subject_type && typeof subject_type === "object") {
+    if (subject_type.id != null && Number(subject_type.id) !== GOODS_SUBJECT_ID) return false;
+    const label = String(subject_type.name_ru ?? subject_type.name ?? "").trim();
+    if (/^(?:работ|услуг)/i.test(label)) return false;
+  }
+  return true;
 }
 
 function emptyStats() {
