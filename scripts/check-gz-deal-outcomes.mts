@@ -214,7 +214,8 @@ async function main(): Promise<void> {
   const inputWithoutEnstru = checks.filter(check => !fullEnstruCodes(check.ref.enstruCode).length).length;
   fillLookupContexts(checks, contexts);
   await fillApiPlanStatuses(checks, gql, config.itemFamilies);
-  const planPages = args.skipHtml ? { pending: 0, failed: 0 } : await fillFromPlanPages(checks, args.htmlDelayMs);
+  const htmlDeadline = Date.now() + args.htmlBudgetMs;
+  const planPages = args.skipHtml ? { pending: 0, failed: 0 } : await fillFromPlanPages(checks, args.htmlDelayMs, htmlDeadline);
   fillLookupContexts(checks, contexts);
   const withoutEnstru = checks.filter(check => !lookup.codesForContext(contexts.get(check.ref.planNumber ?? check.ref.pointIds[0])).length).length;
   console.log(`contract lookup: input_without_enstru=${inputWithoutEnstru} without_enstru_after_plan_lookup=${withoutEnstru}`);
@@ -226,7 +227,6 @@ async function main(): Promise<void> {
     && (!check.plan.status || isSignedGzPlanStatus(check.plan.status))
     && !decideGzDealOutcome(check.ref, contractsByBin.get(check.bin ?? "") ?? [], NO_PLAN_SIGNAL, config));
   const emptyStatus = { pending: 0, attempted: 0, failed: 0, budgetReached: false };
-  const htmlDeadline = Date.now() + args.htmlBudgetMs;
   const portal = new PortalPlanVerifier({ delayMs: args.htmlDelayMs, deadline: args.skipHtml ? 0 : htmlDeadline });
   const priorityProofs = await prefetchGzPlanOutcomeProofs(portal, checks.map(check => ({ ref: check.ref,
     candidate: decideGzDealOutcome(check.ref, contractsByBin.get(check.bin ?? '') ?? [], check.plan, config),
@@ -237,7 +237,7 @@ async function main(): Promise<void> {
     : await fillHtmlPlanStatuses(htmlPending, args.htmlDelayMs, args.htmlLimit, Math.max(0, htmlDeadline - Date.now()), config.itemFamilies, portal);
   const registersFailed = args.skipHtml
     ? 0
-    : await fillCustomerRegisters(checks.filter((check) => check.planMissing && check.bin), args.htmlDelayMs);
+    : await fillCustomerRegisters(checks.filter((check) => check.planMissing && check.bin), args.htmlDelayMs, htmlDeadline);
   const coverage: OutcomeCoverageInput = { planPages, status: htmlStatus, registers: { failed: registersFailed } };
   const htmlFailed = planPages.failed + htmlStatus.failed + registersFailed;
   const recorded = await fillRecordedContracts(checks, contractsByBin, lookup, currentYear);
@@ -522,21 +522,29 @@ async function fillHtmlPlanStatuses(
  * wrong number, a plan moved under another number, or a deleted one. Rare
  * enough (a few deals a run) to read every page of the customer.
  */
-async function fillCustomerRegisters(missing: DealCheck[], delayMs: number): Promise<number> {
+async function fillCustomerRegisters(missing: DealCheck[], delayMs: number, deadline = Number.POSITIVE_INFINITY): Promise<number> {
   const byBin = new Map<string, DealCheck[]>();
   for (const check of missing) byBin.set(check.bin!, [...(byBin.get(check.bin!) ?? []), check]);
   console.log(`customer registers: missing_plans=${missing.length} customers=${byBin.size}`);
 
   let failed = 0;
   for (const [bin, binChecks] of byBin) {
+    if (Date.now() >= deadline) {
+      console.warn("customer registers: HTML time budget reached, the rest waits for the next run");
+      break;
+    }
     const years = [...new Set(binChecks.flatMap((check) => {
       const year = Number(String(check.deal.DATE_CREATE ?? "").slice(0, 4));
       return year ? [year, year + 1] : [];
     }))];
     try {
-      const rows = await customerRegisterRows(bin, years, delayMs);
+      const rows = await customerRegisterRows(bin, years, delayMs, deadline);
       for (const check of binChecks) check.registerRows = rows;
     } catch (error) {
+      if (error instanceof HtmlBudgetError) {
+        console.warn("customer registers: HTML time budget reached, the rest waits for the next run");
+        break;
+      }
       failed += 1;
       console.warn(`[customer-register] BIN ${bin}: ${error instanceof Error ? error.message : String(error)}`);
       if (error instanceof PortalThrottledError) break;
@@ -546,11 +554,17 @@ async function fillCustomerRegisters(missing: DealCheck[], delayMs: number): Pro
   return failed;
 }
 
-async function customerRegisterRows(bin: string, years: number[], delayMs: number): Promise<GzRegisterPlanRow[]> {
+async function customerRegisterRows(
+  bin: string,
+  years: number[],
+  delayMs: number,
+  deadline = Number.POSITIVE_INFINITY
+): Promise<GzRegisterPlanRow[]> {
   const filter = [`filter%5Bcustomer%5D=${bin}`, ...years.map((year) => `filter%5Byear%5D%5B%5D=${year}`)].join("&");
   const rows: GzRegisterPlanRow[] = [];
   // The register numbers pages from 1; page=1 is the first page.
   for (let page = 1; ; page++) {
+    if (Date.now() >= deadline) throw new HtmlBudgetError("HTML time budget reached during customer register fetch");
     if (page > REGISTER_MAX_PAGES) throw new Error(`more than ${REGISTER_MAX_PAGES} register pages`);
     const items = await fetchRegisterRows(`${GZ_PORTAL_ORIGIN}/ru/registry/plan?${filter}&count_record=${REGISTER_PAGE_SIZE}&page=${page}`);
     rows.push(...items.flatMap(toRegisterRow));
@@ -579,11 +593,19 @@ function toRegisterRow(item: GoszakupPlanListItem): GzRegisterPlanRow[] {
  * the code a contract on an unindexed revision cannot be matched. Either way
  * a won deal would read «победителя определить не удалось».
  */
-async function fillFromPlanPages(checks: DealCheck[], delayMs: number): Promise<OutcomeCoverageInput["planPages"]> {
+async function fillFromPlanPages(
+  checks: DealCheck[],
+  delayMs: number,
+  deadline = Number.POSITIVE_INFINITY
+): Promise<OutcomeCoverageInput["planPages"]> {
   const pending = checks.filter((check) => (!check.bin || !check.ref.enstruCode) && check.planUrl);
   console.log(`plan pages: pending=${pending.length}`);
   let failed = 0;
   for (const check of pending) {
+    if (Date.now() >= deadline) {
+      console.warn("plan pages: HTML time budget reached, the rest waits for the next run");
+      break;
+    }
     try {
       const detail = parseGoszakupPlanDetailHtml(await fetchPortalPage(check.planUrl!), String(check.ref.pointIds[0] ?? ""));
       const bin = detail?.customer_bin ?? "";
