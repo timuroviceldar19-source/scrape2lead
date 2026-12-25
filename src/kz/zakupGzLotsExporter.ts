@@ -23,6 +23,9 @@ const DEFAULT_OUT_PATH = "exports/gz-lots-latest.xlsx";
 const GZ_SYSTEM_ID = 1;
 /** Вид предмета закупки «Товар» в zakup.gov.kz (2 — Работа, 3 — Услуга). */
 const GOODS_SUBJECT_ID = 1;
+const ALMATY_OFFSET_MS = 5 * 3_600_000;
+const NAIVE_DT_RE = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::(\d{2}))?/;
+const TZ_SUFFIX_RE = /(Z|[+-]\d{2}:?\d{2})$/i;
 
 /** Статусы лотов, считающиеся открытыми по умолчанию (если не заданы в конфиге). */
 const DEFAULT_OPEN_STATUSES = [
@@ -46,6 +49,7 @@ export interface ZakupLotListItem {
   total_price?: number | string | null;
   purchase_method_name?: string | null;
   status_name?: string | null;
+  offer_end_date?: string | null;
   enstru_key?: string | null;
   enstrus?: Array<{ code?: string | null; name_ru?: string | null; short_description_ru?: string | null }> | null;
   purchase_subject_id?: number[] | number | null;
@@ -67,6 +71,7 @@ export interface ZakupGzLotsOptions {
   partialCollection?: boolean;
   maxConsecutiveNetworkFailures?: number;
   pauseMs?: number;
+  now?: Date;
   zakup?: ZakupApiOptions;
   onProgress?: (message: string) => void;
 }
@@ -93,23 +98,37 @@ function matchesAnyStatus(status: string, allowed: Set<string>): boolean {
   return false;
 }
 
+function isOfferExpired(offerEndDate: string | null | undefined, now: Date): boolean {
+  const raw = String(offerEndDate ?? "").trim();
+  if (!raw) return false;
+  let endAlmaty: string | null = null;
+  if (TZ_SUFFIX_RE.test(raw)) {
+    const parsed = Date.parse(raw);
+    if (Number.isFinite(parsed)) {
+      endAlmaty = new Date(parsed + ALMATY_OFFSET_MS).toISOString().slice(0, 19).replace("T", " ");
+    }
+  } else {
+    const match = NAIVE_DT_RE.exec(raw);
+    if (match) endAlmaty = `${match[1]} ${match[2]}:${match[3] ?? "00"}`;
+  }
+  if (!endAlmaty) return false;
+  const nowAlmaty = new Date(now.getTime() + ALMATY_OFFSET_MS).toISOString().slice(0, 19).replace("T", " ");
+  return endAlmaty < nowAlmaty;
+}
+
 function mapZakupLotToRow(item: ZakupLotListItem, query: string): GoszakupLotsNstruRow {
   const cust = item.customers?.[0];
   const lotNumber = String(item.lot_number ?? item.external_id ?? item.id).trim();
-  const announceExt = item.announcement_external_id != null ? String(item.announcement_external_id).trim() : "";
-  const lotExt = item.external_id != null ? String(item.external_id).trim() : "";
-  const announceUrl = announceExt
-    ? `https://procurement.gov.kz/ru/announce/index/${announceExt}`
-    : item.announcement_id
-      ? zakupAnnouncementUrl(item.announcement_id)
+  const announceUrl = item.announcement_id
+    ? zakupAnnouncementUrl(item.announcement_id)
+    : lotNumber
+      ? zakupLotSearchUrl(lotNumber)
       : "";
-  const lotUrl = announceExt && lotExt
-    ? `https://procurement.gov.kz/ru/subpriceoffer/index/${announceExt}/${lotExt}`
-    : item.announcement_id
-      ? zakupAnnouncementUrl(item.announcement_id, item.id)
-      : lotNumber
-        ? zakupLotSearchUrl(lotNumber)
-        : "";
+  const lotUrl = item.announcement_id
+    ? zakupAnnouncementUrl(item.announcement_id, item.id)
+    : lotNumber
+      ? zakupLotSearchUrl(lotNumber)
+      : "";
   const customerUrl = cust?.id ? zakupOrganizationUrl(cust.id) : "";
   const primaryName = String(item.name_ru ?? "").trim();
   const enstruName = String(item.enstrus?.find((entry) => entry?.name_ru?.trim())?.name_ru ?? "").trim();
@@ -159,11 +178,13 @@ export async function exportZakupLotsByNstru(
         { ...options.zakup, pauseMs: options.pauseMs ?? 120 }
       );
       let kept = 0;
+      const now = options.now ?? new Date();
       for (const item of items) {
         if (item.system?.id != null && item.system.id !== GZ_SYSTEM_ID) continue;
         if (!isGoodsPurchaseSubject(item.purchase_subject_id)) continue;
         const status = String(item.status_name ?? "").trim();
         if (!matchesAnyStatus(status, allowedStatuses)) continue;
+        if (isOfferExpired(item.offer_end_date, now)) continue;
         const row = mapZakupLotToRow(item, query);
         if (!row.lot_number) continue;
         if (!byLot.has(row.lot_number)) {

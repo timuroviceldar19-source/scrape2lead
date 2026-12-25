@@ -118,6 +118,26 @@ describe("resolveLiveZakupPlanUrl", () => {
     expect(res.newUrl).toBe("https://zakup.gov.kz/home/plan-items?q=89125477&system_id__in=1");
   });
 
+  it("repairs legacy goszakup.gov.kz/ru/registry/show_plan/:id to live zakup /plan-items/:id", async () => {
+    const fetchFn = mockZakupFetch({
+      details: {
+        "321234567": { status: 200, body: { id: 321234567, external_id: 90466494 } }
+      },
+      searches: {
+        "90466494": {
+          status: 200,
+          results: [{ id: 321234567, external_id: "90466494" }]
+        }
+      }
+    });
+    const res = await resolveLiveZakupPlanUrl("90466494", {
+      currentUrl: "https://goszakup.gov.kz/ru/registry/show_plan/90466494",
+      fetchFn
+    });
+    expect(res.status).toBe("repaired_exact");
+    expect(res.newUrl).toBe("https://zakup.gov.kz/plan-items/321234567");
+  });
+
   it("skips updates on transient 502 error instead of overwriting a valid link", async () => {
     const fetchFn = mockZakupFetch({ details: { "320159283": { status: 502 } } });
     const res = await resolveLiveZakupPlanUrl("89414433", {

@@ -63,7 +63,7 @@ export function isSyntacticallyBrokenPlanUrl(url: string | null | undefined): bo
 }
 
 export function isLegacyOldGoszakupPlanUrl(url: string | null | undefined): boolean {
-  return /^https?:\/\/old\.goszakup\.gov\.kz\/(?:ru|kz)\/registry\/show_plan\//i.test(String(url ?? "").trim());
+  return /^https?:\/\/(?:(?:old|www)\.)?goszakup\.gov\.kz\/(?:ru|kz)\/registry\/show_plan\//i.test(String(url ?? "").trim());
 }
 
 export function isRepairCandidatePlanUrl(url: string | null | undefined): boolean {

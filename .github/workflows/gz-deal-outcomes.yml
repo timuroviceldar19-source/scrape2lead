@@ -1,0 +1,98 @@
+name: GZ deal outcomes
+
+# Проверка итогов закупок по открытым сделкам ГЗ (договоры, статусы планов) и
+# синхронизация изменённых позиций планов.
+#
+# Основной запуск — Cloudflare Worker, слот 08:40 Алматы (03:40 UTC).
+# Казахстан живёт в UTC+5 без перехода на летнее время.
+# Cron ниже (04:40 UTC = 09:40 Алматы) — backstop на случай, если внешний
+# диспетч потерялся. Guard пропускает backstop, если сегодняшний прогон уже
+# успешен или ещё идёт.
+
+on:
+  schedule:
+    - cron: "40 4 * * *"
+  workflow_dispatch:
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      should-run: ${{ steps.check.outputs.should-run }}
+    steps:
+      - name: Skip if a run today already succeeded or is still going
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          SELF_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -eu
+          if [ "$EVENT" != "schedule" ]; then
+            echo "Ручной запуск или внешний диспетч — выполняем безусловно."
+            echo "should-run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          midnight=$(date -u +%Y-%m-%dT00:00:00Z)
+          blocking=$(gh run list --workflow gz-deal-outcomes.yml --limit 30 \
+            --json databaseId,status,conclusion,createdAt \
+            --jq "[.[]
+                   | select(.databaseId != (env.SELF_RUN_ID | tonumber))
+                   | select(.status != \"completed\"
+                            or (.conclusion == \"success\" and .createdAt >= \"$midnight\"))
+                  ] | length")
+          if [ "$blocking" -gt 0 ]; then
+            echo "Сегодня уже есть успешный или активный прогон ($blocking) — backstop пропускаем."
+            echo "should-run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Успешных и активных прогонов нет — запускаем."
+            echo "should-run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  deal-outcomes:
+    needs: guard
+    if: needs.guard.outputs.should-run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    concurrency:
+      group: gz-deal-outcomes
+      cancel-in-progress: false
+    env:
+      TZ: Asia/Almaty
+      BITRIX24_WEBHOOK_URL: ${{ secrets.BITRIX24_WEBHOOK_URL }}
+      GOSZAKUP_TOKEN: ${{ secrets.GOSZAKUP_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Check deal outcomes
+        timeout-minutes: 40
+        continue-on-error: true
+        env:
+          NODE_EXTRA_CA_CERTS: ${{ github.workspace }}/certs/rapidssl-tls-rsa-ca-g1.crt
+        run: npx tsx scripts/check-gz-deal-outcomes.mts --execute --html-budget-min 20 --report logs/gz-deal-outcomes.json
+
+      - name: Sync plan item changes
+        if: always()
+        timeout-minutes: 15
+        env:
+          NODE_EXTRA_CA_CERTS: ${{ github.workspace }}/certs/rapidssl-tls-rsa-ca-g1.crt
+        run: npx tsx scripts/bitrix-sync-gz-plan-items.mts --execute
+
+      - name: Upload outcome report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gz-deal-outcomes-${{ github.run_id }}
+          path: logs/gz-deal-outcomes.json
+          retention-days: 30
+          if-no-files-found: warn

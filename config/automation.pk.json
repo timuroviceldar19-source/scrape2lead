@@ -5,7 +5,7 @@
   "lockPath": "runs/prepare.lock",
   "staleLockMinutes": 180,
   "plansConfig": "config/gz-plans.pk.json",
-  "periodMonths": 6,
+  "periodMonths": 13,
   "lookbackMonths": 1,
   "approvalLimit": null
 }

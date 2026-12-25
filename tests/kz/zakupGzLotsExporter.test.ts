@@ -284,6 +284,69 @@ describe("exportZakupLotsByNstru", () => {
     await wb.xlsx.readFile(outPath);
     expect(String(wb.worksheets[0]!.getRow(2).getCell(3).value)).toBe("89569863-ЗЦП1");
   });
+
+  it("drops expired lots by offer_end_date and emits valid zakupAnnouncementUrl", async () => {
+    const mockFetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          count: 2,
+          next: null,
+          previous: null,
+          results: [
+            {
+              id: 1,
+              external_id: 44110001,
+              announcement_id: 90001,
+              announcement_external_id: 18090001,
+              announcement_number: "18090001-1",
+              lot_number: "90000001-ЗЦП1",
+              name_ru: "Ноутбук",
+              total_price: 2_000_000,
+              status_name: "Опубликован",
+              offer_end_date: "2026-12-20T06:00:00+00:00",
+              system: { id: 1 }
+            },
+            {
+              id: 2,
+              external_id: 44110002,
+              announcement_id: 90002,
+              announcement_external_id: 18090002,
+              announcement_number: "18090002-1",
+              lot_number: "90000002-ЗЦП1",
+              name_ru: "Ноутбук",
+              total_price: 2_500_000,
+              status_name: "Опубликован",
+              offer_end_date: "2026-12-28T06:00:00+00:00",
+              system: { id: 1 }
+            }
+          ]
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    );
+    const outPath = path.join(makeTmpDir(), "lots-expiry.xlsx");
+    const result = await exportZakupLotsByNstru({
+      nstruCodes: ["262011.100.000002"],
+      year: 2026,
+      statuses: ["Опубликован"],
+      minAmount: 500_000,
+      now: new Date("2026-12-25T09:00:00Z"),
+      outPath,
+      pauseMs: 0,
+      zakup: { fetchFn: mockFetch as unknown as typeof fetch, pauseMs: 0 }
+    });
+    expect(result.rows).toBe(1);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.readFile(outPath);
+    const ws = wb.worksheets[0]!;
+    expect(String(ws.getRow(2).getCell(3).value)).toBe("90000002-ЗЦП1");
+    const cellHref = (col: number) => {
+      const v = ws.getRow(2).getCell(col).value as { hyperlink?: string; text?: string } | string;
+      return typeof v === "object" && v ? v.hyperlink ?? v.text : String(v);
+    };
+    expect(cellHref(12)).toBe("https://zakup.gov.kz/announcement/90002#lot-2");
+    expect(cellHref(13)).toBe("https://zakup.gov.kz/announcement/90002");
+  });
 });
 
 describe("evaluateLotDealUpdate status regression guard", () => {

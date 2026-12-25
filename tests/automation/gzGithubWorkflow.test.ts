@@ -27,24 +27,19 @@ describe("GZ GitHub workflow credentials", () => {
 });
 
 describe("GZ deal outcome check", () => {
-  it("runs after the PK collection even when the collection failed", () => {
-    const pk = readWorkflow("gz-daily-pk.yml");
-    const job = pk.slice(pk.indexOf("  deal-outcomes:"));
-
-    expect(job).toContain("needs: [guard, pk-plans]");
-    expect(job).toContain("if: always() && needs.guard.outputs.should-run == 'true'");
-    // dispatch: only when the Worker (or a person) asks for it; schedule backstop keeps it.
-    expect(job).toContain("github.event_name != 'workflow_dispatch' || inputs.deal_outcomes");
-    // A failed check must not fail the run: the backstop and the watchdog read run conclusions.
-    expect(job).toContain("continue-on-error: true");
-    expect(job).toContain("npx tsx scripts/check-gz-deal-outcomes.mts --execute");
-    expect(job).toContain("BITRIX24_WEBHOOK_URL: ${{ secrets.BITRIX24_WEBHOOK_URL }}");
-    expect(job).toContain("GOSZAKUP_TOKEN: ${{ secrets.GOSZAKUP_TOKEN }}");
+  it("runs in standalone gz-deal-outcomes.yml with a schedule backstop and guard", () => {
+    const wf = readWorkflow("gz-deal-outcomes.yml");
+    expect(wf).toContain('cron: "40 4 * * *"');
+    expect(wf).toContain("workflow_dispatch:");
+    expect(wf).toContain("npx tsx scripts/check-gz-deal-outcomes.mts --execute");
+    expect(wf).toContain("npx tsx scripts/bitrix-sync-gz-plan-items.mts --execute");
+    expect(wf).toContain("BITRIX24_WEBHOOK_URL: ${{ secrets.BITRIX24_WEBHOOK_URL }}");
+    expect(wf).toContain("GOSZAKUP_TOKEN: ${{ secrets.GOSZAKUP_TOKEN }}");
   });
 
   it("leaves time for the zakup outcome check and the item sync in one job", () => {
-    const pk = readWorkflow("gz-daily-pk.yml");
-    const job = pk.slice(pk.indexOf("  deal-outcomes:"));
+    const wf = readWorkflow("gz-deal-outcomes.yml");
+    const job = wf.slice(wf.indexOf("  deal-outcomes:"));
     const limit = Number(job.match(/timeout-minutes:\s*(\d+)/)?.[1]);
 
     // On 01.11.2026 the outcome check took 37 min and the item sync 8 min on GitHub runners;
@@ -53,14 +48,11 @@ describe("GZ deal outcome check", () => {
   });
 });
 
-describe("GZ deal outcome dispatch input", () => {
-  it("declares a boolean deal_outcomes input that defaults to true for manual runs", () => {
+describe("GZ deal outcome extracted out of gz-daily-pk.yml", () => {
+  it("keeps gz-daily-pk.yml free of the standalone deal-outcomes job", () => {
     const pk = readWorkflow("gz-daily-pk.yml");
-    const dispatch = pk.slice(pk.indexOf("  workflow_dispatch:"), pk.indexOf("jobs:"));
-
-    expect(dispatch).toContain("deal_outcomes:");
-    expect(dispatch).toContain("type: boolean");
-    expect(dispatch).toContain("default: true");
+    expect(pk).not.toContain("  deal-outcomes:");
+    expect(pk).not.toContain("deal_outcomes:");
   });
 });
 
@@ -114,8 +106,7 @@ describe("GZ portal intermediate certificate", () => {
 
   it("trusts it for the collection and for the deal outcome check", () => {
     expect(readWorkflow("gz-automation-machine.yml")).toContain(envLine);
-    const pk = readWorkflow("gz-daily-pk.yml");
-    expect(pk.slice(pk.indexOf("  deal-outcomes:"))).toContain(envLine);
+    expect(readWorkflow("gz-deal-outcomes.yml")).toContain(envLine);
   });
 });
 

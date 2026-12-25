@@ -20,10 +20,6 @@ on:
         type: choice
         options: ['0', '1', '2', '3']
         default: '0'
-      deal_outcomes:
-        description: "Run the deal outcome check after the collection (the Worker enables it for the morning slot only)"
-        type: boolean
-        default: true
 
 jobs:
   guard:
@@ -92,66 +88,3 @@ jobs:
       BITRIX24_WEBHOOK_URL: ${{ secrets.BITRIX24_WEBHOOK_URL }}
       GOSZAKUP_TOKEN: ${{ secrets.GOSZAKUP_TOKEN }}
       GZ_PROXY_URL: ${{ secrets.GZ_PROXY_URL }}
-
-  # Итоги закупок по открытым сделкам: договор (с кем), статус плана. Пишет
-  # менеджеру комментарий один раз на событие, этапы не двигает. Едет на том
-  # же надёжном триггере, что и сбор, и не зависит от его успеха: договоры
-  # берутся из API, а не из сегодняшней выгрузки.
-  #
-  # continue-on-error: guard и gz-watchdog.yml считают прогон удачным по
-  # conclusion всего run. Сбой этой проверки не должен выглядеть как сбой
-  # сбора и запускать backstop-сбор повторно.
-  deal-outcomes:
-    needs: [guard, pk-plans]
-    # Для event=workflow_dispatch решает вход deal_outcomes: Worker включает его только
-    # в утреннем слоте, иначе при почасовых сборах проверка (35-40 мин) шла бы 9 раз в
-    # день. Ручной запуск по умолчанию выполняет её. Backstop (event=schedule) тоже.
-    if: always() && needs.guard.outputs.should-run == 'true' && (github.event_name != 'workflow_dispatch' || inputs.deal_outcomes)
-    continue-on-error: true
-    runs-on: ubuntu-latest
-    # На zakup проверка итогов идёт ~37 мин, правка товара ~8 мин (01.11.2026). При 40 мин
-    # job обрывался до записи итогов: итоги пишутся в Bitrix только после проверки всех сделок.
-    timeout-minutes: 60
-    concurrency:
-      group: gz-deal-outcomes
-      cancel-in-progress: false
-    env:
-      TZ: Asia/Almaty
-      BITRIX24_WEBHOOK_URL: ${{ secrets.BITRIX24_WEBHOOK_URL }}
-      GOSZAKUP_TOKEN: ${{ secrets.GOSZAKUP_TOKEN }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - run: npm ci
-
-      # Промежуточный сертификат портала: см. комментарий в gz-automation.yml.
-      - name: Check deal outcomes
-        timeout-minutes: 40
-        continue-on-error: true
-        env:
-          NODE_EXTRA_CA_CERTS: ${{ github.workspace }}/certs/rapidssl-tls-rsa-ca-g1.crt
-        run: npx tsx scripts/check-gz-deal-outcomes.mts --execute --html-budget-min 20 --report logs/gz-deal-outcomes.json
-
-      # Заказчик может заменить в пункте плана товар (код ЕНС ТРУ и название), оставив сумму и количество: тогда
-      # сделка оставалась со старым товаром. Скрипт сверяет открытые сделки по плану с действующей версией пункта.
-      # always(): сбой проверки итогов не должен лишать сделки этой правки.
-      - name: Sync plan item changes
-        if: always()
-        timeout-minutes: 15
-        env:
-          NODE_EXTRA_CA_CERTS: ${{ github.workspace }}/certs/rapidssl-tls-rsa-ca-g1.crt
-        run: npx tsx scripts/bitrix-sync-gz-plan-items.mts --execute
-
-      - name: Upload outcome report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: gz-deal-outcomes-${{ github.run_id }}
-          path: logs/gz-deal-outcomes.json
-          retention-days: 30
-          if-no-files-found: warn
