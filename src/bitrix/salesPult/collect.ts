@@ -1,7 +1,7 @@
 import { enrichManagerNames } from "./managerNames.js";
 import { ReadOnlyBitrixClient, flattenBitrixParams } from "../reporting/readOnlyClient.js";
 import { formatSafeErrorStatus } from "./safeLog.js";
-import type { WonLostMismatchDeal } from "./types.js";
+import type { NoNextActionDeal, WonLostMismatchDeal } from "./types.js";
 import {
   toAlmatyEndOfDay,
   toAlmatyStartOfDay,
@@ -36,6 +36,8 @@ export interface CollectPultDataParams {
   /** Non-working days (YYYY-MM-DD) used to age "new" activities in working days. */
   holidays?: string[];
   webhookUserId?: string | null;
+  /** Засчитывать открытые задачи CRM_TASKS_TASK как валидный следующий шаг по сделке (по умолчанию true). */
+  countTasksAsNextAction?: boolean;
 }
 
 export interface UserProfileInfo {
@@ -58,6 +60,8 @@ export interface PultCollectedData {
   userProfiles: Map<string, UserProfileInfo>;
   taskErrorsByManager: Map<string, string>;
   outcomeMismatches: WonLostMismatchDeal[];
+  /** Открытые сделки без следующего запланированного шага по каждому менеджеру. */
+  noNextActionByManager?: Map<string, NoNextActionDeal[]>;
 }
 
 interface RawHistoryItem extends Record<string, unknown> {
@@ -798,6 +802,91 @@ export async function collectPultData(params: CollectPultDataParams): Promise<Pu
     debtsByManager.set(mId, debts);
   }
 
+  // 10. Открытые сделки без следующего запланированного шага (воронки topTaskCategories)
+  const noNextActionByManager = new Map<string, NoNextActionDeal[]>();
+  const categories = topTaskCategories && topTaskCategories.length > 0 ? topTaskCategories : [9, 41, 43];
+  const countTasksAsNextAction = params.countTasksAsNextAction !== false;
+  if (managerIds.length > 0) {
+    try {
+      const numericIds = managerIds.map(Number).filter((n) => Number.isFinite(n));
+      const openDeals = await client.listAllBatched<RawDealItem>("crm.deal.list", {
+        filter: {
+          ASSIGNED_BY_ID: numericIds,
+          CLOSED: "N",
+          STAGE_SEMANTIC_ID: "P",
+          CATEGORY_ID: categories
+        },
+        select: DEAL_SELECT_FIELDS
+      });
+
+      const openDealIds = new Set(openDeals.map((d) => String(d.ID)));
+      const dealsWithNextAction = new Set<string>();
+      if (openDealIds.size > 0) {
+        const openActivities = await client.listAllBatched<RawActivityItem>("crm.activity.list", {
+          filter: {
+            COMPLETED: "N",
+            OWNER_TYPE_ID: 2,
+            RESPONSIBLE_ID: numericIds
+          },
+          select: ["ID", "OWNER_ID", "OWNER_TYPE_ID", "PROVIDER_ID"]
+        });
+        for (const a of openActivities) {
+          const provider = String(a.PROVIDER_ID ?? "");
+          if (provider === "VOXIMPLANT_CALL") continue;
+          if (!countTasksAsNextAction && provider === "CRM_TASKS_TASK") continue;
+          const ownerId = String(a.OWNER_ID ?? "");
+          if (ownerId && openDealIds.has(ownerId)) dealsWithNextAction.add(ownerId);
+        }
+      }
+
+      const terminalOutcomeRe = /^(?:won|partner|lost|failed|cancelled|repurposed|terminated):/i;
+      const passedStatusSet = new Set([
+        "проект договора", "договор действует", "закупка состоялась", "договор заключен",
+        "исполнен", "отказ от закупки", "отменен", "договор изменен",
+        "договор частично исполнен", "договор не исполнен. нет платежей"
+      ]);
+
+      for (const r of openDeals) {
+        const id = String(r.ID);
+        if (dealsWithNextAction.has(id)) continue;
+        const outcome = String(r.UF_CRM_S2L_GZ_OUTCOME ?? "").trim();
+        if (outcome && terminalOutcomeRe.test(outcome)) continue;
+        const planStatus = String(r.UF_CRM_PLAN_STATUS ?? "").trim();
+        if (planStatus && passedStatusSet.has(planStatus.toLowerCase())) continue;
+
+        const mId = String(r.ASSIGNED_BY_ID ?? "");
+        const list = noNextActionByManager.get(mId) ?? [];
+        const amountNum = parseFloat(String(r.OPPORTUNITY ?? "0").replace(/\s+/g, ""));
+        const planNumber =
+          String(r.UF_CRM_PLAN_ID ?? "").trim() ||
+          String(r.UF_CRM_1782386293000_IU_XLS ?? "").trim() ||
+          String(r.TITLE ?? "").match(/\[GZ\s*(\d+)\]/i)?.[1] ||
+          null;
+        list.push({
+          id,
+          title: String(r.TITLE ?? `Сделка #${id}`).trim(),
+          amount: Number.isFinite(amountNum) ? amountNum : 0,
+          categoryId: r.CATEGORY_ID,
+          stageId: r.STAGE_ID,
+          planNumber,
+          planMonth: String(r.UF_CRM_1715597726664 ?? "").trim() || null,
+          planStatus: planStatus || null,
+          dateCreate: r.DATE_CREATE ? String(r.DATE_CREATE) : null
+        });
+        noNextActionByManager.set(mId, list);
+      }
+
+      for (const [mId, list] of noNextActionByManager.entries()) {
+        noNextActionByManager.set(
+          mId,
+          list.sort((a, b) => b.amount - a.amount).slice(0, DEBT_LIST_LIMIT)
+        );
+      }
+    } catch (err) {
+      console.warn(`[collectPultData] Не удалось загрузить сделки без след. шага (${formatSafeErrorStatus(err)})`);
+    }
+  }
+
   return {
     asOfDate: toDate,
     calls,
@@ -810,6 +899,7 @@ export async function collectPultData(params: CollectPultDataParams): Promise<Pu
     debtsByManager,
     userProfiles,
     taskErrorsByManager,
-    outcomeMismatches
+    outcomeMismatches,
+    noNextActionByManager
   };
 }

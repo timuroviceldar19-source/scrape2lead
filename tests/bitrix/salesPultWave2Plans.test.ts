@@ -629,7 +629,9 @@ describe("W2-C: вид менеджера (VIEWER) — тот же разрез 
     expect(variant!.pult.viewer).toMatchObject({ kind: "manager", managerId: "s" });
     expect(variant!.pult.plans?.ip?.monthViews?.["2026-11"]?.cut.inWork).toEqual({ sum: 217700000, count: 19 });
     expect(variant!.pult.plans?.ip?.monthViews?.["2026-11"]?.funnel.lots).toEqual({ sum: 106800000, count: 6 });
-    const html = renderManagerVariant(variant!).index;
+    const rendered = renderManagerVariant(variant!);
+    expect(rendered.index).toContain("HUNTER");
+    const html = rendered.detail;
     const payload = JSON.parse(/const PAYLOAD = (.*?);\s*const VIEW/s.exec(html)![1]) as {
       viewer?: { kind?: string }; plans?: { asOf: string; ip?: { total: { sum: number; count: number } } };
     };

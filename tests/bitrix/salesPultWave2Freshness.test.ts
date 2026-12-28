@@ -540,7 +540,8 @@ describe("wave 2 freshness: Playwright (1440 и 375 px)", () => {
         expect(variant.pult.radar).toBeNull();
         expect(variant.pult.competitors).toBeNull();
         const renderedViewer = renderManagerVariant(variant);
-        await setPageHtml(page, renderedViewer.index);
+        expect(renderedViewer.index).not.toContain("Борис");
+        await setPageHtml(page, renderedViewer.detail);
         expect(await page.locator('.sections a[data-t="radar"]').count()).toBe(0);
         expect(await page.locator('.sections a[data-t="competitors"]').count()).toBe(0);
         expect(await page.locator('.sections a[href="./fin.html"]').count()).toBe(0);

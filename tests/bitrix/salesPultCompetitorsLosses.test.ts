@@ -148,12 +148,13 @@ describe("«Конкуренты»: блок «Потери по причина�
     // Данных нет и в самой странице (код вкладки общий, поэтому проверяем данные, а не подписи в JS)
     for (const needle of ['"losses"', '"byReason"', "LS-1", "Соперник Гамма"]) {
       expect(rendered.index).not.toContain(needle);
+      expect(rendered.detail).not.toContain(needle);
       expect(rendered.reg).not.toContain(needle);
     }
 
     const { page, errors } = await openPage(browser, 1440);
     try {
-      await page.setContent(rendered.index);
+      await page.setContent(rendered.detail);
       expect(await page.locator('.sections a[data-t="competitors"]').count()).toBe(0);
       await page.evaluate(() => { location.hash = "#competitors-ip"; });
       await page.waitForTimeout(150);

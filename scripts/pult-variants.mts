@@ -145,6 +145,7 @@ export function deployPultVariants(
           }
           const pages = renderManagerVariant(variant);
           write(`m${managerId}`, "index.html", pages.index);
+          write(`m${managerId}`, "detail.html", pages.detail);
           write(`m${managerId}`, "reg.html", pages.reg);
           copyMarketFiles(marketSrcDir, path.join(outDir, "_r", `m${managerId}`, "market"));
           // Общие страницы «Поставщики» и «Рынок» кладём менеджеру без тупиковых «Финансы»/«Конкуренты».

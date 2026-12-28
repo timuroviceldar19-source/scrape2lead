@@ -3,7 +3,8 @@ import type {
   PultGroupView,
   PultManagerView,
   TargetsConfig,
-  PaceContext
+  PaceContext,
+  ManagerAbsence
 } from "./types.js";
 import { fmtNumber, fmtNumber1, plural } from "./format.js";
 
@@ -14,8 +15,55 @@ export const DEFAULT_HOLIDAYS = new Set([
   "2026-07-06",
   "2026-08-30",
   "2026-10-25", "2026-10-26",
-  "2026-12-16"
+  "2026-12-16",
+  "2027-01-01", "2027-01-02", "2027-01-04", "2027-01-07",
+  "2027-03-08", "2027-03-21", "2027-03-22", "2027-03-23", "2027-03-24",
+  "2027-05-01", "2027-05-03", "2027-05-07", "2027-05-09", "2027-05-10",
+  "2027-07-06",
+  "2027-08-30",
+  "2027-10-25",
+  "2027-12-16"
 ]);
+
+/** Разворачивает интервалы отпусков/больничных (YYYY-MM-DD..YYYY-MM-DD) в набор нерабочих дат. */
+export function expandAbsenceDates(absences?: readonly ManagerAbsence[]): Set<string> {
+  const res = new Set<string>();
+  if (!absences?.length) return res;
+  const isoRe = /^(\d{4})-(\d{2})-(\d{2})$/;
+  for (const item of absences) {
+    const mFrom = isoRe.exec(item.from);
+    const mTo = isoRe.exec(item.to);
+    if (!mFrom || !mTo) continue;
+    const startMs = Date.UTC(Number(mFrom[1]), Number(mFrom[2]) - 1, Number(mFrom[3]));
+    const endMs = Date.UTC(Number(mTo[1]), Number(mTo[2]) - 1, Number(mTo[3]));
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) continue;
+    const maxDays = 90;
+    for (let i = 0; i <= maxDays; i++) {
+      const t = startMs + i * 86_400_000;
+      if (t > endMs) break;
+      const d = new Date(t);
+      res.add(
+        `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`
+      );
+    }
+  }
+  return res;
+}
+
+/** Расчёт рабочего календаря и темпа с учётом личных отсутствий менеджера. */
+export function calculatePersonalPace(
+  asOfDate: string,
+  generatedAt: string,
+  holidaysList?: string[] | Set<string>,
+  absences?: readonly ManagerAbsence[]
+): PaceContext {
+  const base = holidaysList instanceof Set ? holidaysList : holidaysList ? new Set(holidaysList) : DEFAULT_HOLIDAYS;
+  const personalDays = expandAbsenceDates(absences);
+  if (personalDays.size === 0) return calculatePace(asOfDate, generatedAt, base);
+  const merged = new Set<string>(base);
+  for (const d of personalDays) merged.add(d);
+  return calculatePace(asOfDate, generatedAt, merged);
+}
 
 export function isWorkDay(
   year: number,

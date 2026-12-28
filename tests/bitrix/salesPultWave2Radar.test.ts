@@ -710,7 +710,7 @@ describe("Wave 2 Radar Browser UI: KPI поиска и ?q= в hash", () => {
       const { pult, reg } = wave2Payloads();
       const variant = buildManagerVariant({ pult, reg, planDeals: [], managerId: "s" })!;
       const pages = renderManagerVariant(variant);
-      const url = writePage(`wave2-manager-${width}.html`, pages.index);
+      const url = writePage(`wave2-manager-${width}.html`, pages.detail);
       writePage(`wave2-manager-reg-${width}.html`, pages.reg);
       const { page, errors } = await openPage(width, { me: "t" });
       try {

@@ -90,13 +90,15 @@ export interface PultConfig {
   chatDialogId: string;
   pultUrl: string;
   proposalsTracked?: boolean;
+  meetingsTracked?: boolean;
   maxOverdueDays?: number;
   topTaskCategories?: number[];
+  hunter?: import("../src/bitrix/salesPult/types.js").HunterConfig;
   holidays?: string[];
   targets: {
-    daily: { calls: number; proposals: number; contracts: number };
-    weekly: { calls: number; proposals: number; contracts: number };
-    monthly: { calls: number; proposals: number; contracts: number };
+    daily: { calls: number; meetings?: number; proposals: number; contracts: number };
+    weekly: { calls: number; meetings?: number; proposals: number; contracts: number };
+    monthly: { calls: number; meetings?: number; proposals: number; contracts: number };
   };
   stages: {
     proposals: string[];
@@ -687,7 +689,8 @@ export async function runSalesPult(args: string[], options?: SalesPultRunOptions
     maxOverdueDays: config.maxOverdueDays ?? 30,
     topTaskCategories: config.topTaskCategories,
     holidays: config.holidays,
-    webhookUserId
+    webhookUserId,
+    countTasksAsNextAction: config.hunter?.countTasksAsNextAction ?? true
   });
 
   // Check and report activity loading errors (anonymized count only)
@@ -734,6 +737,7 @@ export async function runSalesPult(args: string[], options?: SalesPultRunOptions
   if (mode === "site") {
     console.log("[Sales Pult] Генерация веб-пульта...");
 
+    const monthDates = getMonthDates(todayAlmaty);
     const groupsView: PultGroupView[] = config.groups.map((g) => ({
       id: g.id,
       name: g.name,
@@ -741,19 +745,32 @@ export async function runSalesPult(args: string[], options?: SalesPultRunOptions
         const rollups = rollupsByManager.get(m.id)!;
         const topTasks = topTasksByManager.get(m.id) || [];
         const profile = collected.userProfiles.get(m.id);
+        const daily = monthDates.map((dateStr) => {
+          const dm = dailyMetricsList.find((item) => item.managerId === m.id && item.date === dateStr);
+          return {
+            date: dateStr,
+            calls: dm?.calls.successful ?? 0,
+            attempts: dm?.calls.totalAttempts ?? 0,
+            minutes: dm?.calls.durationMinutes ?? 0,
+            proposals: dm?.proposals.uniqueDealsCount ?? 0,
+            contracts: dm?.contracts.uniqueDealsCount ?? 0,
+            amount: dm?.contracts.totalAmount ?? 0
+          };
+        });
         return {
           id: m.id,
           name: profile?.name || m.name,
           active: profile?.active ?? true,
           rollups,
           topTasks,
-          debts: collected.debtsByManager.get(m.id)
+          debts: collected.debtsByManager.get(m.id),
+          noNextActionDeals: collected.noNextActionByManager?.get(m.id) ?? [],
+          daily
         };
       })
     }));
 
     // Dynamics by day for the month
-    const monthDates = getMonthDates(todayAlmaty);
     const dynamics: DayDynamic[] = monthDates.map((dateStr) => {
       const dayMetrics = dailyMetricsList.filter((m) => m.date === dateStr);
       const calls = dayMetrics.reduce((s, m) => s + m.calls.successful, 0);
@@ -922,6 +939,8 @@ export async function runSalesPult(args: string[], options?: SalesPultRunOptions
       portal: config.portal,
       pultUrl: config.pultUrl,
       proposalsTracked: config.proposalsTracked ?? false,
+      meetingsTracked: config.meetingsTracked ?? false,
+      ...(config.hunter ? { hunterConfig: config.hunter } : {}),
       targets: config.targets,
       callsAvailable: collected.callsAvailable,
       callsError: collected.callsError,

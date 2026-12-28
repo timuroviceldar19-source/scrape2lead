@@ -178,7 +178,7 @@ describe("Радар: живые таймеры и пропущенные сро
       const { pult, reg } = samplePayloads();
       const variant = buildManagerVariant({ pult, reg, planDeals: [], managerId: "s" })!;
       const pages = renderManagerVariant(variant);
-      const url = writePage(`manager-${width}.html`, pages.index);
+      const url = writePage(`manager-${width}.html`, pages.detail);
       const regUrl = writePage(`manager-reg-${width}.html`, pages.reg);
       const { page, errors } = await openPage(width, { clock: true, me: "t" });
       try {
