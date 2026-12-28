@@ -266,7 +266,8 @@ describe("W1-K: браузерные сторожа (менеджер, дипл�
       pult: structuredClone(s.payload), reg: s.reg, planDeals: [], managerId: "s", aliases: s.aliases
     })!;
     const managerHtml = renderManagerVariant(manager);
-    routes.set("/manager.html", { body: managerHtml.index, type: "text/html; charset=utf-8" });
+    routes.set("/manager.html", { body: managerHtml.detail, type: "text/html; charset=utf-8" });
+    routes.set("/manager-hunter.html", { body: managerHtml.index, type: "text/html; charset=utf-8" });
     routes.set("/manager-reg.html", { body: managerHtml.reg, type: "text/html; charset=utf-8" });
 
     const suppliersPayload: SuppliersCatalogPayload = {

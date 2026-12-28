@@ -17,11 +17,14 @@ export interface GateDeps {
   now?: () => number;
 }
 
-type Page = "index" | "reg" | "fin" | "fin-reports" | "suppliers" | "market";
+type Page = "index" | "detail" | "reg" | "fin" | "fin-reports" | "suppliers" | "market";
 
 const PAGES: Record<string, Page> = {
   "/": "index",
   "/index.html": "index",
+  "/detail": "detail",
+  "/detail/": "detail",
+  "/detail.html": "detail",
   "/reg": "reg",
   "/reg/": "reg",
   "/reg.html": "reg",

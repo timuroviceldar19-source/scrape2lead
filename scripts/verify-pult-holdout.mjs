@@ -1,6 +1,7 @@
 // Run with: npx tsx scripts/verify-pult-holdout.mjs
 import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 import { chromium } from "playwright";
@@ -21,8 +22,9 @@ import { buildManagerVariant, renderManagerVariant, stripManagerDeadLinks } from
 import { buildRopVariant, renderRopVariant } from "../src/bitrix/salesPult/variants/rop.js";
 import { buildRtoVariant, renderRtoVariant } from "../src/bitrix/salesPult/variants/rto.js";
 
-const ARTIFACT_SCRATCH = "C:\\Users\\Madara\\.gemini\\antigravity\\brain\\47394e93-f07e-425c-a650-c04da3794673\\scratch";
-const OUT_DIR = path.join(ARTIFACT_SCRATCH, "pult-holdout-dist");
+const OUT_DIR = process.env.PULT_HOLDOUT_DIR
+  ? path.resolve(process.env.PULT_HOLDOUT_DIR)
+  : path.join(os.tmpdir(), "pult-holdout-dist");
 const PORTAL = "https://crm.holdout.invalid";
 const MONTHS_15 = [
   "2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06",
@@ -1034,7 +1036,7 @@ async function main() {
       { file: "market.html", hashes: ["#ip", "#kt"] }
     ]},
     { role: "manager", pages: [
-      { file: "index.html", hashes: ["#pult", "#radar-ip", "#plans-ip"] },
+      { file: "index.html", hashes: ["#day", "#results", "#opportunities"] },
       { file: "reg.html", hashes: [""] },
       { file: "market.html", hashes: ["#ip", "#kt"] }
     ]}
@@ -1190,6 +1192,23 @@ async function main() {
       gates.functional.push(`Expired lot 51005 active badge check failed: ${JSON.stringify(lotChecks)}`);
     }
 
+    // Hunter dashboard functional holdout (3 tabs, period toggle, zero dead hrefs, collapsed analytics)
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${baseUrl}/manager/index.html#day`, { waitUntil: "domcontentloaded" });
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 80)));
+    const hunterCheck = await page.evaluate(() => {
+      const tabs = document.querySelectorAll(".hunter-nav a[data-htab]").length;
+      const commercialVisible = !!document.getElementById("commercialStrip")?.getBoundingClientRect().height;
+      const badHrefs = [...document.querySelectorAll("a[href]")].map((a) => a.getAttribute("href") || "")
+        .filter((h) => !h || h.includes("undefined") || h.includes("null") || h.includes("fin.html") || h.includes("fin-reports.html") || h.includes("competitors"));
+      const chatText = document.getElementById("chatReportPre")?.textContent?.trim() || "";
+      const analyticsOpen = !!document.getElementById("oppAnalyticsDrawer")?.hasAttribute("open");
+      return { tabs, commercialVisible, badHrefs, hasChat: chatText.length > 20, analyticsOpen };
+    });
+    if (hunterCheck.tabs !== 3 || !hunterCheck.commercialVisible || hunterCheck.badHrefs.length > 0 || !hunterCheck.hasChat || hunterCheck.analyticsOpen) {
+      gates.functional.push(`Hunter holdout failed: ${JSON.stringify(hunterCheck)}`);
+    }
+
     // Check CSS files for undefined custom properties (also include JS-injected inline --var: declarations)
     const cssDir = path.resolve("src/bitrix/salesPult/page");
     const definedVars = new Set();
@@ -1213,18 +1232,26 @@ async function main() {
       }
     }
 
-    // Save 2 crisp verification screenshots (clear pult-me first so full radar renders!)
+    // Save crisp verification screenshots (clear pult-me first so full radar renders!)
     await page.setViewportSize({ width: 1150, height: 900 });
     await page.goto(`${baseUrl}/full/index.html#plans-ip/2026-all`, { waitUntil: "domcontentloaded" });
     await page.evaluate(() => { localStorage.removeItem("pult-me"); });
     await page.evaluate(() => new Promise((r) => setTimeout(r, 200)));
-    await page.screenshot({ path: path.join(ARTIFACT_SCRATCH, "holdout-plans-1150x900.png"), fullPage: false });
+    await page.screenshot({ path: path.join(OUT_DIR, "holdout-plans-1150x900.png"), fullPage: false });
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`${baseUrl}/full/index.html`, { waitUntil: "domcontentloaded" });
     await page.evaluate(() => { localStorage.removeItem("pult-me"); location.hash = "#radar-ip"; });
     await page.evaluate(() => new Promise((r) => setTimeout(r, 200)));
-    await page.screenshot({ path: path.join(ARTIFACT_SCRATCH, "holdout-radar-1440x900.png"), fullPage: false });
+    await page.screenshot({ path: path.join(OUT_DIR, "holdout-radar-1440x900.png"), fullPage: false });
+
+    await page.goto(`${baseUrl}/manager/index.html#day`, { waitUntil: "domcontentloaded" });
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 150)));
+    await page.screenshot({ path: path.join(OUT_DIR, "holdout-hunter-1440x900.png"), fullPage: false });
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 150)));
+    await page.screenshot({ path: path.join(OUT_DIR, "holdout-hunter-375x812.png"), fullPage: false });
 
     await context.close();
   } finally {
@@ -1247,7 +1274,7 @@ async function main() {
       if (list.length > 12) console.log(`  ... and ${list.length - 12} more`);
     }
   }
-  console.log(`Screenshots saved in: ${ARTIFACT_SCRATCH}`);
+  console.log(`Screenshots saved in: ${OUT_DIR}`);
   process.exit(failed > 0 ? 1 : 0);
 }
 

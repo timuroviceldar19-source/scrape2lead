@@ -195,8 +195,8 @@ describe("вид менеджера: данные", () => {
       for (const link of dead) expect(shell, `${name}: ${link}`).not.toContain(link);
       expect(shell, `${name}: suppliers`).toContain('href="./suppliers.html"');
     }
-    // Менеджеру остаются доступные разделы: «Сегодня», «Радар», «Планы», «Рынок», «Выручка», «Поставщики».
-    for (const keep of ['href="#pult"', 'href="#radar-ip"', 'href="#plans-ip"', 'href="./market.html"', 'href="./reg.html"']) {
+    // Менеджеру доступны 3 вкладки личного дашборда («Мой день», «Мои результаты», «Мои возможности») + Реестр ОП, Рынок, Поставщики.
+    for (const keep of ['href="#day"', 'href="#results"', 'href="#opportunities"', 'href="./reg.html"', 'href="./market.html"', 'href="./suppliers.html"']) {
       expect(pages.index, keep).toContain(keep);
     }
     for (const keep of ['href="./#pult"', 'href="./#radar-ip"', 'href="./#plans-ip"', 'href="./market.html"', 'href="./reg.html"']) {
@@ -217,7 +217,7 @@ describe("вид менеджера: страницы", () => {
   afterAll(async () => { await browser?.close(); });
 
   for (const width of [1440, 375]) {
-    it(`пульт закреплён за менеджером, «Радар» свой, на ${width}`, async () => {
+    it(`личный дашборд хантера: 3 вкладки, переключение периода, без утечек, на ${width}`, async () => {
       const s = sample();
       const pages = renderManagerVariant(buildManagerVariant({ pult: s.payload, reg: s.reg, planDeals: s.planDeals, managerId: "s", aliases: s.aliases })!);
       const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
@@ -225,19 +225,31 @@ describe("вид менеджера: страницы", () => {
       try {
         await page.addInitScript(() => { try { localStorage.setItem("pult-me", "t"); } catch { /* нет хранилища */ } });
         await page.setContent(pages.index);
-        const select = page.locator("#meSelect");
-        expect(await select.inputValue()).toBe("s");
-        expect(await select.isDisabled()).toBe(true);
-        expect(await select.locator("option").allTextContents()).toEqual(["Алия Тестовая"]);
-        expect(await page.locator('.sections a[data-t="radar"]').count()).toBe(1);
-        expect(await page.locator("#sales .team-all").count()).toBe(0);
-        expect(await page.locator("#tasks").innerText()).toContain("Задача Алии");
+        expect(await page.locator("#hunterName").innerText()).toBe("Алия Тестовая");
+        expect(await page.locator(".hunter-nav a[data-htab]").count()).toBe(3);
+        expect(await page.locator("#tab-day").getAttribute("class")).toContain("on");
+        expect(await page.locator("#commercialStrip").isVisible()).toBe(true);
+        expect(await page.locator("#topActionsList").innerText()).toContain("Задача Алии");
         expect(await page.locator("body").innerText()).not.toContain("Борис");
+
+        // Переключение периода активности сохраняет месячную коммерческую полосу видимой
+        await page.locator('#activityPeriodSeg button[data-ap="week"]').click();
+        expect(await page.locator('#activityPeriodSeg button[data-ap="week"]').getAttribute("aria-pressed")).toBe("true");
+        expect(await page.locator("#commercialStrip").isVisible()).toBe(true);
+
+        // Вкладка «Мои результаты»: отчёт для чата и динамика
+        await page.locator('.hunter-nav a[data-htab="results"]').click();
+        expect(await page.locator("#tab-results").getAttribute("class")).toContain("on");
+        expect(await page.locator("#chatReportPre").innerText()).toContain("Алия Тестовая");
+        expect(await page.locator("body").innerText()).not.toContain("Борис");
+
+        // Вкладка «Мои возможности» (в т.ч. через legacy-хэш #radar-ip)
         await page.evaluate(() => { location.hash = "#radar-ip"; });
-        await page.waitForTimeout(200);
-        expect(await page.locator("#tab-radar-ip").getAttribute("class")).toContain("on");
-        expect(await page.locator("#tab-radar-ip button[data-radar-mgr]").count()).toBe(0);
+        await page.waitForTimeout(100);
+        expect(await page.locator("#tab-opportunities").getAttribute("class")).toContain("on");
+        expect(await page.locator("#oppAnalyticsDrawer").evaluate((el) => (el as HTMLDetailsElement).open)).toBe(false);
         expect(await page.locator("body").innerText()).not.toContain("Борис");
+
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         expect(errors).toEqual([]);
       } finally { await page.close(); }
@@ -308,8 +320,8 @@ describe("вид менеджера: сборка вариантов при вы
     } };
     const { res, out } = run(config);
     expect(res.status, res.stderr).toBe(0);
-    // «Финансы» — только в полном виде, менеджеру не собираются
-    expect(ls(out)).toEqual(["_r/all/fin.html", "_r/all/index.html", "_r/all/reg.html", "_r/ms/index.html", "_r/ms/reg.html"]);
+    // «Финансы» — только в полном виде, менеджеру не собираются; у менеджера есть главная хантера (index), детализация (detail) и выручка (reg)
+    expect(ls(out)).toEqual(["_r/all/fin.html", "_r/all/index.html", "_r/all/reg.html", "_r/ms/detail.html", "_r/ms/index.html", "_r/ms/reg.html"]);
     const html = fs.readFileSync(path.join(out, "_r/ms/index.html"), "utf8");
     expect(html).toContain("Задача Алии");
     expect(html).not.toContain("Борис");

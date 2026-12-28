@@ -86,7 +86,11 @@ describe("пульс менеджера из его личного радара 
     expect(pulse.items.map((i) => i.key)).toEqual(["tender-today-ip"]);
     expect(pulse.items[0].href).toBe("#radar-ip?f=today");
     expect(pulse.missing).toEqual([]);
-    const html = renderManagerVariant(variant).index;
+    const pages = renderManagerVariant(variant);
+    expect(pages.index).toContain("LOT-501");
+    expect(pages.index).not.toContain("LOT-502");
+    expect(pages.index).not.toContain("Борис Тестовый");
+    const html = pages.detail;
     expect(html).toContain("LOT-501");
     expect(html).not.toContain("LOT-502");
     expect(html).not.toContain("Борис Тестовый");

@@ -181,7 +181,9 @@ it.each([375, 1440])("Радар и вариант менеджера на %s px
     const managerFile = path.join(dir, "manager.html");
     fs.writeFileSync(fullFile, renderPultHtml(payload));
     const manager = buildManagerVariant({ pult: payload, reg, planDeals, managerId: "s" })!;
-    fs.writeFileSync(managerFile, renderManagerVariant(manager).index);
+    const renderedManager = renderManagerVariant(manager);
+    expect(renderedManager.index).not.toContain("Макет из объявления");
+    fs.writeFileSync(managerFile, renderedManager.detail);
     const page = await browser.newPage({ viewport: { width, height: 900 } });
     await page.route("https://fonts.googleapis.com/**", route => route.abort());
     const errors: string[] = [];

@@ -326,9 +326,10 @@ describe("Вкладка «Конкуренты» в браузере и вар�
     expect(JSON.stringify(variant)).not.toContain("Соперник Альфа");
 
     const rendered = renderManagerVariant(variant);
+    expect(rendered.index).not.toContain("Соперник Альфа");
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
     try {
-      await page.setContent(rendered.index);
+      await page.setContent(rendered.detail);
       expect(await page.locator('.sections a[data-t="competitors"]').count()).toBe(0);
       await page.evaluate(() => { location.hash = "#competitors-ip"; });
       await page.waitForTimeout(150);

@@ -158,8 +158,8 @@ describe("wave 1 shell: urgent jump, TV removal & auto-refresh", () => {
 
     routes.set("/index.html", renderPultHtml(sample.payload));
     routes.set("/empty.html", renderPultHtml(emptyPayload));
-    routes.set("/viewer-urgent.html", viewerAliya.index);
-    routes.set("/viewer-clean.html", viewerBoris.index);
+    routes.set("/viewer-urgent.html", viewerAliya.detail);
+    routes.set("/viewer-clean.html", viewerBoris.detail);
 
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "pult-wave1-shell-"));
     fs.writeFileSync(path.join(tempDir, "index.html"), routes.get("/index.html")!, "utf8");

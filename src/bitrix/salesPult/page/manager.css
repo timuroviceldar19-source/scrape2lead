@@ -1,0 +1,965 @@
+/* Личный дашборд хантера — слой поверх токенов pult.css */
+
+.hunter-page {
+  padding-bottom: 48px;
+}
+
+.hunter-nav {
+  align-items: center;
+}
+
+.hunter-nav a[data-htab] {
+  position: relative;
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+.hunter-nav a[data-htab].on {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.hunter-nav a[data-htab].on::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: -2px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--ink);
+}
+
+.hunter-nav .nav-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--rule-2);
+  margin: 0 4px;
+  flex-shrink: 0;
+}
+
+.hunter-nav a.nav-ext {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.hunter-nav a.nav-ext:hover {
+  color: var(--ink);
+}
+
+/* Верхняя постоянная коммерческая полоса */
+.hunter-shell {
+  padding-top: 14px;
+  margin-bottom: 18px;
+}
+
+.hunter-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.hunter-who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hunter-name {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+}
+
+.hunter-sep {
+  color: var(--rule-3);
+}
+
+.hunter-fresh-line {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink-3);
+}
+
+.hunter-absence-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-family: var(--mono);
+  font-size: 11px;
+  background: var(--warn-t);
+  color: var(--warn-ink);
+  border: 1px solid rgba(180, 83, 9, 0.25);
+}
+
+.hunter-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.hkpi {
+  background: var(--sheet);
+  border: 1px solid var(--rule-2);
+  border-radius: 10px;
+  padding: 13px 15px;
+  box-shadow: var(--card-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.hkpi.is-good { border-top: 3px solid var(--good); }
+.hkpi.is-warn { border-top: 3px solid var(--warn); }
+.hkpi.is-bad  { border-top: 3px solid var(--bad); }
+.hkpi.is-idle { border-top: 3px solid var(--rule-3); }
+
+.hkpi-label {
+  font-family: var(--mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-3);
+}
+
+.hkpi-val {
+  font-family: var(--mono);
+  font-feature-settings: "tnum" 1, "zero" 0;
+  font-size: 21px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hkpi-val.good { color: var(--good-ink); }
+.hkpi-val.warn { color: var(--warn-ink); }
+.hkpi-val.bad  { color: var(--bad-ink); }
+
+.hkpi-sub {
+  font-size: 12px;
+  color: var(--ink-2);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hkpi-bar {
+  position: relative;
+  height: 5px;
+  background: var(--rule);
+  border-radius: 999px;
+  overflow: visible;
+  margin-top: 4px;
+}
+
+.hkpi-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--ink);
+}
+
+.hkpi-bar > span.good { background: var(--good); }
+.hkpi-bar > span.warn { background: var(--warn); }
+.hkpi-bar > span.bad  { background: var(--bad); }
+
+.hkpi-bar > b {
+  position: absolute;
+  top: -3px;
+  width: 2px;
+  height: 11px;
+  background: var(--ink);
+  border-radius: 1px;
+}
+
+/* Полоса-подсказка темпа */
+.hunter-coach {
+  background: var(--sheet);
+  border: 1px solid var(--rule-2);
+  border-left: 4px solid var(--ink-3);
+  border-radius: 10px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  box-shadow: var(--card-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.hunter-coach.good { border-left-color: var(--good); background: var(--good-t); }
+.hunter-coach.warn { border-left-color: var(--warn); background: var(--warn-t); }
+.hunter-coach.bad  { border-left-color: var(--bad);  background: var(--bad-t); }
+
+.hunter-coach-main {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.hunter-coach-sub {
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+/* Основная сетка вкладки «Мой день» */
+.hunter-day-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.32fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.hunter-right-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.hunter-panel {
+  background: var(--sheet);
+  border: 1px solid var(--rule-2);
+  border-radius: 10px;
+  padding: 16px 18px;
+  box-shadow: var(--card-shadow);
+  min-width: 0;
+}
+
+#tab-results .hunter-panel + .hunter-panel,
+#tab-opportunities .hunter-panel + .hunter-panel {
+  margin-top: 16px;
+}
+
+.hunter-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.hunter-panel-head--wrap {
+  flex-wrap: wrap;
+}
+
+.hunter-panel-head h2 {
+  display: inline;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0;
+}
+
+.hunter-panel-head .idx {
+  margin-right: 8px;
+}
+
+.hunter-head-meta {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+/* Сегментированные переключатели */
+.hunter-seg {
+  display: inline-flex;
+  background: var(--paper);
+  border: 1px solid var(--rule-2);
+  border-radius: 8px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.hunter-seg button {
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font-family: var(--display);
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 5px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  transition: background 140ms var(--ease), color 140ms var(--ease);
+}
+
+.hunter-seg button[aria-pressed="true"] {
+  background: var(--sheet);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.hunter-seg button:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+
+/* Карточки Топ-3 действий */
+.hact-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hact-card {
+  display: grid;
+  grid-template-columns: 4px minmax(0, 1fr);
+  gap: 12px;
+  padding: 12px 13px;
+  border: 1px solid var(--rule-2);
+  border-radius: 8px;
+  background: #fff;
+  transition: border-color 140ms var(--ease);
+}
+
+.hact-card:hover {
+  border-color: var(--rule-3);
+}
+
+.hact-rail {
+  border-radius: 4px;
+  background: var(--rule-3);
+}
+.hact-rail.bad  { background: var(--bad); }
+.hact-rail.warn { background: var(--warn); }
+.hact-rail.good { background: var(--good); }
+
+.hact-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.hact-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hact-cat {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--paper);
+  color: var(--ink-2);
+}
+
+.hact-cat.bad  { background: var(--bad-t);  color: var(--bad-ink); }
+.hact-cat.warn { background: var(--warn-t); color: var(--warn-ink); }
+
+.hact-due {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink-3);
+}
+
+.hact-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.hact-sub {
+  font-size: 12.5px;
+  color: var(--ink-2);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hact-links {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+.hlink-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+  border: 1px solid var(--rule-2);
+  background: var(--paper);
+  color: var(--ink);
+  min-height: 28px;
+}
+
+.hlink-btn:hover {
+  background: #e9eef5;
+  border-color: var(--rule-3);
+}
+
+.hlink-btn--primary {
+  background: var(--ink);
+  color: #fff;
+  border-color: var(--ink);
+}
+
+.hlink-btn--primary:hover {
+  background: #1e293b;
+  color: #fff;
+}
+
+.hact-more-btn {
+  margin-top: 10px;
+  width: 100%;
+  justify-content: center;
+  min-height: 36px;
+}
+
+.hunter-empty-good {
+  padding: 14px 16px;
+  border-radius: 8px;
+  background: var(--good-t);
+  color: var(--good-ink);
+  font-size: 13.5px;
+  font-weight: 500;
+  border: 1px solid rgba(21, 128, 61, 0.2);
+}
+
+/* Активность */
+.hact-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.hmet {
+  border: 1px solid var(--rule-2);
+  border-radius: 8px;
+  padding: 11px 12px;
+  background: #fbfcfd;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.hmet--wide {
+  grid-column: 1 / -1;
+}
+
+.hmet--muted {
+  background: var(--paper);
+  border-style: dashed;
+}
+
+.hmet-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hmet-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.hmet-status {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink-3);
+}
+
+.hmet-status.good { color: var(--good-ink); }
+.hmet-status.warn { color: var(--warn-ink); }
+.hmet-status.bad  { color: var(--bad-ink); }
+
+.hmet-num {
+  font-family: var(--mono);
+  font-feature-settings: "tnum" 1, "zero" 0;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.hmet-num span {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--ink-3);
+}
+
+.hmet-sub {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+
+.hcalls-bar {
+  display: flex;
+  height: 10px;
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--rule);
+  margin-top: 2px;
+}
+
+.hcalls-ok {
+  background: var(--good);
+}
+
+.hcalls-miss {
+  background: repeating-linear-gradient(
+    -45deg,
+    #cbd5e1,
+    #cbd5e1 4px,
+    #e2e8f0 4px,
+    #e2e8f0 8px
+  );
+}
+
+/* Долги */
+.hdebt-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hdebt-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--rule-2);
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--display);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  min-height: 34px;
+}
+
+.hdebt-chip.bad  { border-color: rgba(185, 28, 28, 0.35); background: var(--bad-t);  color: var(--bad-ink); }
+.hdebt-chip.warn { border-color: rgba(180, 83, 9, 0.35);  background: var(--warn-t); color: var(--warn-ink); }
+.hdebt-chip.is-open { box-shadow: 0 0 0 2px var(--ink); }
+
+.hdebt-chip .cnt {
+  font-family: var(--mono);
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.hdebt-drawer {
+  margin-top: 12px;
+  border-top: 1px solid var(--rule-2);
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hdebt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--paper);
+  font-size: 12.5px;
+}
+
+.hdebt-row-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hdebt-row-title {
+  font-weight: 600;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.hdebt-row-sub {
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
+
+/* Вкладка 2: Мои результаты */
+.hres-cards {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.hres-note {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.hunter-dyn-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(260px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.hunter-chart-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.hunter-chart-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.hunter-chart-point {
+  cursor: pointer;
+}
+
+.hunter-detail-box {
+  background: var(--paper);
+  border: 1px solid var(--rule-2);
+  border-radius: 8px;
+  padding: 13px 14px;
+  min-height: 170px;
+}
+
+.hunter-detail-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  margin-bottom: 6px;
+}
+
+.hunter-detail-kpis {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--ink-2);
+  margin-bottom: 10px;
+}
+
+.hunter-detail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hunter-detail-item {
+  background: var(--sheet);
+  border: 1px solid var(--rule-2);
+  border-radius: 6px;
+  padding: 7px 9px;
+  font-size: 12px;
+}
+
+.hunter-copy-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.hunter-copy-status {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--good-ink);
+}
+
+.hunter-copy-btn {
+  background: var(--ink);
+  color: #fff;
+  border-color: var(--ink);
+}
+
+.hunter-copy-btn:hover {
+  background: #1e293b;
+  color: #fff;
+}
+
+.hunter-chat-pre {
+  margin: 0;
+  padding: 13px 15px;
+  background: var(--paper);
+  border: 1px solid var(--rule-2);
+  border-radius: 8px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--ink);
+}
+
+.hunter-details {
+  margin-top: 14px;
+}
+
+.hunter-details summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-2);
+  padding: 6px 0;
+}
+
+.hunter-table-wrap {
+  overflow-x: auto;
+  margin-top: 8px;
+}
+
+.hunter-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.hunter-table th,
+.hunter-table td {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--rule-2);
+}
+
+.hunter-table th {
+  font-family: var(--mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  background: var(--paper);
+}
+
+.hunter-table td.num,
+.hunter-table th.num {
+  text-align: right;
+  font-family: var(--mono);
+  white-space: nowrap;
+}
+
+/* Вкладка 3: Мои возможности */
+.hunter-opp-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.hunter-inline-search {
+  border: 1px solid var(--rule-2);
+  border-radius: 8px;
+  padding: 6px 11px;
+  font-family: var(--display);
+  font-size: 13px;
+  background: var(--paper);
+  color: var(--ink);
+  min-width: 220px;
+}
+
+.hunter-bucket-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.hbucket-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--rule-2);
+  background: var(--paper);
+  color: var(--ink-2);
+  font-family: var(--display);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  min-height: 34px;
+}
+
+.hbucket-btn[aria-selected="true"] {
+  background: var(--ink);
+  color: #fff;
+  border-color: var(--ink);
+}
+
+.hbucket-btn .mono {
+  font-size: 11.5px;
+  opacity: 0.85;
+}
+
+.hopp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hopp-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 11px 13px;
+  border: 1px solid var(--rule-2);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.hopp-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 3px;
+}
+
+.hopp-badge {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--paper);
+  color: var(--ink-2);
+}
+
+.hopp-badge.good { background: var(--good-t); color: var(--good-ink); }
+.hopp-badge.warn { background: var(--warn-t); color: var(--warn-ink); }
+.hopp-badge.bad  { background: var(--bad-t);  color: var(--bad-ink); }
+
+.hopp-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.hopp-sum {
+  font-family: var(--mono);
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+/* Раскрываемый блок аналитики */
+.hunter-analytics-drawer {
+  padding: 0;
+  overflow: hidden;
+}
+
+.hunter-drawer-summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 15px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.hunter-drawer-summary::-webkit-details-marker {
+  display: none;
+}
+
+.hunter-drawer-summary::after {
+  content: "▾";
+  font-size: 14px;
+  color: var(--ink-3);
+  transition: transform 160ms var(--ease);
+}
+
+.hunter-analytics-drawer[open] .hunter-drawer-summary::after {
+  transform: rotate(180deg);
+}
+
+.hunter-drawer-hint {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ink-3);
+}
+
+.hunter-drawer-body {
+  padding: 0 18px 18px;
+  border-top: 1px solid var(--rule-2);
+  padding-top: 14px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.hanal-box {
+  background: var(--paper);
+  border: 1px solid var(--rule-2);
+  border-radius: 8px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hanal-box h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.hanal-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+/* Адаптив */
+@media (max-width: 1120px) {
+  .hunter-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hres-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hunter-day-grid { grid-template-columns: 1fr; }
+  .hunter-dyn-layout { grid-template-columns: 1fr; }
+  .hunter-drawer-body { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 760px) {
+  .hunter-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .hkpi { padding: 10px 11px; }
+  .hkpi-val { font-size: 17px; }
+  .hact-grid { grid-template-columns: 1fr; }
+  .hopp-row { grid-template-columns: 1fr; }
+  .hopp-right { align-items: flex-start; flex-direction: row; justify-content: space-between; width: 100%; }
+  .hunter-inline-search { width: 100%; font-size: 16px; min-width: 0; }
+  .hunter-nav .nav-sep { display: none; }
+}

@@ -147,7 +147,8 @@ describe("утренний пульс на главной", () => {
       planDeals: null, managerId: "s", aliases: f.aliases
     })!;
     const pages = renderManagerVariant(variant);
-    const { page, errors } = await open(pages.index, 375);
+    expect(pages.index).not.toMatch(/fin\.html|fin-reports\.html/);
+    const { page, errors } = await open(pages.detail, 375);
     try {
       const text = await page.locator("#pulse").innerText();
       expect(text).toContain("Всё спокойно");

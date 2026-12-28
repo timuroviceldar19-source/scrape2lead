@@ -180,7 +180,9 @@ describe("вид менеджера: свой «Радар»", () => {
   it("HTML менеджера содержит его лоты и не содержит чужих имён и сделок", () => {
     const { pult, reg } = sample();
     const pages = renderManagerVariant(buildManagerVariant({ pult, reg, planDeals: [], managerId: "s" })!);
-    const html = pages.index;
+    const html = pages.detail;
+    expect(pages.index).toContain("Панель Своя-горящая");
+    expect(pages.index).not.toContain("Борис");
     expect(html).toContain("Панель Своя-горящая");
     expect(html).toContain("Панель Своя-пропущенная");
     expect(html).toContain("/crm/deal/details/8101/");

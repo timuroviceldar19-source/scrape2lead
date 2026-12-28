@@ -95,9 +95,9 @@ export interface TopTask extends RawTask {
 }
 
 export interface TargetsConfig {
-  daily: { calls: number; proposals: number; contracts: number };
-  weekly: { calls: number; proposals: number; contracts: number };
-  monthly: { calls: number; proposals: number; contracts: number };
+  daily: { calls: number; meetings?: number; proposals: number; contracts: number };
+  weekly: { calls: number; meetings?: number; proposals: number; contracts: number };
+  monthly: { calls: number; meetings?: number; proposals: number; contracts: number };
 }
 
 export type MetricStatus = "green" | "yellow" | "red";

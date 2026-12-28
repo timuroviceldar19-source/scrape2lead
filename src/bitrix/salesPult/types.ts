@@ -24,6 +24,40 @@ export interface DayDynamic {
   proposals?: number;
 }
 
+export interface ManagerDayDynamic {
+  date: string;
+  calls: number;
+  attempts: number;
+  minutes: number;
+  proposals: number;
+  contracts: number;
+  amount: number;
+}
+
+export interface NoNextActionDeal {
+  id: string;
+  title: string;
+  amount: number;
+  categoryId?: string | number | null;
+  stageId?: string | null;
+  planNumber?: string | null;
+  planMonth?: string | null;
+  planStatus?: string | null;
+  dateCreate?: string | null;
+}
+
+export interface ManagerAbsence {
+  from: string;
+  to: string;
+  kind: "vacation" | "sick";
+}
+
+export interface HunterConfig {
+  countTasksAsNextAction?: boolean;
+  absences?: Record<string, ManagerAbsence[]>;
+  managerTargets?: Record<string, Partial<TargetsConfig>>;
+}
+
 export type { TargetsConfig, ManagerRollups, TopTask, ManagerDebts };
 
 export interface PultManagerRollups extends ManagerRollups {}
@@ -35,6 +69,8 @@ export interface PultManagerView {
   rollups: PultManagerRollups;
   topTasks?: TopTask[];
   debts?: ManagerDebts;
+  noNextActionDeals?: NoNextActionDeal[];
+  daily?: ManagerDayDynamic[];
 }
 
 export interface PultGroupView {
@@ -73,6 +109,8 @@ export interface SalesPultPayload {
   callsAvailable: boolean;
   callsError?: string;
   proposalsTracked?: boolean;
+  meetingsTracked?: boolean;
+  hunterConfig?: HunterConfig;
   groups: PultGroupView[];
   dynamics: DayDynamic[];
   holidays?: string[];

@@ -22,8 +22,9 @@ export function buildRegisterRisks(rows: readonly RegisterRow[], hasVal: boolean
     }
 
     const difference = portal - sale;
-    if (portal > 0 && sale > 0 && Math.abs(difference) > Math.max(10_000, sale * 0.01)
-      && Math.abs(portal / sale - 1.12) > 0.015) {
+    const ratio = sale > 0 ? portal / sale : 0;
+    const matchesVat = Math.abs(ratio - 1.12) <= 0.015 || Math.abs(ratio - 1.16) <= 0.015;
+    if (portal > 0 && sale > 0 && Math.abs(difference) > Math.max(10_000, sale * 0.01) && !matchesVat) {
       portalMismatch.push({ ...row, portal, difference });
     }
   }

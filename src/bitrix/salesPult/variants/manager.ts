@@ -8,9 +8,10 @@
 
 import type { PultManagerView, PultViewer, SalesPultPayload } from "../types.js";
 import {
-  buildPultPageView, renderPultHtmlWithView, renderRegisterHtml,
+  buildPultPageView, renderManagerHtml, renderPultHtmlWithView, renderRegisterHtml,
   type PultPageView, type PultView, type RegisterPagePayload
 } from "../site.js";
+import { buildHunterDashboardPayload } from "../hunter/buildHunterPayload.js";
 import { buildPultSignals, formatSignals } from "../signals.js";
 import { buildDepartmentCallNotes } from "../callNotes.js";
 import { calculatePace, DEFAULT_HOLIDAYS } from "../pace.js";
@@ -371,9 +372,10 @@ export function stripManagerDeadLinks(html: string): string {
   return html.replace(DEAD_LINKS_RE, "").replace(DEAD_PANES_RE, "");
 }
 
-export function renderManagerVariant(variant: ManagerVariant): { index: string; reg: string } {
+export function renderManagerVariant(variant: ManagerVariant): { index: string; detail: string; reg: string } {
   return {
-    index: stripManagerDeadLinks(renderPultHtmlWithView(variant.pult, variant.view)),
+    index: renderManagerHtml(buildHunterDashboardPayload(variant)),
+    detail: stripManagerDeadLinks(renderPultHtmlWithView(variant.pult, variant.view)),
     reg: stripManagerDeadLinks(renderRegisterHtml(variant.reg))
   };
 }

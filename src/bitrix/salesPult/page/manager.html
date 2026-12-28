@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Пульт продаж F3 — Личный кабинет</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='6'%20fill='%23111827'/%3E%3Ctext%20x='16'%20y='21.5'%20text-anchor='middle'%20font-family='Arial,sans-serif'%20font-size='15'%20font-weight='700'%20fill='%23fff'%3EF3%3C/text%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geologica:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/*__CSS__*/
+</style>
+</head>
+<body class="hunter-body">
+<a class="skip-link" href="#top">Перейти к содержимому</a>
+
+<header class="bar">
+  <div class="bar-in">
+    <a class="mark" href="#day" aria-label="Пульт продаж F3 — личный кабинет">
+      <span class="mark-box">F3</span><span class="mark-name">Мой пульт</span>
+    </a>
+    <nav class="sections hunter-nav" aria-label="Разделы">
+      <a href="#day" data-htab="day" class="on">Мой день</a>
+      <a href="#results" data-htab="results">Мои результаты</a>
+      <a href="#opportunities" data-htab="opportunities">Мои возможности</a>
+      <span class="nav-sep" aria-hidden="true"></span>
+      <a href="./reg.html" class="nav-ext">Реестр ОП</a>
+      <a href="./market.html" class="nav-ext">Рынок</a>
+      <a href="./suppliers.html" class="nav-ext">Поставщики</a>
+    </nav>
+    <div class="bar-right">
+      <button class="btn search-btn" id="searchBtn" type="button" title="Поиск (/ или ⌘K)">Поиск <span class="kbd">/</span></button>
+      <div class="live" id="live"><i></i><span id="liveText"></span></div>
+      <button class="btn refresh-btn" id="refreshBtn" type="button" aria-label="Обновить данные" title="Обновить данные">
+        <span class="refresh-ico" aria-hidden="true">↻</span><span class="refresh-label">Обновить</span>
+      </button>
+    </div>
+  </div>
+</header>
+
+<main class="page hunter-page" id="top" tabindex="-1">
+  <h1 class="sr-only">Личный пульт менеджера F3</h1>
+  <noscript><div class="noscript">Для работы Пульта продаж нужен JavaScript — включите его в браузере и обновите страницу.</div></noscript>
+  <!--__ACCOUNT__-->
+
+  <section class="hunter-shell" aria-label="Месячный результат">
+    <div class="hunter-meta-row">
+      <div class="hunter-who">
+        <span class="hunter-name" id="hunterName"></span>
+        <span class="hunter-sep" aria-hidden="true">·</span>
+        <span class="label" id="hunterDate"></span>
+        <span class="hunter-sep" aria-hidden="true">·</span>
+        <span class="label" id="hunterWd"></span>
+        <span class="hunter-absence-pill" id="hunterAbsence" hidden></span>
+      </div>
+      <div class="hunter-fresh-line" id="hunterFreshLine"></div>
+    </div>
+    <div class="hunter-kpi-strip" id="commercialStrip"></div>
+    <div class="monthtrack" aria-hidden="true"><span id="monthFill"></span></div>
+  </section>
+
+  <div class="tab on" id="tab-day" role="tabpanel" aria-label="Мой день">
+    <div class="hunter-coach" id="coachStrip"></div>
+    <div class="hunter-day-grid">
+      <section class="hunter-panel" aria-labelledby="topActionsTitle">
+        <div class="hunter-panel-head">
+          <div><span class="idx">01</span><h2 id="topActionsTitle">Топ-3 действия на сегодня</h2></div>
+          <span class="hunter-head-meta mono" id="topActionsMeta"></span>
+        </div>
+        <div id="topActionsList"></div>
+      </section>
+
+      <div class="hunter-right-col">
+        <section class="hunter-panel" aria-labelledby="activityTitle">
+          <div class="hunter-panel-head hunter-panel-head--wrap">
+            <div><span class="idx">02</span><h2 id="activityTitle">Активность</h2></div>
+            <div class="hunter-seg" id="activityPeriodSeg" role="group" aria-label="Период активности">
+              <button type="button" data-ap="day" aria-pressed="true">Сегодня<span class="kbd">1</span></button>
+              <button type="button" data-ap="week" aria-pressed="false">Неделя<span class="kbd">2</span></button>
+              <button type="button" data-ap="month" aria-pressed="false">Месяц<span class="kbd">3</span></button>
+            </div>
+          </div>
+          <div id="activityBody"></div>
+        </section>
+
+        <section class="hunter-panel" aria-labelledby="debtsTitle">
+          <div class="hunter-panel-head">
+            <div><span class="idx">03</span><h2 id="debtsTitle">Мои долги</h2></div>
+            <span class="hunter-head-meta mono" id="debtsMeta"></span>
+          </div>
+          <div id="debtsBody"></div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <div class="tab" id="tab-results" role="tabpanel" aria-label="Мои результаты">
+    <section class="hunter-panel" aria-labelledby="resMoneyTitle">
+      <div class="hunter-panel-head">
+        <div><span class="idx">01</span><h2 id="resMoneyTitle">Продажи, вал и предварительный бонус</h2></div>
+        <span class="hunter-head-meta mono" id="resSourceMeta"></span>
+      </div>
+      <div id="resultsMoneyGrid"></div>
+    </section>
+
+    <section class="hunter-panel" aria-labelledby="resDynTitle">
+      <div class="hunter-panel-head hunter-panel-head--wrap">
+        <div><span class="idx">02</span><h2 id="resDynTitle">Накопительная динамика</h2></div>
+        <div class="hunter-seg" id="resultsDynSeg" role="group" aria-label="Разрез динамики">
+          <button type="button" data-dp="day" aria-pressed="true">День</button>
+          <button type="button" data-dp="week" aria-pressed="false">Неделя</button>
+          <button type="button" data-dp="month" aria-pressed="false">Месяц</button>
+        </div>
+      </div>
+      <div class="hunter-dyn-layout">
+        <div class="hunter-chart-wrap" id="resultsChart"></div>
+        <div class="hunter-detail-box" id="resultsDetail"></div>
+      </div>
+    </section>
+
+    <section class="hunter-panel" aria-labelledby="chatRepTitle">
+      <div class="hunter-panel-head hunter-panel-head--wrap">
+        <div><span class="idx">03</span><h2 id="chatRepTitle">Ежедневный отчёт для чата</h2></div>
+        <div class="hunter-copy-row">
+          <span class="hunter-copy-status" id="copyStatus" role="status" aria-live="polite"></span>
+          <button type="button" class="btn hunter-copy-btn" id="copyReportBtn">Скопировать отчёт</button>
+        </div>
+      </div>
+      <pre class="hunter-chat-pre" id="chatReportPre"></pre>
+      <details class="hunter-details" id="resRowsDetails">
+        <summary>Показать все мои договоры в реестре ОП за месяц</summary>
+        <div id="resRowsTable"></div>
+      </details>
+    </section>
+  </div>
+
+  <div class="tab" id="tab-opportunities" role="tabpanel" aria-label="Мои возможности">
+    <section class="hunter-panel" aria-labelledby="oppTitle">
+      <div class="hunter-panel-head hunter-panel-head--wrap">
+        <div><span class="idx">01</span><h2 id="oppTitle">Мои сделки, клиенты и планы</h2></div>
+        <div class="hunter-opp-tools">
+          <div class="hunter-seg" id="oppGroupSeg" role="group" aria-label="Направление" hidden>
+            <button type="button" data-og="all" aria-pressed="true">Всё</button>
+            <button type="button" data-og="ИП" aria-pressed="false">ИП</button>
+            <button type="button" data-og="КТ" aria-pressed="false">КТ</button>
+          </div>
+          <input type="search" id="oppSearch" class="hunter-inline-search" placeholder="Фильтр по клиенту, товару, номеру…" aria-label="Фильтр возможностей">
+        </div>
+      </div>
+      <div class="hunter-bucket-tabs" id="oppBucketTabs" role="tablist" aria-label="Категории возможностей"></div>
+      <div id="oppList"></div>
+    </section>
+
+    <details class="hunter-panel hunter-analytics-drawer" id="oppAnalyticsDrawer">
+      <summary class="hunter-drawer-summary">
+        <span><span class="idx">02</span>Подробный прогноз, конверсия и обеспеченность будущих планов</span>
+        <span class="hunter-drawer-hint mono" id="oppAnalyticsSummaryHint"></span>
+      </summary>
+      <div class="hunter-drawer-body" id="oppAnalyticsBody"></div>
+    </details>
+  </div>
+
+  <footer id="foot">
+    <span>Источник: Битрикс24 и сверенный реестр ОП</span>
+    <span>Клавиши 1 2 3 — период активности · / — быстрый поиск</span>
+  </footer>
+</main>
+
+<dialog id="searchModal" class="search-modal" aria-label="Быстрый поиск">
+  <div class="search-modal-box">
+    <div class="search-input-wrap">
+      <input type="search" id="quickSearchInput" class="search-input" placeholder="Поиск по моим делам, планам, клиентам, БИН…" autocomplete="off" spellcheck="false">
+      <span class="search-hint"><kbd>Esc</kbd></span>
+    </div>
+    <div id="searchResults" class="search-results" role="listbox" aria-label="Результаты поиска"></div>
+  </div>
+</dialog>
+
+<script>
+const HUNTER = __PAYLOAD__;
+</script>
+<script>
+/*__CLIENT_JS__*/
+</script>
+</body>
+</html>

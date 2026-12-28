@@ -59,6 +59,9 @@ const finReportsHtml = fs.readFileSync(new URL("./page/fin-reports.html", import
 const finReportsCss = fs.readFileSync(new URL("./page/fin-reports.css", import.meta.url), "utf8");
 const finReportsClientJs = fs.readFileSync(new URL("./page/fin-reports.client.js", import.meta.url), "utf8");
 const pultCss = fs.readFileSync(new URL("./page/pult.css", import.meta.url), "utf8");
+const managerHtml = fs.readFileSync(new URL("./page/manager.html", import.meta.url), "utf8");
+const managerCss = fs.readFileSync(new URL("./page/manager.css", import.meta.url), "utf8");
+const managerClientJs = fs.readFileSync(new URL("./page/manager.client.js", import.meta.url), "utf8");
 const pultClientJs = fs.readFileSync(new URL("./page/pult.client.js", import.meta.url), "utf8");
 const registerClientJs = fs.readFileSync(new URL("./page/register.client.js", import.meta.url), "utf8");
 const regRunnerClientJs = fs.readFileSync(new URL("./page/reg.client.js", import.meta.url), "utf8");
@@ -268,6 +271,17 @@ export function renderMarketHtml(payload: MarketPagePayload): string {
   };
 
   return marketHtml.replace(PLACEHOLDER_RE, (match) => replacements[match] ?? match);
+}
+
+/** Выделенный 3-вкладочный дашборд менеджера (хантера): изолированный бандл на токенах pult.css. */
+export function renderManagerHtml(payload: import("./hunter/types.js").HunterDashboardPayload): string {
+  const replacements: Record<string, string> = {
+    "/*__CSS__*/": `${pultCss}\n${managerCss}`,
+    "__PAYLOAD__": safeJson(payload),
+    "/*__CLIENT_JS__*/": managerClientJs
+  };
+
+  return managerHtml.replace(PLACEHOLDER_RE, (match) => replacements[match] ?? match);
 }
 
 export {

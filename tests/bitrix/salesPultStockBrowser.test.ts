@@ -197,7 +197,11 @@ describe("вид менеджера: склад только штуками и �
     const config = path.join(dir, name, "config.json");
     fs.writeFileSync(config, JSON.stringify({ team: "example-team", users: { "seller@example.test": { kind: "manager", managerId: "s" } } }));
     const res = spawnSync("npx", ["tsx", "scripts/pult-variants.mts", src, out, config], { encoding: "utf8", shell: process.platform === "win32" });
-    return { res, html: res.status === 0 ? fs.readFileSync(path.join(out, "_r/ms/index.html"), "utf8") : "" };
+    return {
+      res,
+      html: res.status === 0 ? fs.readFileSync(path.join(out, "_r/ms/detail.html"), "utf8") : "",
+      indexHtml: res.status === 0 ? fs.readFileSync(path.join(out, "_r/ms/index.html"), "utf8") : ""
+    };
   }
 
   let valid: ReturnType<typeof deploy>;

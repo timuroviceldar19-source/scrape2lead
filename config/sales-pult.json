@@ -4,6 +4,7 @@
   "timezoneOffsetHours": 5,
   "chatDialogId": "chat50617",
   "proposalsTracked": false,
+  "meetingsTracked": false,
   "pultUrl": "https://f3-pult.pages.dev",
   "maxOverdueDays": 30,
   "topTaskCategories": [
@@ -11,6 +12,10 @@
     41,
     43
   ],
+  "hunter": {
+    "countTasksAsNextAction": true,
+    "absences": {}
+  },
   "holidays": [
     "2026-01-01",
     "2026-01-02",
@@ -28,21 +33,42 @@
     "2026-08-30",
     "2026-10-25",
     "2026-10-26",
-    "2026-12-16"
+    "2026-12-16",
+    "2027-01-01",
+    "2027-01-02",
+    "2027-01-04",
+    "2027-01-07",
+    "2027-03-08",
+    "2027-03-21",
+    "2027-03-22",
+    "2027-03-23",
+    "2027-03-24",
+    "2027-05-01",
+    "2027-05-03",
+    "2027-05-07",
+    "2027-05-09",
+    "2027-05-10",
+    "2027-07-06",
+    "2027-08-30",
+    "2027-10-25",
+    "2027-12-16"
   ],
   "targets": {
     "daily": {
       "calls": 15,
+      "meetings": 1,
       "proposals": 3,
       "contracts": 1
     },
     "weekly": {
       "calls": 75,
+      "meetings": 5,
       "proposals": 15,
       "contracts": 5
     },
     "monthly": {
       "calls": 300,
+      "meetings": 20,
       "proposals": 60,
       "contracts": 20
     }
