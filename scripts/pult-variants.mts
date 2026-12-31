@@ -11,8 +11,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { PultGateConfig } from "../src/bitrix/salesPult/gate/config.js";
 import { buildManagerVariant, renderManagerVariant, stripManagerDeadLinks } from "../src/bitrix/salesPult/variants/manager.js";
-import { buildRopVariant, renderRopVariant } from "../src/bitrix/salesPult/variants/rop.js";
-import { buildRtoVariant, renderRtoVariant } from "../src/bitrix/salesPult/variants/rto.js";
+import { buildRopVariant, renderRopBundle } from "../src/bitrix/salesPult/variants/rop.js";
+import { buildRtoVariant, renderRtoBundle } from "../src/bitrix/salesPult/variants/rto.js";
 import type { SalesPultPayload } from "../src/bitrix/salesPult/types.js";
 import type { RegisterPagePayload } from "../src/bitrix/salesPult/site.js";
 import type { NormalizedPlanDeal } from "../src/bitrix/salesPult/plans/types.js";
@@ -79,6 +79,10 @@ export function deployPultVariants(
 
   fs.rmSync(outDir, { recursive: true, force: true });
   write("all", "index.html", fs.readFileSync(path.join(srcDir, "index.html"), "utf8"));
+  for (const dataFile of ["plans.json", "competitors.json"]) {
+    const srcFile = path.join(srcDir, dataFile);
+    if (fs.existsSync(srcFile)) write("all", dataFile, fs.readFileSync(srcFile, "utf8"));
+  }
   write("all", "reg.html", fs.readFileSync(path.join(srcDir, "reg.html"), "utf8"));
   // «Финансы» и «Фин. отчёты» — только полный вариант: РОП, РТО, менеджеру и ТВ их не собираем.
   if (fs.existsSync(path.join(srcDir, "fin.html"))) write("all", "fin.html", fs.readFileSync(path.join(srcDir, "fin.html"), "utf8"));
@@ -118,8 +122,10 @@ export function deployPultVariants(
         console.warn(`::warning::[Склад] payload.stock не прошёл проверку (ошибок: ${stock.issues}) — склад в видах ролей не показан`);
       }
       if (hasRop && reg) {
-        const ropPages = renderRopVariant(buildRopVariant({ pult, reg }));
+        const ropPages = renderRopBundle(buildRopVariant({ pult, reg }));
         write("rop", "index.html", ropPages.index);
+        if (ropPages.plansJson !== undefined) write("rop", "plans.json", ropPages.plansJson);
+        if (ropPages.competitorsJson !== undefined) write("rop", "competitors.json", ropPages.competitorsJson);
         write("rop", "reg.html", ropPages.reg);
         copyMarketFiles(marketSrcDir, path.join(outDir, "_r", "rop", "market"));
         copySuppliersFiles(srcDir, path.join(outDir, "_r", "rop"));
@@ -127,8 +133,10 @@ export function deployPultVariants(
         built.push("rop");
       }
       if (hasRto) {
-        const rtoPages = renderRtoVariant(buildRtoVariant({ pult }));
+        const rtoPages = renderRtoBundle(buildRtoVariant({ pult }));
         write("rto", "index.html", rtoPages.index);
+        if (rtoPages.plansJson !== undefined) write("rto", "plans.json", rtoPages.plansJson);
+        if (rtoPages.competitorsJson !== undefined) write("rto", "competitors.json", rtoPages.competitorsJson);
         copyMarketFiles(marketSrcDir, path.join(outDir, "_r", "rto", "market"));
         copySuppliersFiles(srcDir, path.join(outDir, "_r", "rto"));
         copyMarketPageFiles(srcDir, path.join(outDir, "_r", "rto"));

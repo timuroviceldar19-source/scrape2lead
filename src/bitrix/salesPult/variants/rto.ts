@@ -4,7 +4,7 @@
 
 import type { PultViewer, SalesPultPayload } from "../types.js";
 import { buildRtoPulse } from "../pulse.js";
-import { renderPultHtml } from "../site.js";
+import { renderPultBundle, renderPultHtml } from "../site.js";
 
 export interface RtoVariantInput {
   pult: SalesPultPayload;
@@ -34,4 +34,17 @@ export function buildRtoVariant(input: RtoVariantInput): RtoVariant {
 
 export function renderRtoVariant(variant: RtoVariant): { index: string } {
   return { index: renderPultHtml(variant.pult) };
+}
+
+export function renderRtoBundle(variant: RtoVariant): {
+  index: string;
+  plansJson?: string;
+  competitorsJson?: string;
+} {
+  const bundle = renderPultBundle(variant.pult);
+  return {
+    index: bundle.html,
+    ...(bundle.plansJson !== undefined ? { plansJson: bundle.plansJson } : {}),
+    ...(bundle.competitorsJson !== undefined ? { competitorsJson: bundle.competitorsJson } : {})
+  };
 }

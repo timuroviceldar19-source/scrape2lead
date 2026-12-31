@@ -180,6 +180,9 @@ describe("роли пульта: выдача страниц", () => {
     "/_r/all/fin.html": "ПОЛНЫЕ ФИНАНСЫ",
     "/_r/all/suppliers.html": "СКЛАДЫ ПОСТАВЩИКОВ",
     "/_r/all/suppliers.json": '{"offers":[]}',
+    "/_r/all/plans.json": '{"asOf":"2026-12-31","ip":{"group":"ИП"}}',
+    "/_r/all/competitors.json": '{"asOf":"2026-12-31","months":[]}',
+    "/_r/m2381/plans.json": '{"asOf":"2026-12-31","ip":{"group":"ИП","own":true}}',
     "/_r/tv/index.html": "ПУЛЬТ ДЛЯ ТЕЛЕВИЗОРА"
   };
   const config = parseGateConfig(JSON.stringify({
@@ -298,6 +301,57 @@ describe("роли пульта: выдача страниц", () => {
 
     const tvJson = await asUser("tv@example.test", "/suppliers.json");
     expect(tvJson.status).toBe(403);
+  });
+
+  it("plans.json и competitors.json отдаются по роли: ТВ закрыты оба, менеджеру закрыт competitors.json", async () => {
+    const bossPlans = await asUser("boss@example.test", "/plans.json");
+    expect(bossPlans.status).toBe(200);
+    expect(bossPlans.headers.get("content-type")).toContain("application/json");
+    expect(bossPlans.headers.get("cache-control")).toBe("private, no-store");
+    expect(await bossPlans.text()).toContain('"ИП"');
+
+    const bossComp = await asUser("boss@example.test", "/competitors.json");
+    expect(bossComp.status).toBe(200);
+    expect(bossComp.headers.get("content-type")).toContain("application/json");
+
+    const mgrPlans = await asUser("seller@example.test", "/plans.json");
+    expect(mgrPlans.status).toBe(200);
+    expect(await mgrPlans.text()).toContain('"own":true');
+
+    const mgrComp = await asUser("seller@example.test", "/competitors.json");
+    expect(mgrComp.status).toBe(403);
+
+    expect((await asUser("tv@example.test", "/plans.json")).status).toBe(403);
+    expect((await asUser("tv@example.test", "/competitors.json")).status).toBe(403);
+  });
+
+  it("injectAccountBarStream освобождает reader и пробрасывает остаток потока напрямую через pipeTo (waitUntil)", async () => {
+    const encoder = new TextEncoder();
+    const tailText = `<script>const PAYLOAD="${"Я".repeat(200_000)}";</script>`;
+    const chunks = [
+      encoder.encode(`<header>Пульт</header>${ACCOUNT_MARKER}<main>`),
+      encoder.encode(tailText)
+    ];
+    let pipeToCalls = 0;
+    const raw = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const c of chunks) controller.enqueue(c);
+        controller.close();
+      }
+    });
+    const origPipeTo = raw.pipeTo.bind(raw);
+    raw.pipeTo = ((dest: WritableStream<Uint8Array>, opts?: StreamPipeOptions) => {
+      pipeToCalls++;
+      return origPipeTo(dest, opts);
+    }) as typeof raw.pipeTo;
+
+    const waited: Promise<unknown>[] = [];
+    const bar = '<div class="account-bar">Вы вошли как <b>boss@example.test</b></div>';
+    const out = await new Response(injectAccountBarStream(raw, bar, (p) => waited.push(p))).text();
+    await Promise.all(waited);
+    expect(pipeToCalls).toBe(1);
+    expect(waited.length).toBe(1);
+    expect(out).toBe(`<header>Пульт</header>${bar}<main>${tailText}`);
   });
 
   it("потоковая подстановка account-bar работает при разрыве маркера на границе чанков и на 10 МБ HTML", async () => {

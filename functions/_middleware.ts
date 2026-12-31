@@ -11,10 +11,19 @@ interface Env {
   ASSETS: GateAssets;
 }
 
-export const onRequest = (context: { request: Request; env: Env; next: () => Promise<Response> }): Promise<Response> => {
+export const onRequest = (context: {
+  request: Request;
+  env: Env;
+  next: () => Promise<Response>;
+  waitUntil?: (promise: Promise<unknown>) => void;
+}): Promise<Response> => {
   const { pathname } = new URL(context.request.url);
   if (pathname === "/api/deal-add-products") {
     return context.next();
   }
-  return handleGateRequest(context.request, { config: config as PultGateConfig | null, assets: context.env.ASSETS });
+  return handleGateRequest(context.request, {
+    config: config as PultGateConfig | null,
+    assets: context.env.ASSETS,
+    waitUntil: context.waitUntil ? (promise) => context.waitUntil!(promise) : undefined
+  });
 };

@@ -376,7 +376,7 @@ describe("W1-K: браузерные сторожа (менеджер, дипл�
     }
   });
 
-  it("W1-F: исходник без безусловного reload; простой и скрытая вкладка перезагружают, фокус в поле и модалка — нет", async () => {
+  it("W1-F: исходник без безусловного reload; в фоне нет цикла перезагрузок, обновление при возврате после >10 мин, фокус и модалка блокируют", async () => {
     const src = fs.readFileSync("src/bitrix/salesPult/page/pult.client.js", "utf8");
     expect(src).not.toMatch(/^\s*setTimeout\(\(\) => location\.reload\(\), 15 \* 60 \* 1000\);\s*$/m);
     expect(src).toContain("AUTO_REFRESH_IDLE_MS = 10 * 60 * 1000");
@@ -393,17 +393,55 @@ describe("W1-K: браузерные сторожа (менеджер, дипл�
       await page.waitForTimeout(120);
       expect(loads).toBe(1);
 
+      // Скрытая вкладка: ни через 60 сек, ни через 11 минут в фоне НЕ перезагружается (нет бесконечного цикла).
+      await page.evaluate(() => {
+        Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await page.clock.fastForward(60 * 1000);
+      await page.waitForTimeout(200);
+      expect(loads).toBe(1);
+
+      await page.clock.fastForward(11 * 60 * 1000);
+      await page.waitForTimeout(200);
+      expect(loads).toBe(1);
+
+      // Возвращение на вкладку после >10 мин — одно чистое обновление в активной вкладке.
+      await Promise.all([
+        page.waitForEvent("load"),
+        page.evaluate(() => {
+          Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
+          document.dispatchEvent(new Event("visibilitychange"));
+        })
+      ]);
+      expect(loads).toBe(2);
+
+      // Сразу после перезагрузки скрытие на 2 минуты и возвращение не перезагружает повторно.
+      await page.evaluate(() => {
+        Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await page.clock.fastForward(2 * 60 * 1000);
+      await page.evaluate(() => {
+        Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await page.waitForTimeout(200);
+      expect(loads).toBe(2);
+
       // Фокус в поле/селекте: > 10 минут — перезагрузки нет.
       await page.locator("#monthSelect").focus();
       await page.clock.fastForward(11 * 60 * 1000);
       await page.waitForTimeout(120);
-      expect(loads).toBe(1);
+      expect(loads).toBe(2);
 
       // Фокус убран — на ближайшем тике простой > 10 мин даёт перезагрузку.
       await page.evaluate(() => { (document.activeElement as HTMLElement | null)?.blur(); });
-      await page.clock.fastForward(60 * 1000);
-      await page.waitForTimeout(250);
-      expect(loads).toBeGreaterThanOrEqual(2);
+      await Promise.all([
+        page.waitForEvent("load"),
+        page.clock.fastForward(60 * 1000)
+      ]);
+      expect(loads).toBe(3);
 
       // Открытая модалка поиска блокирует автообновление.
       const beforeModal = loads;
@@ -415,15 +453,6 @@ describe("W1-K: браузерные сторожа (менеджер, дипл�
       expect(loads).toBe(beforeModal);
       await page.keyboard.press("Escape");
 
-      // Скрытая вкладка — перезагрузка на ближайшем тике.
-      const beforeHidden = loads;
-      await page.evaluate(() => {
-        Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
-        document.dispatchEvent(new Event("visibilitychange"));
-      });
-      await page.clock.fastForward(60 * 1000);
-      await page.waitForTimeout(500);
-      expect(loads).toBeGreaterThan(beforeHidden);
       expect(errors).toEqual([]);
     } finally {
       await page.close();

@@ -1191,7 +1191,7 @@
     (Array.isArray(group.months) && group.months.length > 0));
   const managerKtHasData = Boolean(
     (PAYLOAD.radar && !PAYLOAD.radar.error && radarGroupHasCards(PAYLOAD.radar.kt)) ||
-    (PAYLOAD.plans && !PAYLOAD.plans.error && plansGroupHasData(PAYLOAD.plans.kt))
+    (PAYLOAD.plans && !PAYLOAD.plans.error && (PAYLOAD.plans.hasKt || plansGroupHasData(PAYLOAD.plans.kt)))
   );
   const ktAvailable = !VIEWER || managerKtHasData;
   const tabAvailable = (tab) => Object.prototype.hasOwnProperty.call(tabPanes, tab) && Boolean(tabPanes[tab]) && !(productOf(tab) === "kt" && !ktAvailable);
@@ -1214,19 +1214,161 @@
     syncNavOverflow(nav, a);
   }
 
+  /* ================= ленивая загрузка тяжёлых JSON (plans / competitors) ================= */
+  const isExternalPlans = () => Boolean(PAYLOAD.plans && PAYLOAD.plans.externalUrl && !PAYLOAD.plans.ip && !PAYLOAD.plans.kt);
+  const isExternalCompetitors = () => Boolean(PAYLOAD.competitors && PAYLOAD.competitors.externalUrl && !PAYLOAD.competitors.ip && !PAYLOAD.competitors.kt);
+  const pendingPlanMonth = { "plans-ip": null, "plans-kt": null };
+  const pendingCompetitorsPeriod = { "competitors-ip": null, "competitors-kt": null };
+  let plansLoadPromise = null;
+  let plansLoadError = "";
+  let competitorsLoadPromise = null;
+  let competitorsLoadError = "";
+  let onExternalDataReady = null;
+
+  async function fetchExternalJson(url) {
+    const res = await fetch(url, { credentials: "same-origin" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const ct = String(res.headers.get("content-type") || "").toLowerCase();
+    if (!ct.includes("json")) throw new Error("Сессия входа истекла — обновите страницу");
+    return res.json();
+  }
+
+  function renderExternalStatus(pane, kind, loading, errorMsg) {
+    if (!pane) return;
+    const title = kind === "plans" ? "планов" : "конкурентов";
+    if (loading) {
+      pane.innerHTML = `<section class="block"><p class="lead">Загрузка данных ${title}…</p></section>`;
+      return;
+    }
+    pane.innerHTML = `<section class="block"><p class="lead">Не удалось загрузить данные ${title}${errorMsg ? ` (${esc(errorMsg)})` : ""}.</p><p style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px"><button type="button" class="btn" data-retry-load="${kind}">Повторить загрузку</button><button type="button" class="btn" data-reload-page>Обновить страницу</button></p></section>`;
+  }
+
+  function isTypingInTabSearch(pane) {
+    const active = document.activeElement;
+    return Boolean(pane && active && pane.contains(active) && active.matches && active.matches("input, textarea"));
+  }
+
+  function ensurePlansLoaded(forceRetry) {
+    if (!isExternalPlans()) return Promise.resolve(PAYLOAD.plans);
+    if (plansLoadPromise) return plansLoadPromise;
+    if (plansLoadError && !forceRetry) return Promise.resolve(null);
+    plansLoadError = "";
+    const url = PAYLOAD.plans.externalUrl;
+    plansLoadPromise = fetchExternalJson(url)
+      .then((data) => {
+        PAYLOAD.plans = data;
+        plansLoadPromise = null;
+        for (const t of ["plans-ip", "plans-kt"]) {
+          const wanted = pendingPlanMonth[t] || defaultPlanMonth(t);
+          selectedPlanMonth[t] = normalizePlanMonth(t, wanted);
+          pendingPlanMonth[t] = null;
+        }
+        if (typeof onExternalDataReady === "function") onExternalDataReady("plans");
+        if (isPlansTab(currentTab)) {
+          renderTabContent(currentTab);
+          renderPlanMonths(currentTab);
+          if (history.replaceState && !String(location.hash || "").includes("?")) {
+            try { history.replaceState(null, "", `#${currentTab}/${selectedPlanMonth[currentTab]}`); } catch (e) {}
+          }
+          observe();
+        } else if (isRadarTab(currentTab) && !isTypingInTabSearch(tabPanes[currentTab])) {
+          renderTabContent(currentTab);
+        }
+        return data;
+      })
+      .catch((err) => {
+        plansLoadPromise = null;
+        plansLoadError = err && err.message ? err.message : "ошибка сети";
+        if (isPlansTab(currentTab)) {
+          renderExternalStatus(tabPanes[currentTab], "plans", false, plansLoadError);
+        }
+        return null;
+      });
+    return plansLoadPromise;
+  }
+
+  function ensureCompetitorsLoaded(forceRetry) {
+    if (!isExternalCompetitors()) return Promise.resolve(PAYLOAD.competitors);
+    if (competitorsLoadPromise) return competitorsLoadPromise;
+    if (competitorsLoadError && !forceRetry) return Promise.resolve(null);
+    competitorsLoadError = "";
+    const url = PAYLOAD.competitors.externalUrl;
+    competitorsLoadPromise = fetchExternalJson(url)
+      .then((data) => {
+        PAYLOAD.competitors = data;
+        competitorsLoadPromise = null;
+        for (const t of ["competitors-ip", "competitors-kt"]) {
+          const wanted = pendingCompetitorsPeriod[t] || selectedCompetitorsPeriod[t] || "all";
+          selectedCompetitorsPeriod[t] = validCompetitorsPeriod(t, wanted);
+          pendingCompetitorsPeriod[t] = null;
+        }
+        if (typeof onExternalDataReady === "function") onExternalDataReady("competitors");
+        if (isCompetitorsTab(currentTab)) {
+          renderTabContent(currentTab);
+          renderCompetitorsMonths(currentTab);
+          updateSourceLabels(currentTab);
+          observe();
+        } else if ((isPlansTab(currentTab) || isRadarTab(currentTab)) && !isTypingInTabSearch(tabPanes[currentTab])) {
+          renderTabContent(currentTab);
+        }
+        return data;
+      })
+      .catch((err) => {
+        competitorsLoadPromise = null;
+        competitorsLoadError = err && err.message ? err.message : "ошибка сети";
+        if (isCompetitorsTab(currentTab)) {
+          renderExternalStatus(tabPanes[currentTab], "competitors", false, competitorsLoadError);
+        }
+        return null;
+      });
+    return competitorsLoadPromise;
+  }
+
+  document.addEventListener("click", (e) => {
+    const retry = e.target.closest && e.target.closest("button[data-retry-load]");
+    if (retry) {
+      const kind = retry.dataset.retryLoad;
+      if (kind === "plans") {
+        renderExternalStatus(tabPanes[currentTab], "plans", true, "");
+        ensurePlansLoaded(true);
+      } else if (kind === "competitors") {
+        renderExternalStatus(tabPanes[currentTab], "competitors", true, "");
+        ensureCompetitorsLoaded(true);
+      }
+      return;
+    }
+    if (e.target.closest && e.target.closest("button[data-reload-page]")) {
+      location.reload();
+    }
+  });
+
   function renderTabContent(tab) {
     if (isCompetitorsTab(tab)) {
+      if (isExternalCompetitors()) {
+        renderExternalStatus(tabPanes[tab], "competitors", !competitorsLoadError, competitorsLoadError);
+        ensureCompetitorsLoaded(false);
+        return;
+      }
       if (window.__renderCompetitorsTab) window.__renderCompetitorsTab(tab, PAYLOAD.competitors, tabPanes[tab], selectedCompetitorsPeriod[tab]);
       scheduleXScroll();
       return;
     }
     if (isRadarTab(tab)) {
       if (window.__renderRadarTab) window.__renderRadarTab(tab, PAYLOAD.radar, tabPanes[tab]);
+      if (isExternalPlans()) ensurePlansLoaded(false);
+      if (isExternalCompetitors()) ensureCompetitorsLoaded(false);
       scheduleXScroll();
       return;
     }
     if (isPlansTab(tab)) {
+      if (isExternalPlans()) {
+        renderExternalStatus(tabPanes[tab], "plans", !plansLoadError, plansLoadError);
+        ensurePlansLoaded(false);
+        if (isExternalCompetitors()) ensureCompetitorsLoaded(false);
+        return;
+      }
       window.__renderPlansTab(tab, PAYLOAD.plans, tabPanes[tab], selectedPlanMonth[tab]);
+      if (isExternalCompetitors()) ensureCompetitorsLoaded(false);
       scheduleXScroll();
       return;
     }
@@ -1235,8 +1377,8 @@
 
   function renderPlanMonths(tab) {
     if (!planMonths) return;
-    planMonths.hidden = !isPlansTab(tab);
-    if (!isPlansTab(tab)) { planMonths.innerHTML = ""; return; }
+    planMonths.hidden = !isPlansTab(tab) || isExternalPlans();
+    if (!isPlansTab(tab) || isExternalPlans()) { planMonths.innerHTML = ""; return; }
     const base = plansBase(tab);
     const allMonths = window.__planMonths(base).filter(m => m !== "all");
     const years = window.__planYears ? window.__planYears(base) : [...new Set(allMonths.map(m => m.slice(0, 4)))].sort();
@@ -1295,8 +1437,8 @@
 
   function renderCompetitorsMonths(tab) {
     if (!competitorsMonths) return;
-    competitorsMonths.hidden = !isCompetitorsTab(tab);
-    if (!isCompetitorsTab(tab) || !window.__competitorsMonths) { competitorsMonths.innerHTML = ""; return; }
+    competitorsMonths.hidden = !isCompetitorsTab(tab) || isExternalCompetitors();
+    if (!isCompetitorsTab(tab) || isExternalCompetitors() || !window.__competitorsMonths) { competitorsMonths.innerHTML = ""; return; }
     const periods = window.__competitorsMonths(competitorsBase(tab));
     const months = periods.filter(p => p !== "all");
     const multipleYears = new Set(months.map(m => m.slice(0, 4))).size > 1;
@@ -1394,8 +1536,20 @@
 
   function setTab(tab, fromUser, marketMonth) {
     if (!tabAvailable(tab)) tab = "pult";
-    if (isPlansTab(tab)) selectedPlanMonth[tab] = normalizePlanMonth(tab, marketMonth !== undefined && marketMonth !== null ? marketMonth : selectedPlanMonth[tab]);
-    if (isCompetitorsTab(tab)) selectedCompetitorsPeriod[tab] = validCompetitorsPeriod(tab, marketMonth !== undefined && marketMonth !== null ? marketMonth : selectedCompetitorsPeriod[tab]);
+    if (isPlansTab(tab)) {
+      if (isExternalPlans()) {
+        if (marketMonth !== undefined && marketMonth !== null) pendingPlanMonth[tab] = marketMonth;
+      } else {
+        selectedPlanMonth[tab] = normalizePlanMonth(tab, marketMonth !== undefined && marketMonth !== null ? marketMonth : selectedPlanMonth[tab]);
+      }
+    }
+    if (isCompetitorsTab(tab)) {
+      if (isExternalCompetitors()) {
+        if (marketMonth !== undefined && marketMonth !== null) pendingCompetitorsPeriod[tab] = marketMonth;
+      } else {
+        selectedCompetitorsPeriod[tab] = validCompetitorsPeriod(tab, marketMonth !== undefined && marketMonth !== null ? marketMonth : selectedCompetitorsPeriod[tab]);
+      }
+    }
     currentTab = tab;
     if (tab !== "pult") product = productOf(tab);
     tabLinks.forEach((link) => {
@@ -1491,18 +1645,18 @@
   if (refreshBtn) refreshBtn.addEventListener("click", () => location.reload());
 
   /* ================= обновление данных ================= */
-  // В обычном SPA не перезагружаем страницу по расписанию: только когда вкладка скрыта
-  // или пользователь простаивает больше 10 минут (и не открыта модалка / не заполняется поле).
+  // В обычном SPA не перезагружаем страницу по жёсткому таймеру и НЕ крутим перезагрузки в скрытой вкладке:
+  // обновляем один раз либо после простоя >10 мин на активной вкладке, либо при возврате на вкладку,
+  // если с загрузки страницы прошло больше 10 минут (и не открыта модалка / не заполняется поле).
   const AUTO_REFRESH_IDLE_MS = 10 * 60 * 1000;
   const AUTO_REFRESH_CHECK_MS = 30000;
-  let lastActivity = Date.now();
+  const loadedAt = Date.now();
+  let lastActivity = loadedAt;
   let autoRefreshDone = false;
+  let refreshOnVisible = false;
   const noteActivity = () => { lastActivity = Date.now(); };
   ["pointerdown", "keydown", "input", "scroll", "focusin", "touchstart", "wheel"].forEach((evt) => {
     document.addEventListener(evt, noteActivity, { passive: true, capture: true });
-  });
-  document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) lastActivity = Date.now();
   });
   function isEditingTarget() {
     const active = document.activeElement;
@@ -1510,17 +1664,33 @@
     if (active.isContentEditable) return true;
     return typeof active.matches === "function" && active.matches("input, textarea, select");
   }
+  function isPageStale() {
+    return Date.now() - loadedAt > AUTO_REFRESH_IDLE_MS;
+  }
+  function triggerAutoRefresh() {
+    if (autoRefreshDone) return false;
+    if (document.querySelector("dialog[open]") || isEditingTarget()) return false;
+    autoRefreshDone = true;
+    location.reload();
+    return true;
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      if (isPageStale()) refreshOnVisible = true;
+      return;
+    }
+    if ((refreshOnVisible || isPageStale()) && triggerAutoRefresh()) return;
+    refreshOnVisible = false;
+    lastActivity = Date.now();
+  });
   function autoRefreshTick() {
     if (autoRefreshDone) return;
     if (document.hidden) {
-      autoRefreshDone = true;
-      location.reload();
+      if (isPageStale()) refreshOnVisible = true;
       return;
     }
-    if (Date.now() - lastActivity <= AUTO_REFRESH_IDLE_MS) return;
-    if (document.querySelector("dialog[open]") || isEditingTarget()) return;
-    autoRefreshDone = true;
-    location.reload();
+    if (!isPageStale() || Date.now() - lastActivity <= AUTO_REFRESH_IDLE_MS) return;
+    triggerAutoRefresh();
   }
   setInterval(autoRefreshTick, AUTO_REFRESH_CHECK_MS);
 
@@ -1718,6 +1888,13 @@
     }
 
     let searchItems = null;
+    onExternalDataReady = () => {
+      searchItems = null;
+      if (modal.open) {
+        searchItems = buildSearchIndex();
+        renderSearchResults(input.value);
+      }
+    };
 
     function openModal() {
       if (!searchItems) searchItems = buildSearchIndex();
@@ -1725,6 +1902,7 @@
       input.value = "";
       renderSearchResults("");
       input.focus();
+      if (isExternalPlans()) ensurePlansLoaded(false);
     }
 
     function closeModal() {
