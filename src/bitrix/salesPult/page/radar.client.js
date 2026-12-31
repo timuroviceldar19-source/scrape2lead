@@ -441,7 +441,9 @@
       }
     }
 
-    if (!state.hintsFor && typeof window.__buildWinHintsIndex === "function") {
+    const hintsSig = `${Boolean(payload?.plans?.ip || payload?.plans?.kt)}:${Boolean(payload?.competitors?.ip || payload?.competitors?.kt)}`;
+    if ((!state.hintsFor || state.hintsSig !== hintsSig) && typeof window.__buildWinHintsIndex === "function") {
+      state.hintsSig = hintsSig;
       state.hintsFor = window.__buildWinHintsIndex(payload, groupKey);
     }
 

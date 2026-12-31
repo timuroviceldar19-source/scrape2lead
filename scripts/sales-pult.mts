@@ -35,6 +35,7 @@ import {
   type ParsedManualReport
 } from "../src/bitrix/salesPult/chatReport.js";
 import {
+  renderPultBundle,
   renderPultHtml,
   renderRegisterHtml,
   renderFinanceHtml,
@@ -1013,9 +1014,17 @@ export async function runSalesPult(args: string[], options?: SalesPultRunOptions
     const outDir = path.resolve("exports/sales-pult");
     fs.mkdirSync(outDir, { recursive: true });
 
-    // 1. Main pult page (no register in payload or DOM)
-    const html = renderPultHtml(payload);
-    fs.writeFileSync(path.join(outDir, "index.html"), html, "utf8");
+    // 1. Main pult page (no register in payload or DOM; heavy plans & competitors extracted to JSON)
+    const pultBundle = renderPultBundle(payload);
+    fs.writeFileSync(path.join(outDir, "index.html"), pultBundle.html, "utf8");
+    const plansJsonPath = path.join(outDir, "plans.json");
+    if (pultBundle.plansJson !== undefined) fs.writeFileSync(plansJsonPath, pultBundle.plansJson, "utf8");
+    else fs.rmSync(plansJsonPath, { force: true });
+    const competitorsJsonPath = path.join(outDir, "competitors.json");
+    if (pultBundle.competitorsJson !== undefined) fs.writeFileSync(competitorsJsonPath, pultBundle.competitorsJson, "utf8");
+    else fs.rmSync(competitorsJsonPath, { force: true });
+    const kb = (s: string | undefined) => (s ? `${Math.round(Buffer.byteLength(s) / 1024)} КБ` : "—");
+    console.log(`[Sales Pult] Размеры: index.html=${kb(pultBundle.html)}, plans.json=${kb(pultBundle.plansJson)}, competitors.json=${kb(pultBundle.competitorsJson)}`);
     fs.writeFileSync(path.join(outDir, "payload.json"), JSON.stringify(payload, null, 2), "utf8");
     const marketFiles = writeMarketMonthContractFiles({ outDir, todayAlmaty });
     if (marketFiles.ipMonths.length || marketFiles.ktMonths.length) {

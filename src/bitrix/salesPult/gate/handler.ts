@@ -15,6 +15,7 @@ export interface GateDeps {
   assets: GateAssets;
   fetchFn?: typeof fetch;
   now?: () => number;
+  waitUntil?: (promise: Promise<unknown>) => void;
 }
 
 type Page = "index" | "detail" | "reg" | "fin" | "fin-reports" | "suppliers" | "market";
@@ -107,54 +108,82 @@ function concatBytes(a: Uint8Array, b: Uint8Array): Uint8Array {
   return out;
 }
 
+function createIdentityTransform(): TransformStream<Uint8Array, Uint8Array> {
+  const Ctor = (globalThis as { IdentityTransformStream?: new () => TransformStream<Uint8Array, Uint8Array> })
+    .IdentityTransformStream;
+  return typeof Ctor === "function" ? new Ctor() : new TransformStream<Uint8Array, Uint8Array>();
+}
+
 /**
  * Потоковая подстановка панели аккаунта в HTML без декодирования всей страницы в строку.
- * После замены маркера (он лежит в первых ~150 КБ) оставшиеся мегабайты PAYLOAD проходят
- * через поток напрямую без копирования, укладываясь в лимит CPU Cloudflare Workers (10 мс).
+ * Читаем только первые ~110 КБ до `<!--__ACCOUNT__-->`, после замены освобождаем reader/writer
+ * и передаём остаток потока в нативный IdentityTransformStream через `body.pipeTo(writable)`,
+ * чтобы в Cloudflare Workers оставшиеся мегабайты шли в C++ с 0 мс JS CPU.
  */
 export function injectAccountBarStream(
   body: ReadableStream<Uint8Array>,
-  accountBarHtml: string
+  accountBarHtml: string,
+  waitUntil?: (promise: Promise<unknown>) => void
 ): ReadableStream<Uint8Array> {
   const replacement = TEXT_ENCODER.encode(accountBarHtml);
   const keepTail = ACCOUNT_MARKER_BYTES.length - 1;
-  let replaced = false;
-  let tail: Uint8Array = new Uint8Array(0);
+  const { readable, writable } = createIdentityTransform();
 
-  return body.pipeThrough(
-    new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, controller) {
-        if (replaced) {
-          controller.enqueue(chunk);
+  const pump = (async () => {
+    const reader = body.getReader();
+    const writer = writable.getWriter();
+    let tail: Uint8Array = new Uint8Array(0);
+    let replaced = false;
+    let readerReleased = false;
+    let writerReleased = false;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+          if (tail.length > 0) await writer.write(tail);
+          await writer.close();
           return;
         }
-        const combined = concatBytes(tail, chunk);
+        const combined = concatBytes(tail, value);
         const idx = findBytes(combined, ACCOUNT_MARKER_BYTES);
         if (idx !== -1) {
-          if (idx > 0) controller.enqueue(combined.subarray(0, idx));
-          controller.enqueue(replacement);
+          if (idx > 0) await writer.write(combined.subarray(0, idx));
+          await writer.write(replacement);
           const after = combined.subarray(idx + ACCOUNT_MARKER_BYTES.length);
-          if (after.length > 0) controller.enqueue(after);
+          if (after.length > 0) await writer.write(after);
           tail = new Uint8Array(0);
           replaced = true;
-          return;
+          break;
         }
         if (combined.length > keepTail) {
           const safeEnd = combined.length - keepTail;
-          controller.enqueue(combined.subarray(0, safeEnd));
+          await writer.write(combined.subarray(0, safeEnd));
           tail = combined.slice(safeEnd);
         } else {
           tail = combined.slice();
         }
-      },
-      flush(controller) {
-        if (tail.length > 0) {
-          controller.enqueue(tail);
-          tail = new Uint8Array(0);
-        }
       }
-    })
-  );
+      if (replaced) {
+        reader.releaseLock();
+        readerReleased = true;
+        writer.releaseLock();
+        writerReleased = true;
+        await body.pipeTo(writable);
+      }
+    } catch (err) {
+      if (!readerReleased) {
+        try { await reader.cancel(err); } catch { /* ignore */ }
+        try { reader.releaseLock(); } catch { /* ignore */ }
+      }
+      if (!writerReleased) {
+        try { await writer.abort(err); } catch { /* ignore */ }
+        try { writer.releaseLock(); } catch { /* ignore */ }
+      }
+    }
+  })();
+
+  if (waitUntil) waitUntil(pump);
+  return readable;
 }
 
 function roleLabel(role: PultRole): string {
@@ -213,8 +242,11 @@ export async function handleGateRequest(request: Request, deps: GateDeps): Promi
   const url = new URL(request.url);
   const page = PAGES[url.pathname];
   const isSuppliersJson = url.pathname === "/suppliers.json";
-  const marketMatch = page || isSuppliersJson ? null : MARKET_JSON_RE.exec(url.pathname);
-  if (!page && !marketMatch && !isSuppliersJson) return new Response("not found", { status: 404, headers: SECURITY_HEADERS });
+  const isPlansJson = url.pathname === "/plans.json";
+  const isCompetitorsJson = url.pathname === "/competitors.json";
+  const isStaticJson = isSuppliersJson || isPlansJson || isCompetitorsJson;
+  const marketMatch = page || isStaticJson ? null : MARKET_JSON_RE.exec(url.pathname);
+  if (!page && !marketMatch && !isStaticJson) return new Response("not found", { status: 404, headers: SECURITY_HEADERS });
 
   let variant = "all";
   let role: PultRole | null = null;
@@ -231,11 +263,12 @@ export async function handleGateRequest(request: Request, deps: GateDeps): Promi
     variant = variantOf(role);
   }
 
-  if (isSuppliersJson) {
-    if (role?.kind === "tv") {
+  if (isStaticJson) {
+    if (role?.kind === "tv" || (isCompetitorsJson && role?.kind === "manager")) {
       return pageClosed();
     }
-    const asset = await fetchAsset(deps.assets, url.origin, `/_r/${variant}/suppliers.json`);
+    const fileName = isSuppliersJson ? "suppliers.json" : isPlansJson ? "plans.json" : "competitors.json";
+    const asset = await fetchAsset(deps.assets, url.origin, `/_r/${variant}/${fileName}`);
     if (asset.status === 404) {
       return new Response("not found", { status: 404, headers: SECURITY_HEADERS });
     }
@@ -279,7 +312,7 @@ export async function handleGateRequest(request: Request, deps: GateDeps): Promi
     return new Response(null, { status: 200, headers });
   }
   if (email && role && asset.body) {
-    return new Response(injectAccountBarStream(asset.body, renderAccountBar(email, role)), { status: 200, headers });
+    return new Response(injectAccountBarStream(asset.body, renderAccountBar(email, role), deps.waitUntil), { status: 200, headers });
   }
   return new Response(asset.body, { status: 200, headers });
 }

@@ -964,8 +964,9 @@
     if (state.month !== active) state.limit = 50;
     state.month = active;
     const payload = typeof PAYLOAD === "undefined" ? {} : PAYLOAD;
-    if (state.plans !== PLANS) {
+    if (state.plans !== PLANS || state.competitors !== payload.competitors) {
       state.plans = PLANS;
+      state.competitors = payload.competitors;
       state.winHintsIndex = window.__buildWinHintsIndex({ ...payload, plans: PLANS }, stateKey === "plans-ip" ? "ip" : "kt");
     }
     const asOfMonth = String(PLANS.asOf || payload.asOfDate || "").slice(0, 7);

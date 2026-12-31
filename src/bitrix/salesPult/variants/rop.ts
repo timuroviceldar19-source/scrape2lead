@@ -3,7 +3,7 @@
 
 import type { PultViewer, SalesPultPayload } from "../types.js";
 import { buildRopPulse } from "../pulse.js";
-import { renderPultHtml, renderRegisterHtml, type RegisterPagePayload } from "../site.js";
+import { renderPultBundle, renderPultHtml, renderRegisterHtml, type RegisterPagePayload } from "../site.js";
 
 export interface RopVariantInput {
   pult: SalesPultPayload;
@@ -40,5 +40,20 @@ export function renderRopVariant(variant: RopVariant): { index: string; reg: str
   return {
     index: renderPultHtml(variant.pult),
     reg: renderRegisterHtml(variant.reg)
+  };
+}
+
+export function renderRopBundle(variant: RopVariant): {
+  index: string;
+  reg: string;
+  plansJson?: string;
+  competitorsJson?: string;
+} {
+  const bundle = renderPultBundle(variant.pult);
+  return {
+    index: bundle.html,
+    reg: renderRegisterHtml(variant.reg),
+    ...(bundle.plansJson !== undefined ? { plansJson: bundle.plansJson } : {}),
+    ...(bundle.competitorsJson !== undefined ? { competitorsJson: bundle.competitorsJson } : {})
   };
 }

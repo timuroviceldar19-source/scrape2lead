@@ -46,6 +46,8 @@ import type { RegisterView } from "./register/types.js";
 import type { FinanceView } from "./finance/types.js";
 import type { OpiuView } from "./finance/opiuTypes.js";
 import type { MarketView } from "../../kz/market/types.js";
+import type { CompetitorsGroupView, CompetitorsView } from "../../kz/competitors/types.js";
+import type { PlansGroupView, PlansMonitorView } from "./plans/types.js";
 import type { PultMarketHints, MarketHintKind, MarketHintCustomer } from "./types.js";
 export type { PultMarketHints } from "./types.js";
 
@@ -177,6 +179,52 @@ export function buildPultMarketHints(market: MarketView | null | undefined): Pul
   return { ...(ip ? { ip } : {}), ...(kt ? { kt } : {}) };
 }
 
+/** Убирает дубликат `monthViews.all` при сериализации: корневой объект группы уже содержит срез `all`. */
+function compactGroupMonthViews<T extends { monthViews?: Record<string, unknown> }>(
+  group: T | null | undefined
+): T | null | undefined {
+  if (!group || !group.monthViews || !Object.prototype.hasOwnProperty.call(group.monthViews, "all")) {
+    return group;
+  }
+  const { all: _dup, ...restMonths } = group.monthViews;
+  return { ...group, monthViews: restMonths };
+}
+
+export function compactPlansForSerialize(plans: PlansMonitorView | null | undefined): PlansMonitorView | null | undefined {
+  if (!plans) return plans;
+  const ip = compactGroupMonthViews(plans.ip) as PlansGroupView | undefined;
+  const kt = compactGroupMonthViews(plans.kt) as PlansGroupView | undefined;
+  return {
+    ...plans,
+    ...(ip !== undefined ? { ip } : {}),
+    ...(kt !== undefined ? { kt } : {})
+  };
+}
+
+export function compactCompetitorsForSerialize(
+  competitors: CompetitorsView | null | undefined
+): CompetitorsView | null | undefined {
+  if (!competitors) return competitors;
+  const ip = compactGroupMonthViews(competitors.ip) as CompetitorsGroupView | null;
+  const kt = compactGroupMonthViews(competitors.kt) as CompetitorsGroupView | null;
+  return { ...competitors, ip, kt };
+}
+
+function plansGroupHasData(group: PlansGroupView | null | undefined): boolean {
+  if (!group) return false;
+  return (
+    (Number(group.total?.count) || 0) > 0 ||
+    (Array.isArray(group.openPlans) && group.openPlans.length > 0) ||
+    (Array.isArray(group.months) && group.months.length > 0)
+  );
+}
+
+export interface PultBundleResult {
+  html: string;
+  plansJson?: string;
+  competitorsJson?: string;
+}
+
 function sanitizePultPayload(payload: SalesPultPayload): SalesPultPayload {
   const clone = { ...payload } as Record<string, unknown>;
   delete clone.register;
@@ -184,6 +232,12 @@ function sanitizePultPayload(payload: SalesPultPayload): SalesPultPayload {
   if ("market" in (payload as unknown as Record<string, unknown>) && !("marketHints" in clone)) {
     const hints = buildPultMarketHints(payload.market);
     if (hints) clone.marketHints = hints;
+  }
+  if (payload.plans && !("externalUrl" in (payload.plans as unknown as Record<string, unknown>))) {
+    clone.plans = compactPlansForSerialize(payload.plans);
+  }
+  if (payload.competitors && !("externalUrl" in (payload.competitors as unknown as Record<string, unknown>))) {
+    clone.competitors = compactCompetitorsForSerialize(payload.competitors);
   }
   if (payload.closedMonths && typeof payload.closedMonths === "object") {
     const closedMonths: Record<string, unknown> = {};
@@ -195,6 +249,8 @@ function sanitizePultPayload(payload: SalesPultPayload): SalesPultPayload {
       const clean = { ...(month as unknown as Record<string, unknown>) };
       delete clean.register;
       delete clean.market;
+      delete clean.plans;
+      delete clean.competitors;
       if ("market" in (month as unknown as Record<string, unknown>) && !("marketHints" in clean)) {
         const hints = buildPultMarketHints((month as unknown as { market?: MarketView | null }).market);
         if (hints) clean.marketHints = hints;
@@ -209,6 +265,49 @@ function sanitizePultPayload(payload: SalesPultPayload): SalesPultPayload {
 export function renderPultHtml(payload: SalesPultPayload): string {
   const safePayload = sanitizePultPayload(payload);
   return renderPultHtmlWithView(safePayload, buildPultPageView(safePayload));
+}
+
+/**
+ * Сборка главной страницы с выносом тяжёлых `plans` и `competitors` в отдельные JSON-файлы
+ * (`./plans.json`, `./competitors.json`). В HTML остаются только лёгкие заглушки, благодаря чему
+ * вес `index.html` падает с ~10–15 МБ до ~1 МБ. Входной payload не мутируется.
+ */
+export function renderPultBundle(payload: SalesPultPayload, view?: PultPageView): PultBundleResult {
+  const safePayload = sanitizePultPayload(payload);
+  const resolvedView = view ?? buildPultPageView(safePayload);
+  const lightPayload: Record<string, unknown> = { ...safePayload };
+  let plansJson: string | undefined;
+  let competitorsJson: string | undefined;
+
+  const plans = safePayload.plans;
+  if (plans && !plans.error && (plans.ip || plans.kt)) {
+    plansJson = JSON.stringify(plans);
+    lightPayload.plans = {
+      asOf: plans.asOf,
+      externalUrl: "./plans.json",
+      hasIp: plansGroupHasData(plans.ip),
+      hasKt: plansGroupHasData(plans.kt)
+    };
+  }
+
+  const competitors = safePayload.competitors;
+  if (competitors && !competitors.error && (competitors.ip || competitors.kt)) {
+    competitorsJson = JSON.stringify(competitors);
+    lightPayload.competitors = {
+      asOf: competitors.asOf,
+      ...(competitors.updatedAt ? { updatedAt: competitors.updatedAt } : {}),
+      ...(competitors.stale ? { stale: true } : {}),
+      externalUrl: "./competitors.json",
+      months: competitors.months
+    };
+  }
+
+  const html = renderPultHtmlWithView(lightPayload as unknown as SalesPultPayload, resolvedView);
+  return {
+    html,
+    ...(plansJson !== undefined ? { plansJson } : {}),
+    ...(competitorsJson !== undefined ? { competitorsJson } : {})
+  };
 }
 
 /** Страница из готового представления: вариант роли считает его сам из полного пульта. */

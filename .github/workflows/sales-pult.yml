@@ -294,6 +294,8 @@ jobs:
           check_access "https://f3-pult.pages.dev/fin-reports"
           check_access "https://f3-pult.pages.dev/suppliers"
           check_access "https://f3-pult.pages.dev/market"
+          check_access "https://f3-pult.pages.dev/plans.json"
+          check_access "https://f3-pult.pages.dev/competitors.json"
 
           # 2. Подготовка, синхронизация секрета для /api/deal-add-products и деплой.
           # Страницы лежат в вариантах _r/<роль>/, их отдаёт по роли промежуточный код
@@ -313,6 +315,8 @@ jobs:
           check_access "https://f3-pult.pages.dev/fin-reports"
           check_access "https://f3-pult.pages.dev/suppliers"
           check_access "https://f3-pult.pages.dev/market"
+          check_access "https://f3-pult.pages.dev/plans.json"
+          check_access "https://f3-pult.pages.dev/competitors.json"
 
           # 4. Проверка Access ПОСЛЕ деплоя: URL деплоя из вывода wrangler
           DEPLOY_URL=$(echo "$DEPLOY_OUTPUT" | grep -Eo 'https://[a-zA-Z0-9.-]+\.pages\.dev' | grep -v '^https://f3-pult\.pages\.dev$' | head -n 1 || true)
@@ -323,6 +327,8 @@ jobs:
             check_access "$DEPLOY_URL/fin-reports"
             check_access "$DEPLOY_URL/suppliers"
             check_access "$DEPLOY_URL/market"
+            check_access "$DEPLOY_URL/plans.json"
+            check_access "$DEPLOY_URL/competitors.json"
           fi
 
       - name: Deploy Bitrix24 embedded suppliers app
